@@ -228,6 +228,19 @@ fn execute_moves_its_source() {
 }
 
 #[test]
+fn execute_positioned_over_counts_the_water_in_leaves_but_skips_thick_snow() {
+    let mut g = Game::new();
+    g.ok("setblock 8 143 8 stone");
+    g.ok("setblock 8 145 8 oak_leaves[waterlogged=true] strict");
+    g.ok("setblock 8 149 8 oak_leaves strict");
+    g.ok("setblock 8 155 8 snow[layers=8] strict");
+    g.ok("execute positioned over motion_blocking_no_leaves run setblock ~ ~ ~ glass");
+    assert_eq!(g.world.get_block(IVec3::new(8, 146, 8)), Some(Block::GLASS));
+    g.ok("execute positioned over motion_blocking run setblock ~ ~ ~ dirt");
+    assert_eq!(g.world.get_block(IVec3::new(8, 150, 8)), Some(Block::DIRT));
+}
+
+#[test]
 fn execute_tests_its_conditions() {
     let mut g = Game::new();
     g.ok("fill 10 150 8 11 150 8 stone");
@@ -363,6 +376,26 @@ fn a_strict_wall_copy_keeps_its_post_setting_until_a_neighbour_update() {
     assert_eq!(walls(&g), [lowered, raised, raised]);
     drop(g);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_block_command_makes_its_golem_visible_to_the_next_selector() {
+    let mut g = Game::new();
+    g.ok("setblock 8 150 1 carved_pumpkin strict");
+    for (i, command) in
+        ["setblock 1 150 1 carved_pumpkin", "fill 1 150 1 1 150 1 jack_o_lantern", "clone 8 150 1 8 150 1 1 150 1"]
+            .into_iter()
+            .enumerate()
+    {
+        g.ok("fill 1 148 1 1 149 1 snow_block");
+        g.ok("setblock 1 150 1 carved_pumpkin strict");
+        assert_eq!(g.entities.mobs.len(), i);
+        g.ok("setblock 1 150 1 air");
+        g.ok(command);
+        assert_eq!(g.world.get_block(IVec3::new(1, 150, 1)), Some(Block::AIR));
+        assert_eq!(g.entities.mobs.len(), i + 1);
+        g.ok("execute if entity @e[type=snow_golem]");
+    }
 }
 
 #[test]
@@ -570,6 +603,15 @@ fn advancements_are_granted_and_revoked() {
 }
 
 #[test]
+fn printed_damage_uses_javas_plain_and_scientific_ranges() {
+    for (input, shown) in [("0.0001", "1.0E-4"), ("0.001", "0.001"), ("9999999", "9999999.0"), ("10000000", "1.0E7")] {
+        let mut g = Game::new();
+        g.spawn(MobKind::Cow, 2.0);
+        assert_eq!(g.ok(&format!("damage @n[type=cow] {input}")), format!("Applied {shown} damage to Cow"));
+    }
+}
+
+#[test]
 fn damage_and_kill_hurt_players_and_mobs() {
     let mut g = Game::new();
     g.spawn(MobKind::Cow, 2.0);
@@ -649,6 +691,20 @@ fn effects_enchantments_and_experience_take_targets() {
         g.err("xp set Bo 1000 points"),
         "Cannot set experience points above the maximum points for the player's current level"
     );
+}
+
+#[test]
+fn teleport_includes_the_negative_edges_and_excludes_the_positive_edges() {
+    let mut g = Game::new();
+    g.ok("tp Bo -30000000.0 -20000000 -30000000.0");
+    let corner = DVec3::new(-30_000_000.0, -20_000_000.0, -30_000_000.0);
+    assert_eq!(g.session(1).player.pos, corner);
+    for coords in
+        ["-30000000.01 0 0", "0 -20000000.01 0", "0 0 -30000000.01", "30000000.0 0 0", "0 20000000 0", "0 0 30000000.0"]
+    {
+        assert_eq!(g.err(&format!("tp Bo {coords}")), "Invalid position for teleport");
+        assert_eq!(g.session(1).player.pos, corner);
+    }
 }
 
 #[test]

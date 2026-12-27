@@ -366,7 +366,7 @@ impl HeadlessHost {
                     }
                     joined += 1;
                     let mut agent = Agent::new(self.spawn);
-                    agent.session.profile_uuid = crate::waypoints::player_uuid(&name);
+                    agent.bind_profile(&name);
                     agent.set_mode(self.mode);
                     // v1.10 Track 1: back in the level it left, as Java's
                     // `PlayerList.placeNewPlayer` reads `Dimension`.
@@ -647,6 +647,10 @@ impl HeadlessHost {
         let away: Vec<(String, Agent)> =
             away.into_iter().filter_map(|n| self.players.remove(&n).map(|a| (n, a))).collect();
         for l in &mut self.levels {
+            // Players and commands can complete builds in these levels
+            // even though the harness only runs automation in the Overworld.
+            crate::entity::golem::finish_golems(&mut l.world, &mut l.entities);
+            l.entities.clear_pending_sounds();
             l.world.drops.clear();
             l.world.take_item_pops();
             l.world.primed_tnt.clear();
@@ -702,6 +706,7 @@ impl HeadlessHost {
                 .collect();
             self.world.tick_automation_entities_with(&mut self.entities, &mut players);
         }
+        crate::entity::golem::finish_golems(&mut self.world, &mut self.entities);
         let e = &mut self.entities;
         (e.items, e.thrown, e.potions, e.arrows, e.fireballs, e.fireworks) = kept;
         e.clear_pending_sounds();
@@ -736,13 +741,14 @@ impl HeadlessHost {
             self.entities.explode(&self.world, center, 5.0);
             for agent in self.players.values_mut() {
                 if let Some((damage, push)) = agent.session.blast(&self.world, center, 5.0) {
-                    agent.hurt(
+                    agent.hurt_blast(
                         damage,
                         crate::simulation::damage::Cause::BAD_RESPAWN_POINT,
-                        DVec3::ZERO,
+                        "explosion",
+                        center,
+                        push,
                         &mut self.entities,
                     );
-                    agent.session.player.vel += push;
                 }
             }
             self.world.detonate_sourceless(&cells, 5.0, true, true, true);
@@ -762,15 +768,15 @@ impl HeadlessHost {
         Ok(())
     }
 
-    /// Text interactions see the clicking player's dimension, the other
-    /// levels, and the command data of the same pack install.
-    fn with_text_server<T>(
+    /// Signs, books and advancement rewards share one view of the players,
+    /// their levels and the pack generation that supplied the command data.
+    fn with_command_server<T>(
         &mut self,
         dimension: Dimension,
-        f: impl FnOnce(&mut crate::commands::Server<'_>) -> T,
+        f: impl FnOnce(&mut crate::commands::Server<'_>, Option<&active::Active>) -> T,
     ) -> T {
         use crate::commands::{LevelRef, PlayerRef, Server};
-        let _packs = self.prepare_command_packs();
+        let packs = self.prepare_command_packs();
         let places = self.players.keys().map(|n| (self.dimension_of(n), !self.arriving.contains_key(n))).collect();
         let players = self
             .players
@@ -796,7 +802,7 @@ impl HeadlessHost {
             server.functions = Some(functions);
             server.loot.registries = Some(registries);
         }
-        f(&mut server)
+        f(&mut server, packs.as_deref())
     }
 
     /// This harness has no desktop console. A sign reached by a normal
@@ -804,7 +810,7 @@ impl HeadlessHost {
     fn run_sign_click(&mut self, name: &str, connection: &mut Connection) {
         use crate::commands::Output;
         let Some(index) = self.players.keys().position(|n| n == name) else { return };
-        let (id, outputs) = self.with_text_server(self.dimension_of(name), |server| {
+        let (id, outputs) = self.with_command_server(self.dimension_of(name), |server, _| {
             server.run_sign_click(index);
             (server.players[index].session.id, std::mem::take(&mut server.outputs))
         });
@@ -835,7 +841,7 @@ impl HeadlessHost {
             return;
         }
         let dimension = action.map_or(Dimension::Overworld, |(_, d, _)| d);
-        self.with_text_server(dimension, |server| {
+        self.with_command_server(dimension, |server, _| {
             for (level, pos) in loaded {
                 server.resolve_lectern_book(level, pos);
             }
@@ -856,11 +862,11 @@ impl HeadlessHost {
     /// the function run as it, with the installed packs' functions and
     /// loot tables.
     pub fn give_advancement_rewards(&mut self) {
-        let due: Vec<(usize, crate::advancement::AdvancementId)> = self
+        let due: Vec<_> = self
             .players
             .values_mut()
             .enumerate()
-            .flat_map(|(i, a)| a.session.advancements.take_deferred().into_iter().map(move |id| (i, id)))
+            .flat_map(|(i, a)| a.session.advancements.take_deferred_keys().into_iter().map(move |key| (i, key)))
             .collect();
         if due.is_empty() {
             // An idle host might never pay another reward after a reload.
@@ -869,30 +875,14 @@ impl HeadlessHost {
             }
             return;
         }
-        let packs = self.prepare_command_packs();
-        let Some((_, functions, registries)) = self.pack_data.as_mut() else { return };
-        let players = self
-            .players
-            .iter_mut()
-            .map(|(name, a)| crate::commands::PlayerRef {
-                name: name.clone(),
-                selected: a.selected,
-                session: &mut a.session,
-            })
-            .collect();
-        let level = crate::commands::LevelRef {
-            dimension: crate::world::terrain::Dimension::Overworld,
-            world: &mut self.world,
-            entities: &mut self.entities,
-        };
-        let rules = GameRules::default();
-        let mut server = crate::commands::Server::new(players, level.dimension, vec![level], &rules, self.tick);
-        server.functions = Some(functions);
-        server.loot.registries = Some(registries);
-        let tree = crate::advancement::tree_in(packs.as_deref());
-        for (i, id) in due {
-            server.advancement_rewards(i, &tree[id.0 as usize].rewards);
-        }
+        self.with_command_server(Dimension::Overworld, |server, packs| {
+            let tree = crate::advancement::tree_in(packs);
+            for (i, key) in due {
+                if let Some(id) = tree.by_key(&key) {
+                    server.advancement_rewards(i, &tree[usize::from(id.0)].rewards);
+                }
+            }
+        });
         // The harness plays no sounds and shows no chat: the outputs go.
     }
 
@@ -982,6 +972,32 @@ impl HeadlessHost {
         self.sessions.clear();
         self.depart_missing(&[]);
         self.pack_data = None;
+    }
+}
+
+#[test]
+fn the_harness_adds_each_built_golem_once_in_its_own_level() {
+    use crate::entity::MobKind;
+    use crate::world::block::Block;
+
+    let world = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    let at = IVec3::new(8, 72, 8);
+    let mut host = HeadlessHost::new("127.0.0.1:0".parse().unwrap(), world, at.as_dvec3(), GameMode::Survival).unwrap();
+    let builds = [(Dimension::Overworld, at), (Dimension::Nether, at + IVec3::X)];
+    for (d, head) in builds {
+        let (w, _) = host.level_mut(d);
+        w.insert_chunk(chunk_of(head), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        w.set_block(head - IVec3::Y, Block::SNOW);
+        w.set_block(head - IVec3::Y * 2, Block::SNOW);
+        assert!(w.set_block_by_command(head, Block::CARVED_PUMPKIN));
+    }
+    host.step().unwrap();
+    host.step().unwrap();
+    for (d, head) in builds {
+        let (_, e) = host.level_mut(d);
+        assert_eq!(e.mobs.len(), 1);
+        assert_eq!(e.mobs[0].kind, MobKind::SnowGolem);
+        assert_eq!(e.mobs[0].pos.floor().as_ivec3(), head - IVec3::Y * 2);
     }
 }
 

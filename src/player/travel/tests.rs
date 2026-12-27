@@ -966,6 +966,27 @@ fn fire_met_on_the_way_is_recorded() {
     assert!(p.swept_blocks.is_empty(), "a rider meets nothing of its own");
 }
 
+#[test]
+fn a_fast_move_touches_only_lava_it_crosses_below_the_surface() {
+    let mut world = ground();
+    world.set(IVec3::new(0, FLOOR + 8, 0), Block::flowing_lava(7));
+    for (height, hit) in [(0.2, false), (0.05, true)] {
+        let mut player = Player::new(DVec3::new(-1.0, f64::from(FLOOR + 8) + height, 0.5));
+        player.vel.x = 3.0 * 20.0;
+        player.tick(MoveInput::default(), &world);
+        assert!(player.pos.x > 1.3);
+        assert!(!player.lava_before_move());
+        assert_eq!(player.in_lava(&world), hit);
+        player.tick(MoveInput::default(), &world);
+        assert!(!player.in_lava(&world));
+    }
+    let mut player = Player::new(DVec3::new(0.5, f64::from(FLOOR) + 9.5, 0.5));
+    player.vel.y = -3.9 * 20.0;
+    player.tick(MoveInput::default(), &world);
+    assert!(player.pos.y + 1.8 < f64::from(FLOOR + 8));
+    assert!(player.in_lava(&world));
+}
+
 /// v1.8 Track 6: `/attribute` changes to `jump_strength` and `gravity`
 /// follow `jumpFromGround` and `travelInAir` (the take-off is the attribute
 /// as a float; each tick takes the gravity off, then the 0.98 drag).

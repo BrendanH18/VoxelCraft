@@ -84,6 +84,7 @@ pub mod minecart;
 mod mob;
 pub use mob::Illusion;
 pub use mob::intent;
+pub use mob::spear::MobSpearHit;
 pub mod mob_anim;
 pub mod mob_combat;
 mod mob_index;
@@ -189,8 +190,10 @@ use glam::{DVec3, IVec3, Vec3};
 use crate::physics::{self, BlockSource};
 use crate::world::World;
 use crate::world::block::Block;
+use crate::world::heightmap::Heightmap;
 use crate::world::noise::splitmix64;
 use crate::world::terrain::Dimension;
+use crate::world::vibration::EventSource;
 
 pub use item::ItemEntity;
 pub use loot_context::{effect_views, player_handle};
@@ -221,6 +224,14 @@ pub enum Cry {
     Ambient,
     Hurt,
     Death,
+}
+
+/// Player sounds, at the position and in the level where they
+/// happened. Players keep ticking while the rest of the level is frozen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerSound {
+    Hurt { player: PlayerId, effects: crate::simulation::damage::DamageEffects, lethal: bool },
+    Event(crate::event_cues::Cue),
 }
 
 /// Sounds entities make (the game maps them to audio).
@@ -362,6 +373,8 @@ pub enum MobSound {
     /// player's sound category; silent where neither the game nor a pack
     /// has it.
     Named(&'static str),
+    /// A named event from a neutral entity, including a mannequin's fall.
+    NamedNeutral(&'static str),
     /// v1.0 second gap round R3: a mob's equip sound (`onEquipItem`), in
     /// its category: hostile for monsters, neutral for animals.
     MobEquip(crate::combat_cues::Cue, bool),
@@ -408,6 +421,32 @@ pub struct PetDeath {
     pub name: String,
     pub death: Option<String>,
     pub pending: Option<crate::simulation::death_message::Pending>,
+}
+
+/// Special behaviour of the entity that exploded, independent of who
+/// gets credit for the damage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlastOrigin {
+    Ordinary,
+    Cart { spares_rails: bool },
+    PortalTnt,
+}
+
+impl BlastOrigin {
+    /// The cart is the direct entity even when its blast names a player or mob.
+    pub fn direct_cart(self) -> Option<&'static str> {
+        matches!(self, Self::Cart { .. }).then_some("tnt minecart")
+    }
+
+    /// Java 26.4.1 Explosion.getIndirectSourceEntity resolves a TNT block's
+    /// owner but never a cart's ignitionSource. VehicleEntity.ignoreExplosion
+    /// and TntBlock.wasExploded both use that distinction.
+    pub fn indirect_source(self, cause: crate::simulation::damage::Cause) -> Option<trident::Owner> {
+        match self {
+            Self::Cart { .. } => None,
+            _ => cause.by,
+        }
+    }
 }
 
 /// Something an entity did that the game needs to react to.
@@ -524,6 +563,12 @@ pub enum EntityEvent {
         player: PlayerId,
     },
     ArrowEffectsEnd,
+    /// ElderGuardian.customServerAiStep. The player checks their existing
+    /// fatigue before applying the effect and receiving the private cue.
+    ElderGuardianCurse {
+        player: PlayerId,
+        silent: bool,
+    },
     /// A mob or splash potion applied a status effect to this player.
     PlayerEffect {
         player: PlayerId,
@@ -622,6 +667,10 @@ pub enum EntityEvent {
         center: DVec3,
         power: f32,
         spares_rails: bool,
+        /// MinecartTNT's explicit damage source, independent of the cart's
+        /// lack of an owner for TNT blocks it sets off.
+        cause: crate::simulation::damage::Cause,
+        credit_player: bool,
     },
     Sound {
         sound: MobSound,
@@ -734,18 +783,15 @@ pub enum EntityEvent {
         hit: dragon::Hit,
         amount: f32,
     },
-    /// An arrow hit a vehicle, cushion or decoration (`motion` in blocks
-    /// per second); [`Entities::update`] applies it.
+    /// An arrow or small fireball hit a vehicle, cushion or decoration.
+    /// [`Entities::update`] applies it.
     EntityShot {
         struck: projectile::Struck,
-        /// Where the arrow hit.
+        /// Where the projectile hit.
         pos: DVec3,
         damage: f32,
-        burning: bool,
-        /// An arrow (`AbstractArrow`); `false` for a fireball.
-        arrow: bool,
-        owner: Option<PlayerId>,
-        motion: DVec3,
+        projectile: projectile::ProjectileHit,
+        owner: Option<trident::Owner>,
     },
     /// An arrow or player potion hit a mob (loot is dropped internally).
     MobShot {
@@ -943,6 +989,8 @@ pub enum EntityEvent {
     /// v1.0 gap Track 2b: a mob's lowered spear struck another mob
     /// (`LivingEntity.stabAttack`; handled internally with the mob hits).
     MobStab(weapon_hits::MobStab),
+    /// Resolve the whole spear contact against the player's live defenses.
+    PlayerStab(MobSpearHit),
     /// v1.0 second gap round R12: `Entity.push(x, y, z)` on `player`:
     /// `motion` (blocks per tick) added to theirs, which knockback
     /// resistance doesn't reduce (the dragon's wings).
@@ -950,21 +998,14 @@ pub enum EntityEvent {
         player: PlayerId,
         motion: DVec3,
     },
-    /// v1.0 gap Track 2b: a push on `player` without damage, as
-    /// `causeExtraKnockback` gives (a spear contact that knocks back);
-    /// applied whether or not a hit landed just before it.
+    /// A push on `player` without damage, such as a goat's ram.
     PlayerShove {
         player: PlayerId,
         pushes: [Option<crate::knockback::Push>; 2],
         /// v1.10 Track 5: a hit of 0 by this cause (a snowball's), which
         /// pushes only if it gets past the hurt cooldown, and then flashes
-        /// and sounds as a hurt does; `None` for a plain push (a spear's).
+        /// and sounds as a hurt does; `None` for a plain push.
         hurt: Option<crate::simulation::damage::Cause>,
-    },
-    /// v1.0 gap Track 2b: a spear contact takes `player` off its vehicle
-    /// (`Entity.stopRiding`).
-    PlayerDismount {
-        player: PlayerId,
     },
     /// A mob's equipment drops at `pos` outside a death (`Mob.spawnAtLocation`,
     /// e.g. preserved gear on a zombie villager's cure; handled internally).
@@ -1102,6 +1143,11 @@ pub fn clear_line<W: BlockSource + ?Sized>(world: &W, from: DVec3, to: DVec3) ->
 
 /// World queries mobs need beyond plain block access.
 pub trait MobWorld: BlockSource {
+    /// The real level for a pack's fishing conditions, where available.
+    fn loot_world(&self) -> Option<&World> {
+        None
+    }
+
     /// Whether a gateway without a saved link can use a generated return
     /// destination or search for an exit in this level.
     fn unlinked_gateway_leads(&self, _cell: IVec3) -> bool {
@@ -1116,10 +1162,6 @@ pub trait MobWorld: BlockSource {
 
     /// Whether the chunk containing `p` is loaded.
     fn loaded(&self, p: IVec3) -> bool;
-    /// `WorldBorder.isWithinBounds(AABB)` for target selectors.
-    fn within_world_border(&self, _min: DVec3, _max: DVec3) -> bool {
-        true
-    }
     /// Entity-ticking ticket, distinct from terrain loaded for rendering.
     fn entity_ticking(&self, p: IVec3) -> bool {
         self.loaded(p)
@@ -1159,6 +1201,22 @@ pub trait MobWorld: BlockSource {
     fn world_surface(&self, x: i32, z: i32) -> Option<i32> {
         self.surface(x, z)
     }
+    /// Java 26.4.1 `Level.getHeight` for loaded ground targets. Return
+    /// the y above the highest match, or `None` for an incomplete column
+    /// or one without a matching block.
+    fn loaded_heightmap(&self, map: Heightmap, x: i32, z: i32) -> Option<i32> {
+        let top = self.world_surface(x, z)?;
+        for y in (self.min_y()..=top).rev() {
+            if map.includes(self.block(IVec3::new(x, y, z))?) {
+                return Some(y + 1);
+            }
+        }
+        None
+    }
+    /// Flight targets use the level bottom for unloaded or empty columns.
+    fn motion_blocking_height(&self, x: i32, z: i32) -> i32 {
+        self.loaded_heightmap(Heightmap::MotionBlocking, x, z).unwrap_or_else(|| self.min_y())
+    }
     /// `world_surface(x, z).is_some()`, which a world may answer faster.
     fn has_world_surface(&self, x: i32, z: i32) -> bool {
         self.world_surface(x, z).is_some()
@@ -1169,6 +1227,10 @@ pub trait MobWorld: BlockSource {
     /// The level for direct chunk-population calls outside the entity tick.
     fn generation_dimension(&self) -> Dimension {
         Dimension::Overworld
+    }
+    /// Preserve a saved world's choice of heightmaps for its initial herds.
+    fn terrain_generation(&self) -> crate::world::terrain::Generation {
+        crate::world::terrain::Generation::LATEST
     }
     /// SpawnPlacements checks the candidate block before centring a herd member.
     fn spawn_inside_border(&self, _cell: IVec3) -> bool {
@@ -1246,6 +1308,11 @@ pub trait MobWorld: BlockSource {
     fn redstone_signal(&self, _p: IVec3) -> u8 {
         0
     }
+    /// Java's position-sensitive conduction predicate. Only an open
+    /// shulker box needs information beyond the state.
+    fn redstone_conductor_at(&self, _p: IVec3, b: Block) -> bool {
+        crate::world::redstone_blocks::conductor(b)
+    }
     /// Java moon brightness; clients set this from their saved day count.
     /// Inside a Nether fortress piece, where fortress mobs spawn.
     fn in_fortress(&self, _p: IVec3) -> bool {
@@ -1304,12 +1371,19 @@ pub trait MobWorld: BlockSource {
 }
 
 impl MobWorld for World {
+    fn loot_world(&self) -> Option<&World> {
+        Some(self)
+    }
+
     fn unlinked_gateway_leads(&self, cell: IVec3) -> bool {
         self.generator.dimension == crate::world::terrain::Dimension::End || self.return_gateway_exit(cell).is_some()
     }
 
     fn redstone_signal(&self, p: IVec3) -> u8 {
         self.redstone_power(p)
+    }
+    fn redstone_conductor_at(&self, p: IVec3, b: Block) -> bool {
+        World::redstone_conductor_at(self, p, b)
     }
     fn chest_open_count(&self, p: IVec3) -> u8 {
         self.chest_viewers(self.chest_halves(p).0)
@@ -1353,6 +1427,9 @@ impl MobWorld for World {
     }
     fn generation_dimension(&self) -> Dimension {
         self.generator.dimension
+    }
+    fn terrain_generation(&self) -> crate::world::terrain::Generation {
+        self.generator.generation
     }
     fn spawn_inside_border(&self, cell: IVec3) -> bool {
         self.border.contains_block(cell)
@@ -1405,9 +1482,6 @@ impl MobWorld for World {
     fn loaded(&self, p: IVec3) -> bool {
         self.is_loaded(p)
     }
-    fn within_world_border(&self, min: DVec3, max: DVec3) -> bool {
-        self.border.contains_box(min, max)
-    }
     fn entity_ticking(&self, p: IVec3) -> bool {
         self.is_entity_ticking(p)
     }
@@ -1419,6 +1493,15 @@ impl MobWorld for World {
     }
     fn world_surface(&self, x: i32, z: i32) -> Option<i32> {
         self.world_surface_height(x, z)
+    }
+    fn loaded_heightmap(&self, map: Heightmap, x: i32, z: i32) -> Option<i32> {
+        // World::heightmap skips missing rows. Require the whole column
+        // before the one scan so a missing roof can't expose a lower floor.
+        if !self.column_loaded(x, z) {
+            return None;
+        }
+        let y = self.heightmap(map, x, z);
+        (y > self.min_y()).then_some(y)
     }
     fn has_world_surface(&self, x: i32, z: i32) -> bool {
         World::has_world_surface(self, x, z)
@@ -1500,6 +1583,10 @@ pub struct Target {
     pub alive: bool,
     /// Unit view direction (zero if unknown): endermen notice stares.
     pub look: DVec3,
+    /// Horizontal facing in radians, retained even while looking straight up or down.
+    pub yaw: f32,
+    /// Which arm carries the selected item (`Player.getMainArm`).
+    pub left_handed: bool,
     /// Thorns level of each worn armor piece: melee attackers get hurt.
     pub thorns: [u8; 4],
     /// Mainhand enchantments apply to kills caused by this player's Thorns.
@@ -1667,6 +1754,8 @@ impl Target {
             alive: true,
             spectator: false,
             look: DVec3::ZERO,
+            yaw: 0.0,
+            left_handed: false,
             thorns: [0; 4],
             held_enchants: Default::default(),
             shape: crate::player::SHAPE,
@@ -1988,6 +2077,7 @@ pub struct Entities {
     pub(crate) loot_players: Vec<(PlayerId, crate::loot_data::EntityView)>,
     /// Shared with the level only while a pack resolves loot text.
     pub loot_text: Option<std::sync::Arc<crate::loot_data::lore::GameText>>,
+    loot_level: Option<loot_context::LootLevel>,
     /// v1.13 Track 0: what the entities tell the mods and ask them.
     pub mods: crate::mods::Mods,
     /// v1.13 Track 5: the entities the mods were told of.
@@ -2015,6 +2105,7 @@ pub struct Entities {
     /// Villagers meeting at each bell (Java `PoiTypes.MEETING`: 32 tickets).
     claimed_meetings: rustc_hash::FxHashMap<IVec3, u8>,
     pending_sounds: Vec<EntityEvent>,
+    player_sounds: Vec<(DVec3, PlayerSound)>,
     /// R11: each fence knot's `checkInterval` (`leash::tick_knots`), not saved.
     knot_checks: rustc_hash::FxHashMap<IVec3, u8>,
     /// Independently summoned knots, including ones with no leads yet.
@@ -2237,13 +2328,25 @@ impl Entities {
 }
 
 impl Entities {
-    /// Creates an empty entity simulation with deterministic randomness from `seed`.
     /// Drops sounds no frame will play (the headless harness has no audio,
     /// and nobody hears a background level, v1.0 final F11).
     pub fn clear_pending_sounds(&mut self) {
         self.pending_sounds.clear();
+        self.player_sounds.clear();
     }
 
+    /// Keep the same bound as the level's LAN sound tap.
+    pub fn player_sound(&mut self, pos: DVec3, sound: PlayerSound) {
+        if self.player_sounds.len() < 512 {
+            self.player_sounds.push((pos, sound));
+        }
+    }
+
+    pub fn take_player_sounds(&mut self) -> Vec<(DVec3, PlayerSound)> {
+        std::mem::take(&mut self.player_sounds)
+    }
+
+    /// Creates an empty entity simulation with deterministic randomness from `seed`.
     pub fn new(seed: u64) -> Self {
         Self {
             steering: Default::default(),
@@ -2312,6 +2415,7 @@ impl Entities {
             trade_sequences: None,
             loot_players: Vec::new(),
             loot_text: None,
+            loot_level: None,
             mods: Default::default(),
             told: None,
             foreign_claims: Vec::new(),
@@ -2329,6 +2433,7 @@ impl Entities {
             claimed_jobs: Default::default(),
             claimed_meetings: Default::default(),
             pending_sounds: Vec::new(),
+            player_sounds: Vec::new(),
             knot_checks: rustc_hash::FxHashMap::default(),
             knots: Vec::new(),
             door_watch: Vec::new(),
@@ -2689,7 +2794,7 @@ impl Entities {
     /// it before the blast breaks any blocks: Java hurts entities first, so
     /// the walls about to go still shield them.
     pub fn explode<W: BlockSource + ?Sized>(&mut self, world: &W, center: DVec3, power: f32) {
-        self.blast(world, center, power, false, true, None);
+        self.explode_by(world, center, power, (false, true), None);
     }
 
     /// [`Entities::explode`] with its source's rules: `credit_player` counts
@@ -2704,26 +2809,60 @@ impl Entities {
         world: &W,
         center: DVec3,
         power: f32,
-        (credit_player, breaks_blocks): (bool, bool),
+        flags: (bool, bool),
         by: Option<trident::Owner>,
     ) {
-        self.blast(world, center, power, credit_player, breaks_blocks, by);
+        let cause = crate::simulation::damage::Cause::EXPLOSION.by(by);
+        self.explode_from(world, center, power, flags, cause, BlastOrigin::Ordinary);
     }
 
-    fn blast<W: BlockSource + ?Sized>(
+    /// [`Entities::explode_by`] with the direct source of the blast and
+    /// the explicit damage source passed to ServerExplosion.hurtEntities.
+    pub fn explode_from<W: BlockSource + ?Sized>(
         &mut self,
         world: &W,
         center: DVec3,
         power: f32,
-        credit_player: bool,
-        breaks_blocks: bool,
-        by: Option<trident::Owner>,
+        (credit_player, breaks_blocks): (bool, bool),
+        cause: crate::simulation::damage::Cause,
+        origin: BlastOrigin,
     ) {
+        // DamageSource.getEntity supplies the source of item and vehicle
+        // damage and a broken frame's block change, even for a TNT cart
+        // whose Explosion.getIndirectSourceEntity is null.
+        let source = match crate::simulation::death_message::attacker(cause) {
+            Some(trident::Owner::Mob(uid)) => EventSource::mob(uid),
+            Some(trident::Owner::Player(id)) => EventSource::player(id, false),
+            None => EventSource::NONE,
+        };
         // Java gathers the entities before hurting any, so drops from what
         // this blast breaks or kills are spared.
-        self.blast_drops(world, center, power, breaks_blocks);
-        self.blast_carts(world, center, power);
-        self.blast_decor(center, power);
+        self.blast_drops(world, center, power, breaks_blocks, source);
+        self.blast_carts(world, center, power, cause, origin.indirect_source(cause), source);
+        self.blast_decor(world, center, power, breaks_blocks, source);
+        let by = cause.by;
+        // A cart ignited by an ownerless arrow names the arrow, so its
+        // damage type can be player_explosion even without a living attacker.
+        let cart = origin.direct_cart();
+        let striker = loot_context::Striker {
+            attacker: by,
+            direct: match (cart, by) {
+                (Some(name), _) => Some(loot_context::Direct::Projectile(name, Some(loot_context::Shot::at(center)))),
+                (None, Some(trident::Owner::Mob(_))) => Some(loot_context::Direct::Attacker),
+                (None, Some(trident::Owner::Player(_))) => {
+                    Some(loot_context::Direct::Projectile("tnt", Some(loot_context::Shot::at(center))))
+                }
+                (None, None) => None,
+            },
+            damage: if cart.is_some() {
+                cause.kind.id()
+            } else if by.is_some() {
+                "player_explosion"
+            } else {
+                "explosion"
+            },
+            weapon: None,
+        };
         if let Some(fight) = &mut self.fight {
             fight.explode(world, center, power);
         }
@@ -2739,7 +2878,7 @@ impl Entities {
         let mut killed = Vec::new();
         let mut hurt = Vec::new();
         for (i, m) in self.mobs.iter_mut().enumerate() {
-            if !m.alive() || m.flags.has(flags::Flag::Invulnerable) || m.pos.distance(center) > f64::from(power) * 2.0 {
+            if m.ignores_explosion() || m.pos.distance(center) > f64::from(power) * 2.0 {
                 continue;
             }
             let (min, max) = m.aabb();
@@ -2749,45 +2888,24 @@ impl Entities {
             };
             let eye = m.look_eye();
             let push = (eye - center).normalize_or_zero() * knockback;
-            if credit_player {
-                m.player_hit();
+            // `SulfurCube.hurtServer` primes a short fuse even when the
+            // block makes the cube immune to the damage.
+            if m.prime_sulfur_cube(true, self.tnt_explodes, &mut self.rng) && !m.silent() {
+                self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: m.pos });
             }
-            // v0.16 Track D: a blast lights an explosive sulfur cube on a
-            // short fuse (`primeTime(true)`); its archetype's explosion
-            // knockback resistance scales the push.
-            let push = match m.sulfur_physics() {
-                Some(p) => {
-                    if p.explosion.is_some()
-                        && m.prime_sulfur_cube(true, self.tnt_explodes, &mut self.rng)
-                        && !m.silent()
-                    {
-                        self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: m.pos });
-                    }
-                    push * (1.0 - p.explosion_knockback_resistance)
+            if !m.immune_to_blast_damage() {
+                if credit_player {
+                    m.player_hit();
                 }
-                None => push,
-            };
-            // R13b: the player behind the blast (`DamageSource.getEntity`).
-            if let Some(trident::Owner::Player(p)) = by {
-                m.hit_player = Some(p);
+                // R13b: the player behind the blast (`DamageSource.getEntity`).
+                if let Some(trident::Owner::Player(p)) = by {
+                    m.hit_player = Some(p);
+                }
+                m.striker = Some(striker);
+                m.expect_hit(striker.damage, by);
             }
-            // v1.8 Track 1: `DamageSources.explosion(direct, cause)`: a
-            // blast with an entity behind it is `player_explosion`, its
-            // direct entity the creeper itself, or the TNT a player lit.
-            m.striker = Some(loot_context::Striker {
-                attacker: by,
-                direct: by.map(|b| match b {
-                    trident::Owner::Mob(_) => loot_context::Direct::Attacker,
-                    trident::Owner::Player(_) => {
-                        loot_context::Direct::Projectile("tnt", Some(loot_context::Shot::at(center)))
-                    }
-                }),
-                damage: if by.is_some() { "player_explosion" } else { "explosion" },
-                weapon: None,
-            });
             let before = m.health;
-            m.expect_hit(if by.is_some() { "player_explosion" } else { "explosion" }, by);
-            let dead = m.blast(damage, push, &mut self.rng);
+            let dead = m.blast_from(damage, push, cart.map(|cart| (cause, cart)), &mut self.rng);
             if dead {
                 killed.push((i, m.kind, m.pos, m.burning, m.player_hit_left > 0.0));
             }
@@ -2834,7 +2952,14 @@ impl Entities {
     /// orbs: each takes the blast's damage from its 5 health and is pushed
     /// away from `center`. Items ignore blasts that break no blocks
     /// (`ItemEntity.ignoreExplosion`); orbs never do.
-    fn blast_drops<W: BlockSource + ?Sized>(&mut self, world: &W, center: DVec3, power: f32, items: bool) {
+    fn blast_drops<W: BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        center: DVec3,
+        power: f32,
+        items: bool,
+        source: EventSource,
+    ) {
         let reach = f64::from(power) * 2.0;
         let hit = |pos: DVec3, (min, max): (DVec3, DVec3), eye: f64| {
             if pos.distance(center) > reach {
@@ -2862,8 +2987,7 @@ impl Entities {
                 Some((damage, push)) => {
                     item.vel += push;
                     // v1.0 Track 9: `ItemEntity.hurtServer` posts `entity_damage`.
-                    let none = crate::world::vibration::EventSource::NONE;
-                    sculk.post(item.pos, crate::world::vibration::GameEvent::EntityDamage, none, None);
+                    sculk.post(item.pos, crate::world::vibration::GameEvent::EntityDamage, source, None);
                     let alive = item.hurt(damage);
                     if !alive {
                         destroyed.push(*item);
@@ -3494,6 +3618,7 @@ impl Entities {
         props.insert("items".to_string(), self.items_to_string());
         props.insert("orbs".to_string(), self.orbs_to_string());
         props.insert("minecarts".to_string(), self.minecarts_to_string());
+        self.save_portal_boat_leashes(props);
         props.insert("decor".to_string(), self.decor_to_string());
         self.save_displays(props);
         props.insert("villagers".to_string(), self.villagers_to_string());
@@ -3544,12 +3669,21 @@ impl Entities {
         if let Some(carts) = props.get("minecarts") {
             let uuids = holder::read(props, holder::KEYS[3]);
             self.load_tagged_minecarts(carts, &tags::read(props, saved_motion::TAG_KEYS[3]), &uuids);
+            if let Some(text) = props.get(portal_travel::PORTAL_BOAT_LEASHES_KEY) {
+                self.load_portal_boat_leashes(text);
+            }
         }
         if let Some(v) = props.get("villagers") {
             self.load_villagers(v);
         }
         if let Some(n) = props.get("nether_mobs") {
             self.load_nether_mobs(n);
+        }
+        if !self.minecarts.is_empty() {
+            let mut riders = passengers::PassengerIndex::new(&self.mobs);
+            for cart in &mut self.minecarts {
+                cart.update_seats(riders.take_direct(cart.id).len());
+            }
         }
         if let Some(t) = props.get("tridents") {
             self.load_tridents_json(t);
@@ -4139,17 +4273,20 @@ impl Entities {
     /// [`Entities::strike`] by a player who may be in Creative (whose hits
     /// get through the ritual crystals' invulnerability).
     pub fn strike_as(&mut self, hit: dragon::Hit, damage: f32, by: PlayerId, creative: bool) -> bool {
-        match hit {
-            dragon::Hit::Crystal(id) => self.crystals.hit(id, crystal::Blow::Player { id: by, creative }),
-            _ => {
-                let (fight, wild, crystals) = (self.fight.as_mut(), &mut self.wild_dragons, &mut self.crystals);
-                dragon::Targets { fight, wild, crystals }.strike(
-                    hit,
-                    dragon::Blow { creative, ..dragon::Blow::melee(damage) },
-                    Some(by),
-                )
-            }
-        }
+        self.try_strike_as(hit, dragon::Blow::melee(damage), by, creative).unwrap_or(false)
+    }
+
+    /// Like [`Self::strike_as`], retaining a mod's veto as `None` for
+    /// weapons whose contact effects are independent of damage.
+    pub(crate) fn try_strike_as(
+        &mut self,
+        hit: dragon::Hit,
+        blow: dragon::Blow,
+        by: PlayerId,
+        creative: bool,
+    ) -> Option<bool> {
+        let (fight, wild, crystals) = (self.fight.as_mut(), &mut self.wild_dragons, &mut self.crystals);
+        dragon::Targets { fight, wild, crystals }.try_strike(hit, dragon::Blow { creative, ..blow }, Some(by))
     }
 
     /// v0.16 Track G: `EndCrystalItem.useOn` on the block `clicked`. Places
@@ -4182,9 +4319,11 @@ impl Entities {
     /// v1.0 gap Track 8e: `owner` is who lit it (`PrimedTnt.owner`), whom
     /// its blast names.
     pub fn prime_tnt(&mut self, cell: IVec3, chained: bool, owner: Option<trident::Owner>) {
-        let fuse = if chained { self.rng.range(0.5, 1.5) } else { tnt::FUSE };
-        let a = self.rng.range(0.0, TAU);
-        let vel = DVec3::new(a.cos() as f64 * 0.4, 2.0, a.sin() as f64 * 0.4);
+        // PrimedTnt launches at 0.02 blocks sideways and 0.2F up per tick.
+        let (sin, cos) = (self.rng.next_f64() * f64::from(TAU)).sin_cos();
+        let vel = DVec3::new(-sin * 0.02, f64::from(0.2_f32), -cos * 0.02) * crate::knockback::TICK_RATE;
+        // TntBlock.wasExploded shortens the fuse only after the launch.
+        let fuse = if chained { (10 + self.rng.next_int(20)) as f32 / 20.0 } else { tnt::FUSE };
         let mut primed = tnt::PrimedTnt::new(cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), vel, fuse);
         primed.owner = owner;
         self.tnt.push(primed);
@@ -4270,9 +4409,15 @@ impl Entities {
         let bobber = self.bobbers.swap_remove(index);
         // R16b: `FishingRodItem.use`'s `FISHING_BOBBER_RETRIEVE` at the player.
         self.play_cue_at(crate::event_cues::Cue::FishingBobberRetrieve, player_pos + DVec3::Y);
-        let biome = world.cave_biome(bobber.pos.floor().as_ivec3()).name();
-        let env =
-            loot_context::EntityEnv { dimension: self.dimension, text: self.loot_text.as_deref(), biome: Some(biome) };
+        let pos = bobber.pos.floor().as_ivec3();
+        let biome = world.loot_world().map_or_else(|| world.cave_biome(pos).name(), |w| w.biome_name_at(pos));
+        let level = world.loot_world().map(loot_context::LootLevel::new);
+        let env = loot_context::EntityEnv {
+            dimension: self.dimension,
+            text: self.loot_text.as_deref(),
+            biome: Some(biome),
+            level: level.as_ref().or(self.loot_level.as_ref()),
+        };
         let got = bobber.retrieve_in_level(&mut self.rng, loot, owner_luck, &env, rod);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the
         // owner a tick, in blocks a second here.
@@ -4436,6 +4581,7 @@ impl Entities {
             &crate::knockback::Hit::melee(origin, self.mob_pos(index), yaw, 0.0).pushes,
             PlayerId::HOST,
         )
+        .0
     }
 
     fn mob_pos(&self, index: usize) -> DVec3 {
@@ -4453,16 +4599,18 @@ impl Entities {
     /// computed, delivering Java's `pushes` in order (`hurtServer`'s push away from the
     /// attacker, then the extra or sweep push along its facing), each halving the
     /// motion left by the one before, with the reactions every player hit has.
+    /// Return the kill and whether `hurtServer` accepted the hit. Absorption
+    /// and Resistance can leave health unchanged even on an accepted hit.
     fn hurt_by_player(
         &mut self,
         index: usize,
         damage: f32,
         pushes: &[Option<crate::knockback::Push>; 2],
         owner: PlayerId,
-    ) -> Option<MobKind> {
-        let mob = self.mobs.get_mut(index)?;
+    ) -> (Option<MobKind>, bool) {
+        let Some(mob) = self.mobs.get_mut(index) else { return (None, false) };
         if mob.allay.as_ref().is_some_and(|s| s.player == Some(owner)) {
-            return None;
+            return (None, false);
         }
         // v1.0 gap Track 8d: a hit the hurt cooldown refuses (no harder than
         // the last within its first ten ticks) does nothing: `hurtServer`
@@ -4471,7 +4619,7 @@ impl Entities {
         mob.hurt_server_entry();
         mob.expect_hit(mob.blow.map_or("player_attack", |b| b.damage), Some(trident::Owner::Player(owner)));
         if mob.turns_hit_away(damage, true) {
-            return None;
+            return (None, false);
         }
         mob.expect_hit(mob.blow.map_or("player_attack", |b| b.damage), Some(trident::Owner::Player(owner)));
         let kind = mob.kind;
@@ -4487,7 +4635,27 @@ impl Entities {
         self.warden_hurt(index, crate::world::vibration::EntityRef::Player(owner), true);
         self.nether_hurt(index, nether::Foe::Player(owner));
         self.hurt_by_player_target(index, owner);
-        killed.then_some(kind)
+        (killed.then_some(kind), true)
+    }
+
+    /// `Guardian.hurtServer` answers a direct player hit before the hurt
+    /// cooldown check. Only swimming under move control retracts the spikes.
+    fn guardian_spikes(&mut self, index: usize, owner: PlayerId) {
+        let mob = &self.mobs[index];
+        if matches!(mob.kind, MobKind::Guardian | MobKind::ElderGuardian) && !mob.move_ctl.moving {
+            // A jab can land before the new guardian's first tick. Its
+            // spikes answer even a refused hit, before damage assigns IDs.
+            if mob.uid == 0 {
+                self.ensure_mob_ids();
+            }
+            let guardian = trident::Owner::Mob(self.mobs[index].uid);
+            self.pending_sounds.push(EntityEvent::PlayerSting {
+                player: owner,
+                damage: 2.0,
+                cause: crate::simulation::damage::Cause::GUARDIAN_SPIKES.by(Some(guardian)),
+                poison: 0,
+            });
+        }
     }
 
     /// A player's melee hit on mob `index` with `held`, Java's way: the
@@ -4542,10 +4710,10 @@ impl Entities {
         self.player_melee(index, hit)
     }
 
-    /// A player's melee hit following Java 26.3 `Player.attack`: the base
+    /// A player's melee hit following Java `Player.attack`: the base
     /// damage is scaled by `0.2 + 0.8 * strength^2` and the enchantment bonus
-    /// by `strength`; the attack knockback is the Knockback level over two,
-    /// plus half a level for a sprint hit ([`crate::knockback::attack_strength`]).
+    /// by `strength`. Without a session, use the default attack knockback
+    /// attribute with the weapon and sprint bonuses.
     pub fn player_melee(&mut self, index: usize, hit: PlayerMelee) -> Option<MobKind> {
         self.player_melee_landed(index, hit).0
     }
@@ -4556,14 +4724,18 @@ impl Entities {
     /// cooldown, a charging Wither, an allay hit by its own player), which
     /// plays `entity.player.attack.nodamage` instead of the attack sounds.
     pub fn player_melee_landed(&mut self, index: usize, hit: PlayerMelee) -> (Option<MobKind>, bool) {
-        self.player_melee_as(index, hit, false)
+        let level = crate::mining::weapon_extras(hit.held).0;
+        let extra = crate::knockback::attack_strength(0.0, u32::from(level), hit.sprint_knockback);
+        self.player_melee_as(index, hit, false, extra)
     }
 
+    /// The session supplies the same extra push it uses for attacker slowdown.
     pub(crate) fn player_melee_as(
         &mut self,
         index: usize,
         hit: PlayerMelee,
         creative: bool,
+        extra: f32,
     ) -> (Option<MobKind>, bool) {
         let Some(m) = self.mobs.get_mut(index) else { return (None, false) };
         if m.flags.has(flags::Flag::Invulnerable) && !creative {
@@ -4572,21 +4744,21 @@ impl Entities {
         if creative {
             m.hit_cause = Some(flags::creative_attack(hit.owner));
         }
-        let result = self.melee_hit(index, hit, creative);
+        let result = self.melee_hit(index, hit, creative, extra);
         if creative {
             self.mobs[index].hit_cause = None;
         }
         result
     }
 
-    fn melee_hit(&mut self, index: usize, hit: PlayerMelee, creative: bool) -> (Option<MobKind>, bool) {
+    fn melee_hit(&mut self, index: usize, hit: PlayerMelee, creative: bool, extra: f32) -> (Option<MobKind>, bool) {
         use crate::enchant::Enchantment;
         let PlayerMelee {
             held,
             bonus,
             strength,
             critical,
-            sprint_knockback,
+            sprint_knockback: _,
             origin,
             yaw,
             sweep,
@@ -4600,9 +4772,7 @@ impl Entities {
         if target.allay.as_ref().is_some_and(|s| s.player == Some(owner)) {
             return (None, false);
         }
-        let spiked = matches!(target.kind, MobKind::Guardian | MobKind::ElderGuardian)
-            && target.aquatic.as_ref().is_some_and(|a| a.beam.is_some() || target.vel.length_squared() < 0.1);
-        let (kind, pos, shape, target_uid) = (target.kind, target.pos, target.shape(), target.uid);
+        let (kind, pos, shape) = (target.kind, target.pos, target.shape());
         // `Player.attack`: the item's `getAttackDamageBonus` (the mace's smash)
         // joins after the charge scaling and before the critical multiplier.
         let base = ((crate::mining::attack_damage(held.map(|s| s.item)) + bonus).max(0.0)
@@ -4610,11 +4780,9 @@ impl Entities {
             + smash)
             * if critical { 1.5 } else { 1.0 };
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
-        let magic = crate::enchant::damage_bonus(enchants, kind.enchant_target())
-            + crate::weapons::impaling_bonus(enchants, kind);
+        let magic = crate::weapons::melee_enchantment_bonus(enchants, kind);
         let damage = base + magic * strength;
-        let (knockback, fire) = crate::mining::weapon_extras(held);
-        let extra = crate::knockback::attack_strength(0.0, u32::from(knockback), sprint_knockback);
+        let fire = crate::mining::weapon_extras(held).1;
         // Fire Aspect is a post-attack effect: a hit `hurtServer` refuses
         // (the hurt cooldown, v1.0 gap Track 8d) sets nothing alight.
         // v1.13 Track 5: nor does a hit a mod refuses do anything else.
@@ -4626,17 +4794,8 @@ impl Entities {
         if fire > 0.0 && landed {
             self.mobs[index].ignite(fire);
         }
-        if spiked {
-            self.pending_sounds.push(EntityEvent::PlayerSting {
-                player: owner,
-                damage: 2.0,
-                // v1.0 final F8: `thorns(guardian)`, the guardian named.
-                cause: crate::simulation::damage::Cause::GUARDIAN_SPIKES
-                    .by(Some(crate::entity::trident::Owner::Mob(target_uid))),
-                poison: 0,
-            });
-        }
         self.animals_owner_attack(index, owner);
+        self.guardian_spikes(index, owner);
         let old_health = self.mobs[index].health;
         // v0.16 Track D: a sulfur cube with a block takes the hit only as
         // its archetype's angled knockback (`SulfurCube.hurtServer` and
@@ -4649,6 +4808,10 @@ impl Entities {
             let m = &mut self.mobs[index];
             m.player_hit_by(owner);
             m.sulfur_knockback(eye, look, origin, damage, origin.x - pos.x, origin.z - pos.z);
+            if landed && extra > 0.0 {
+                // `SulfurCube.knockback` scales an effect's push by a quarter of its power.
+                m.sulfur_push(eye, look, origin, damage.sqrt() * (extra * 0.25), crate::knockback::facing_vector(yaw));
+            }
             self.sulfur_sound(sulfur_cube::Cue::Hit, pos);
             return (None, landed);
         }
@@ -4658,7 +4821,7 @@ impl Entities {
             ..crate::session::events::Blow::new(if smash > 0.0 { "mace_smash" } else { "player_attack" }, "player")
         });
         self.mobs[index].armor_effectiveness = armor_effectiveness;
-        let killed = self.hurt_by_player(index, damage, &hit.pushes, owner);
+        let (killed, _) = self.hurt_by_player(index, damage, &hit.pushes, owner);
         self.mobs[index].armor_effectiveness = 0.0;
         if self.mobs[index].health < old_health {
             self.player_hurt_mob(index, owner, killed.is_some());
@@ -4735,7 +4898,7 @@ impl Entities {
             })
             .collect();
         for i in near {
-            let bonus = crate::enchant::damage_bonus(enchants, self.mobs[i].kind.enchant_target());
+            let bonus = crate::weapons::melee_enchantment_bonus(enchants, self.mobs[i].kind);
             let damage = match ratio {
                 Some(ratio) => crate::knockback::sweep_damage_at(base, ratio, bonus, strength),
                 None => sweep_damage(base, level, bonus, strength),
@@ -4753,7 +4916,7 @@ impl Entities {
             // `hurtServer`'s push away from the attacker, then the sweep's along its facing.
             let pushes = [Some(Push::hurt(origin, self.mobs[i].pos)), Some(Push::facing(SWEEP_STRENGTH, yaw))];
             let old_health = self.mobs[i].health;
-            let killed = self.hurt_by_player(i, damage, &pushes, owner);
+            let (killed, _) = self.hurt_by_player(i, damage, &pushes, owner);
             if creative {
                 self.mobs[i].hit_cause = None;
             }
@@ -5023,6 +5186,31 @@ mod tests {
         grid.set(roof - IVec3::Y * 30, Block::STONE);
         assert_eq!(grid.world_surface(-2, 3), Some(40));
         assert_eq!(grid.world_surface(-1, 3), Some(61));
+    }
+
+    #[test]
+    fn mob_heightmaps_require_a_complete_column_and_a_matching_block() {
+        use crate::world::{heightmap::Heightmap::MotionBlockingNoLeaves, redstone_order::flags::STRICT};
+
+        let column = glam::IVec2::new(-1, 0);
+        let mut w = crate::world::lighting::flat_test_world([column], crate::world::chunk::WORLD_MIN_Y - 1);
+        let bottom = IVec3::new(-2, w.min_y(), 3);
+        let ground = |w: &World| w.loaded_heightmap(MotionBlockingNoLeaves, bottom.x, bottom.z);
+        assert_eq!(ground(&w), None);
+        assert!(w.edit_exact_flags(bottom, Block::GLASS, STRICT));
+        let canopy = bottom.with_y(220);
+        assert!(w.edit_exact_flags(canopy, Block::LEAVES, STRICT));
+        assert_eq!(ground(&w), Some(bottom.y + 1));
+        assert_eq!(w.motion_blocking_height(-2, 3), 221);
+        assert!(w.edit_exact_flags(canopy, Block::LEAVES.with_water(true), STRICT));
+        assert_eq!(ground(&w), Some(221));
+        w.unload_test_column(column);
+        assert_eq!(ground(&w), None);
+        let chunk = crate::world::chunk::chunk_of(bottom);
+        w.insert_chunk(chunk, World::flat_test_chunk(chunk.y, bottom.y), true);
+        assert_eq!(w.heightmap(MotionBlockingNoLeaves, -2, 3), bottom.y + 1);
+        assert_eq!(ground(&w), None, "the floor alone cannot rule out a higher roof");
+        assert_eq!(w.motion_blocking_height(-2, 3), w.min_y());
     }
 
     /// v1.0 final F8: a named creeper gone in its own blast is still named
@@ -6400,14 +6588,35 @@ mod tests {
 
     #[test]
     fn zombies_burn_in_daylight() {
+        use crate::simulation::{TICK_SECONDS, damage::Cause};
+
         let world = Grid::flat(10);
         let mut e = Entities::new(5);
         e.spawn(MobKind::Zombie, DVec3::new(0.5, 10.0, 0.5));
         let c = ctx(DVec3::new(30.0, 10.0, 0.0));
-        for _ in 0..60 * 12 {
-            e.update(1.0 / 60.0, &world, &c);
+        // Java 26.4.1's `Mob.burnUndead` only ignites. In continuous daylight
+        // this zombie loses one point to `on_fire` every 20 simulation ticks.
+        let starting_health = 20;
+        let ticks_per_hit = 20;
+        for tick in 1..=starting_health * ticks_per_hit {
+            e.update(TICK_SECONDS, &world, &c);
+            let zombie = &e.mobs[0];
+            let expected = starting_health - tick / ticks_per_hit;
+            assert_eq!(zombie.health, expected as f32, "tick {tick}");
+            if expected > 0 {
+                assert!(zombie.alive() && zombie.burning, "tick {tick}");
+            }
         }
-        assert!(e.mobs.is_empty(), "zombie should burn up");
+        assert!(!e.mobs[0].alive());
+        assert_eq!(e.mobs[0].last_cause, Some(Cause::ON_FIRE));
+
+        // `LivingEntity.tickDeath` removes the body on the twentieth tick.
+        for _ in 1..20 {
+            e.update(TICK_SECONDS, &world, &c);
+        }
+        assert_eq!(e.mobs.len(), 1);
+        e.update(TICK_SECONDS, &world, &c);
+        assert!(e.mobs.is_empty(), "the burned zombie should be removed");
     }
 
     #[test]
@@ -7635,6 +7844,7 @@ mod tests {
 
     #[test]
     fn explosions_destroy_dropped_items_and_orbs_near_them() {
+        use crate::world::vibration::GameEvent;
         let world = Grid::flat(10);
         let center = DVec3::new(0.5, 10.5, 0.5);
         let mut e = Entities::new(9);
@@ -7649,7 +7859,12 @@ mod tests {
             e.orbs.push(orb::XpOrb::new(3, DVec3::new(x, 10.0, 0.5), &mut rng));
             e.orbs.last_mut().unwrap().vel = DVec3::ZERO;
         }
-        e.explode(&world, center, 4.0);
+        let by = PlayerId(6);
+        e.explode_by(&world, center, 4.0, (true, true), Some(trident::Owner::Player(by)));
+        let source = EventSource::player(by, false);
+        // ItemEntity posts even on the fatal hit. ExperienceOrb posts nothing.
+        let events = [1.0, 7.9].map(|x| (DVec3::new(x, 10., 0.5), GameEvent::EntityDamage, source, None));
+        assert_eq!(e.sculk.events, events);
         assert_eq!(e.items.len(), 1, "the near item is gone");
         assert_eq!(e.items[0].health, 1);
         assert!(e.items[0].vel.x > 0.0, "and the far one pushed away");
@@ -7671,6 +7886,7 @@ mod tests {
         e.orbs.push(orb::XpOrb::new(3, DVec3::new(1.0, 10.0, 0.5), &mut rng));
         e.explode_by(&world, center, 4.0, (false, false), None);
         assert_eq!((e.items.len(), e.items[0].health, e.orbs.len()), (1, 5, 0));
+        assert!(e.sculk.events.is_empty());
     }
 
     /// v1.0 second gap round R15 (ENV-03): a bolt destroys a dropped

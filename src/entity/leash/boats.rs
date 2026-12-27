@@ -2,8 +2,8 @@
 //! `Leashable`: a player leads one with a lead, ties it to a fence, and a
 //! happy ghast tows it by four corners. Its lead runs the same tick as a
 //! mob's (`Leashable.tickLeash`), with no walking toward the holder.
-use super::{Body, Holder, Leash, elastic_pull};
-use crate::entity::{Ctx, Entities, MobWorld, PlayerId};
+use super::{Body, Cue, Holder, Leash, elastic_pull};
+use crate::entity::{Ctx, Entities, ItemEntity, MobWorld, PlayerId, flags::Flag, item::PICKUP_DELAY, targets::Key};
 use crate::inventory::Stack;
 use crate::item::Item;
 use glam::{DVec3, IVec3};
@@ -11,8 +11,8 @@ use glam::{DVec3, IVec3};
 impl Entities {
     /// A lead used on the boat under the crosshair (`Entity.interact`
     /// before `AbstractBoat.interact` boards it): the player leading it
-    /// takes the lead off (dropped unless `infinite`); a lead ties it to the
-    /// player, taking it from a fence first. `Some(true)` uses the lead,
+    /// takes the lead off (dropped unless `infinite`). A new lead can
+    /// replace a fence, mob or boat attachment. `Some(true)` uses the lead or shears,
     /// `Some(false)` acts without it, `None` leaves the boat to boarding.
     #[allow(clippy::too_many_arguments)]
     pub fn use_boat_leash(
@@ -25,31 +25,62 @@ impl Entities {
         infinite: bool,
         sneaking: bool,
     ) -> Option<bool> {
-        let i = self.cart_ray(eye, dir, reach)?;
-        let cart = &self.minecarts[i];
-        cart.kind.boat()?;
+        let mob = self.raycast(eye, dir, reach).map(|(i, _)| i);
+        let Key::Cart(i) = self.mob_or_cart(eye, dir, reach, mob)? else { return None };
+        self.use_boat_leash_at(i, player, held, infinite, sneaking)
+    }
+
+    pub(super) fn use_boat_leash_at(
+        &mut self,
+        i: usize,
+        player: PlayerId,
+        held: Option<Item>,
+        infinite: bool,
+        sneaking: bool,
+    ) -> Option<bool> {
+        self.minecarts[i].kind.boat()?;
         // R11b: `Entity.interact` first: a sneaking player ties the mobs and
         // boats they lead to this boat.
         if sneaking && self.tie_led_to_boat(i, player) {
             return Some(false);
         }
         let cart = &self.minecarts[i];
-        if cart.leash == Some(Leash::Player(player)) {
+        let (at, silent) = (cart.pos, cart.map_data.has(Flag::Silent));
+        let leash = cart.leash;
+        if held == Some(Item::SHEARS) {
+            let tied = self.cut_attached_leads(Leash::Boat(cart.id), self.boat_center(i));
+            if leash.is_some() {
+                self.drop_boat_leash(i, true);
+            }
+            if tied || leash.is_some() {
+                self.snip_leads(at, Some(player));
+                return Some(true);
+            }
+        }
+        if let Some(Leash::Player(holder)) = leash {
+            if holder != player {
+                return None;
+            }
             // v1.0 second gap round R15 (AUT-01b): `Entity.interact`'s
             // `entity_interact` at the boat, from the player.
-            let at = cart.pos;
             self.drop_boat_leash(i, !infinite);
-            let source = crate::world::vibration::EventSource::player(player, false);
+            let source = crate::world::vibration::EventSource::player(player, sneaking);
             self.sculk.post(at, crate::world::vibration::GameEvent::EntityInteract, source, None);
+            if !silent {
+                self.lead_sound(Cue::Untied, at);
+            }
             return Some(false);
         }
         if held != Some(Item::LEAD) {
             return None;
         }
-        if cart.leash.is_some() {
-            self.drop_boat_leash(i, true);
-        }
+        // LeashData.setLeashHolder clears an unresolved saved lookup
+        // immediately. Only a resolved attachment drops a replaced lead.
+        self.drop_boat_leash(i, true);
         self.minecarts[i].leash = Some(Leash::Player(player));
+        if !silent {
+            self.lead_sound(Cue::Tied, at);
+        }
         Some(true)
     }
 
@@ -60,40 +91,45 @@ impl Entities {
     /// `LEAD_TIED`.
     pub fn tie_led_to_boat(&mut self, index: usize, player: PlayerId) -> bool {
         let Some(c) = self.minecarts.get(index).filter(|c| c.kind.boat().is_some()) else { return false };
-        let id = c.id;
-        let center = self.boat_center(index);
-        let mut tied = false;
-        for i in self.led_by(Leash::Player(player), center) {
-            if self.mobs[i].box_center().distance(center) <= self.mobs[i].leash_distances().0 {
-                self.mobs[i].leash = Some(Leash::Boat(id));
-                tied = true;
-            }
+        let (pos, silent) = (c.pos, c.map_data.has(Flag::Silent));
+        if !self.bind_player_leads(player, Leash::Boat(c.id), self.boat_center(index)) {
+            return false;
         }
-        for j in self.boats_led_by(Leash::Player(player), center) {
-            if j != index && self.boat_center(j).distance(center) <= super::SNAP_DISTANCE {
-                self.minecarts[j].leash = Some(Leash::Boat(id));
-                tied = true;
-            }
-        }
-        if tied {
-            let pos = self.minecarts[index].pos;
-            self.lead_sound(super::Cue::Tied, pos);
-        }
-        tied
+        self.tied_to_entity(player, pos, silent);
+        true
+    }
+
+    fn take_boat_leash(&mut self, index: usize) -> Option<DVec3> {
+        let cart = &mut self.minecarts[index];
+        cart.portal_leash = None;
+        cart.leash_wait = 0;
+        cart.leash_spin = 0.0;
+        (cart.leash_pos, cart.rope) = Default::default();
+        cart.leash.take().map(|_| cart.pos)
     }
 
     pub(in crate::entity) fn drop_boat_leash(&mut self, index: usize, drop: bool) {
-        let cart = &mut self.minecarts[index];
-        if cart.leash.take().is_none() {
-            return;
-        }
-        cart.leash_wait = 0;
-        cart.leash_spin = 0.0;
-        cart.leash_pos = None;
-        let pos = cart.pos;
-        if drop && self.entity_drops {
+        if let Some(pos) = self.take_boat_leash(index)
+            && drop
+            && self.entity_drops
+        {
             self.scatter(Stack::new(Item::LEAD, 1), pos);
         }
+    }
+
+    /// Java 26.4.1 AbstractBoat.remove only drops an attached lead. A
+    /// /damage removal can reach this again after releasing the contents.
+    pub(in crate::entity) fn release_boat_leash(&mut self, index: usize) {
+        if let Some(pos) = self.take_boat_leash(index) {
+            self.spawn_boat_lead(pos);
+        }
+    }
+
+    /// Both dropLeash on destruction and restoreLeashFromSave on timeout
+    /// call spawnAtLocation directly, even with entity drops off.
+    pub(in crate::entity) fn spawn_boat_lead(&mut self, pos: DVec3) {
+        let vel = DVec3::new(self.rng.range(-2., 2.) as f64, 4., self.rng.range(-2., 2.) as f64);
+        self.items.push(ItemEntity::new(Stack::new(Item::LEAD, 1), pos, vel, PICKUP_DELAY, &mut self.rng));
     }
 
     /// Boats `holder` leads within the 32-block cube around `at`.
@@ -101,7 +137,7 @@ impl Entities {
         (0..self.minecarts.len())
             .filter(|&i| {
                 let c = &self.minecarts[i];
-                c.leash == Some(holder) && (c.pos - at).abs().max_element() <= super::AREA
+                c.leash == Some(holder) && c.kind.boat().is_some() && (c.pos - at).abs().max_element() <= super::AREA
             })
             .collect()
     }
@@ -118,14 +154,21 @@ impl Entities {
     pub(crate) fn tick_boat_leashes<W: MobWorld + ?Sized>(&mut self, dt: f32, w: &W, ctx: &Ctx) {
         let ticks = f64::from(dt) * 20.0;
         for i in 0..self.minecarts.len() {
-            let Some(leash) = self.minecarts[i].leash else { continue };
-            if !w.entity_ticking(self.minecarts[i].pos.floor().as_ivec3()) {
+            let boat = &self.minecarts[i];
+            if (boat.leash.is_none() && boat.portal_leash.is_none()) || !w.entity_ticking(boat.pos.floor().as_ivec3()) {
                 continue;
             }
+            if boat.leash.is_none() {
+                self.restore_portal_boat_leash(i, ctx);
+            }
+            let Some(leash) = self.minecarts[i].leash else { continue };
             let holder: Holder = match self.leash_holder(leash, w, ctx) {
                 Ok(h) => h,
                 Err(gone) => {
                     let c = &mut self.minecarts[i];
+                    // Keep the holder id while it can return, but draw neither
+                    // the old endpoint nor a happy ghast's four cached ropes.
+                    (c.leash_pos, c.rope) = Default::default();
                     c.leash_wait = c.leash_wait.saturating_add(1);
                     if gone || c.leash_wait > super::MISSING_HOLDER_TICKS {
                         self.drop_boat_leash(i, true);
@@ -141,7 +184,7 @@ impl Entities {
             if center.distance(holder.center()) > super::SNAP_DISTANCE {
                 self.drop_boat_leash(i, true);
                 // R11: `tickLeash`'s `LEAD_BREAK` at the holder.
-                self.lead_sound(super::Cue::Break, holder.pos);
+                self.lead_sound(Cue::Break, holder.pos);
                 continue;
             }
             let shape = c.shape();
@@ -170,18 +213,5 @@ impl Entities {
                 0.91
             };
         }
-    }
-
-    /// Ties the boats `player` leads within 12 blocks of the knot on `p`.
-    pub(super) fn tie_boats_to_knot(&mut self, player: PlayerId, p: IVec3) -> bool {
-        let knot = Holder::knot(p).center();
-        let mut tied = false;
-        for i in self.boats_led_by(Leash::Player(player), knot) {
-            if self.boat_center(i).distance(knot) <= super::SNAP_DISTANCE {
-                self.minecarts[i].leash = Some(Leash::Fence(p));
-                tied = true;
-            }
-        }
-        tied
     }
 }

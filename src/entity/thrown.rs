@@ -15,8 +15,8 @@ use crate::item::Item;
 use crate::physics::BlockSource;
 use crate::session::events::Blow;
 
-/// Launch speed (Java's 1.5 blocks a tick).
-const SPEED: f64 = 30.0;
+/// SnowballItem, EggItem, IceBallItem and WindChargeItem, blocks per tick.
+const POWER: f64 = 1.5;
 /// Java's `Projectile.getMovementToShoot` noise per unit of uncertainty.
 pub const SHOOT_NOISE: f64 = 0.0172275;
 /// `ExperienceBottleItem.use`: `spawnProjectileFromRotation(.., -20, 0.7, 1)`.
@@ -176,8 +176,9 @@ pub fn heading_from_rotation(dir: DVec3, y_offset: f64) -> DVec3 {
 /// blocks per tick.
 pub fn shot_movement(heading: DVec3, power: f64, uncertainty: f64, rng: &mut Rng) -> DVec3 {
     let n = SHOOT_NOISE * uncertainty;
-    let noise = DVec3::new(rng.triangle(0.0, n), rng.triangle(0.0, n), rng.triangle(0.0, n));
-    (heading.normalize_or(DVec3::X) + noise) * power
+    // Projectile uses RandomSource.triangle(double, double).
+    let mut noise = || n * (rng.next_f64() - rng.next_f64());
+    (heading.normalize_or(DVec3::X) + DVec3::new(noise(), noise(), noise())) * power
 }
 
 /// `ThrownExperienceBottle.onHit`: `3 + nextInt(5) + nextInt(5)` points.
@@ -393,7 +394,11 @@ impl Thrown {
         let aim = d + DVec3::Y * (d.with_y(0.0).length() * 0.2);
         let mut wobble = || rng.range(-0.0172, 0.0172) as f64 * 10.0 * 0.5;
         let dir = aim.normalize_or(DVec3::X) + DVec3::new(wobble(), wobble(), wobble()) * 0.1;
-        Self { shooter: Some(shooter), vel: dir.normalize() * SPEED, ..Self::stationary(Kind::LlamaSpit, from) }
+        Self {
+            shooter: Some(shooter),
+            vel: dir.normalize() * (POWER * 20.0),
+            ..Self::stationary(Kind::LlamaSpit, from)
+        }
     }
 
     /// A breeze's wind charge from `from` along `dir` (`Shoot.tick`:
@@ -416,18 +421,15 @@ impl Thrown {
 
     /// Thrown from `eye` along `dir`, carrying the thrower's velocity.
     pub fn launch(kind: Kind, owner: PlayerId, eye: DVec3, dir: DVec3, carry: DVec3, rng: &mut Rng) -> Self {
-        if kind == Kind::ExperienceBottle {
-            // `spawnProjectileFromRotation`: eye height less 0.1, aimed
-            // 20 degrees high, 0.7 blocks a tick with uncertainty 1.
-            let heading = heading_from_rotation(dir, BOTTLE_PITCH_OFFSET);
-            let vel = shot_movement(heading, BOTTLE_POWER, BOTTLE_UNCERTAINTY, rng) * 20.0 + carry;
-            let pos = eye - DVec3::Y * 0.1;
-            return Self { owner: Some(owner), vel, ..Self::stationary(kind, pos) };
-        }
-        let mut wobble = || rng.range(-0.017, 0.017) as f64;
-        let aim = dir.normalize_or(DVec3::X) + DVec3::new(wobble(), wobble(), wobble());
-        let pos = eye - DVec3::Y * 0.1;
-        Self { owner: Some(owner), vel: aim.normalize() * SPEED + carry, ..Self::stationary(kind, pos) }
+        let (heading, power, uncertainty) = if kind == Kind::ExperienceBottle {
+            (heading_from_rotation(dir, BOTTLE_PITCH_OFFSET), BOTTLE_POWER, BOTTLE_UNCERTAINTY)
+        } else {
+            (dir, POWER, 1.0)
+        };
+        let vel = shot_movement(heading, power, uncertainty, rng) * 20.0 + carry;
+        // WindChargeItem spawns at the eye, ThrowableItemProjectile just below.
+        let pos = if kind == Kind::WindCharge { eye } else { eye - DVec3::Y * f64::from(0.1_f32) };
+        Self { owner: Some(owner), vel, ..Self::stationary(kind, pos) }
     }
 
     /// `ProjectileDispenseBehavior`: a dispenser's ownerless shot from `pos`
@@ -462,23 +464,18 @@ impl Thrown {
         self.age += dt as f32;
         let ticks = dt * 20.0;
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
-        let was = self.vel;
         let gravity = if self.identity.no_gravity() { 0.0 } else { self.kind.gravity() * 400.0 * dt };
-        if self.kind.is_wind() {
-            // `AbstractHurtingProjectile` with no acceleration and inertia
-            // 1: straight on. Above the build limit it bursts
-            // ([`Self::too_high`]).
-        } else if self.kind == Kind::ExperienceBottle {
-            // `ThrowableProjectile.tick`: `applyGravity`, then `applyInertia`.
-            self.vel.y -= gravity;
-            self.vel *= if water { 0.8f64 } else { 0.99 }.powf(ticks);
-        } else {
-            self.vel *= if water { 0.8f64 } else { 0.99 }.powf(ticks);
-            // Java: thrown items fall 0.03 blocks/tick², llama spit 0.06.
-            self.vel.y -= gravity;
-        }
         if self.kind == Kind::LlamaSpit {
+            // LlamaSpit has its own tick, with drag before gravity.
+            let was = self.vel;
+            self.vel *= if water { 0.8f64 } else { 0.99 }.powf(ticks);
+            self.vel.y -= gravity;
             self.turn_after(was);
+        } else if !self.kind.is_wind() {
+            // Java 26.4.1 ThrowableProjectile.tick applies gravity and then
+            // float inertia before tracing the move. Wind charges fly straight.
+            self.vel.y -= gravity;
+            self.vel *= f64::from(if water { 0.8_f32 } else { 0.99 }).powf(ticks);
         }
         let delta = self.vel * dt;
         // v1.0 gap Track 8d: `applyEffectsFromBlocks` along the move, then
@@ -986,6 +983,57 @@ mod tests {
         Ctx::overworld(players, 1.0)
     }
 
+    const BALLS_AND_EGGS: [Kind; 5] = [Kind::Snowball, Kind::Egg, Kind::BlueEgg, Kind::BrownEgg, Kind::IceBall];
+
+    /// Java 26.4.1 Projectile.getMovementToShoot uses two independent
+    /// doubles per axis, and never normalizes the noisy heading a second time.
+    #[test]
+    fn player_throws_add_triangular_noise_before_power_and_carry() {
+        let eye = DVec3::new(1.0, 64.0, 2.0);
+        let dir = DVec3::new(1.0, 2.0, 3.0);
+        let carry = DVec3::new(3.0, 1.0, -4.0);
+        let mut rng = Rng::new(902);
+        let mut draws = rng.clone();
+        for kind in BALLS_AND_EGGS.into_iter().chain([Kind::WindCharge]) {
+            let t = Thrown::launch(kind, PlayerId::HOST, eye, dir, carry, &mut rng);
+            let mut draw = || 0.0172275 * (draws.next_f64() - draws.next_f64());
+            let expected = (dir.normalize() + DVec3::new(draw(), draw(), draw())) * 30.0 + carry;
+            assert!(t.velocity().abs_diff_eq(expected, 1e-12), "{kind:?}: {} vs {expected}", t.velocity());
+            let below = if kind == Kind::WindCharge { 0.0 } else { f64::from(0.1_f32) };
+            assert_eq!(t.pos, eye - DVec3::Y * below);
+        }
+        assert_eq!(rng.next_u64(), draws.next_u64());
+    }
+
+    /// Motion from a Java 26.4.1 ThrowableProjectile.tick probe, in blocks
+    /// per tick. The post-gravity, post-drag velocity also governs this move.
+    #[test]
+    fn balls_and_eggs_apply_gravity_before_air_or_water_drag() {
+        use crate::world::block::Block;
+        let start = DVec3::new(0.5, 10.0, 0.5);
+        let mut rng = Rng::new(3);
+        let index = super::super::mob_index::MobIndex::default();
+        for (fluid, no_gravity, expected) in [
+            (Block::AIR, false, DVec3::new(0.6930000066757201, 0.06930000066757203, -0.19800000190734865)),
+            (Block::WATER, false, DVec3::new(0.5600000083446502, 0.05600000083446503, -0.1600000023841858)),
+            (Block::WATER, true, DVec3::new(0.5600000083446502, 0.0800000011920929, -0.1600000023841858)),
+        ] {
+            let mut world = Grid::flat(0);
+            world.set(start.floor().as_ivec3(), fluid);
+            for kind in BALLS_AND_EGGS {
+                let mut t = Thrown::stationary(kind, start);
+                t.vel = DVec3::new(0.7, 0.1, -0.2) * 20.0;
+                t.identity.map_data.flags.set(crate::entity::flags::Flag::NoGravity, no_gravity);
+                assert!(t.update(
+                    &mut ProjectileTick::at(&world, &ctx(vec![]), &mut [], &Default::default(), &mut rng, &mut vec![]),
+                    &index,
+                ));
+                assert!(t.velocity().abs_diff_eq(expected * 20.0, 1e-12), "{kind:?} {fluid:?}: {}", t.velocity());
+                assert!(t.pos.abs_diff_eq(start + expected, 1e-12), "{kind:?} {fluid:?}: {}", t.pos);
+            }
+        }
+    }
+
     #[test]
     fn snowballs_hurt_blazes_and_only_knock_other_mobs_back() {
         let world = Grid::flat(0);
@@ -1246,7 +1294,7 @@ mod tests {
                 &index
             ));
             v.y -= gravity;
-            v *= 0.99;
+            v *= f64::from(0.99_f32);
             pos += v;
             assert!((t.pos - pos).length() < 1e-9, "tick {tick}: {} vs {pos}", t.pos);
             assert!((t.velocity() / 20.0 - v).length() < 1e-12);

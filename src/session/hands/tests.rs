@@ -35,9 +35,107 @@ fn session() -> PlayerSession {
 }
 
 fn raise(s: &mut PlayerSession, ticks: u32) {
-    assert!(s.start_blocking(0));
+    assert!(s.start_blocking(0, &world()));
     for _ in 0..ticks {
         s.tick_blocking(0, true);
+    }
+}
+
+fn reported_blocks(s: &PlayerSession) -> Vec<Blow> {
+    use crate::session::events::PlayerEvent;
+    s.events
+        .iter()
+        .filter_map(|event| match event {
+            PlayerEvent::Trigger(f) if f.trigger == Trigger::EntityHurtPlayer => f.blow,
+            _ => None,
+        })
+        .collect()
+}
+
+/// LivingEntity.hurtServer reports a block to ENTITY_HURT_PLAYER with
+/// the original hit. A sonic boom bypasses the default shield's damage
+/// tag, but a custom blocks_attacks item can intercept it.
+#[test]
+fn an_intercepted_sting_or_boom_reports_the_actual_block_once() {
+    let shield = Stack::new(Item::SHIELD, 1);
+    let custom = crate::agent::item_argument::parse("stick[blocks_attacks={}]").unwrap();
+    let partial =
+        crate::agent::item_argument::parse("stick[blocks_attacks={damage_reductions:[{base:0,factor:0.5}]}]").unwrap();
+    for (cause, raised, toward, left) in [
+        (Cause::BEE_STING, shield, DVec3::X, Some(0.)),
+        (Cause::BEE_STING, shield, DVec3::NEG_X, None),
+        (Cause::SONIC_BOOM, shield, DVec3::X, None),
+        (Cause::SONIC_BOOM, custom, DVec3::X, Some(0.)),
+        (Cause::SONIC_BOOM, partial, DVec3::X, Some(2.5)),
+    ] {
+        let mut s = session();
+        s.inventory.slots[0] = Some(raised);
+        raise(&mut s, SHIELD_DELAY);
+        s.expect_hit(cause);
+        let hit = s.shield_intercept(0, 5., toward);
+        assert_eq!(hit.blocked.then_some(hit.left), left, "{cause}");
+        assert_eq!(s.vitals.cooling_down(), hit.stopped().then_some(0.), "{cause}");
+        assert_eq!(s.vitals.hits_landed(), 0);
+        let reports = reported_blocks(&s);
+        assert_eq!(reports.len(), usize::from(hit.blocked), "{cause}");
+        if hit.blocked {
+            assert!(reports[0].blocked);
+            assert_eq!(reports[0].damage, cause.kind.id());
+            assert_eq!(reports[0].dealt, 5.);
+        }
+    }
+}
+
+#[test]
+fn only_a_block_whose_remainder_passes_the_hurt_cooldown_is_reported() {
+    let mut s = session();
+    s.inventory.slots[0] = Some(
+        crate::agent::item_argument::parse("stick[blocks_attacks={damage_reductions:[{base:0,factor:0.5}]}]").unwrap(),
+    );
+    raise(&mut s, SHIELD_DELAY);
+    s.vitals.damage(2., Cause::BEE_STING, false);
+    for amount in [4., 6.] {
+        s.expect_hit(Cause::ARROW);
+        let hit = s.shield_intercept(0, amount, DVec3::X);
+        assert!(hit.blocked && hit.silent_block);
+    }
+    let reports = reported_blocks(&s);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].dealt, 6.);
+    assert_eq!(s.stats.get(crate::session::stats::Custom::DamageBlockedByShield), 30);
+}
+
+#[test]
+fn another_block_during_the_hurt_cooldown_only_plays_the_disable_sound() {
+    use crate::combat_cues::Cue;
+    let mut s = session();
+    let mut entities = Entities::new(1);
+    s.inventory.slots[0] = Some(Stack::new(Item::SHIELD, 1));
+    raise(&mut s, SHIELD_DELAY);
+    for seconds in [0., 0., 5.] {
+        s.expect_hit(Cause::mob("was slain by a vindicator"));
+        let hit = s.shield_intercept_by(0, 5., DVec3::X, seconds);
+        assert!(hit.stopped());
+        s.shield_sounds(hit, &mut entities);
+    }
+    let cues: Vec<_> = entities.queued_combat_sounds().into_iter().map(|(cue, _)| cue).collect();
+    assert_eq!(cues, [Cue::ShieldBlock, Cue::ShieldBreak]);
+    assert_eq!(reported_blocks(&s).len(), 1);
+}
+
+#[test]
+fn a_zero_damage_projectile_must_still_match_the_blockers_damage_types() {
+    use crate::session::combat::ZeroHit;
+    for (kind, expected) in [("arrow", ZeroHit::Landed), ("thrown", ZeroHit::Blocked)] {
+        let mut s = session();
+        let item = format!(r#"stick[blocks_attacks={{damage_reductions:[{{type:"{kind}",base:0,factor:1}}]}}]"#);
+        s.inventory.slots[0] = Some(crate::agent::item_argument::parse(&item).unwrap());
+        raise(&mut s, SHIELD_DELAY);
+        let pushes = [Some(knockback::Push::projectile(DVec3::NEG_X)), None];
+        assert_eq!(s.zero_hit(Cause::PLAYER_THROWN, pushes, &mut || 0.5), expected);
+        let reports = reported_blocks(&s);
+        assert_eq!(reports.len(), usize::from(expected == ZeroHit::Blocked));
+        assert!(reports.iter().all(|r| r.blocked && r.dealt == 0.));
     }
 }
 
@@ -150,20 +248,21 @@ fn a_worn_out_shield_breaks_and_lowers() {
 
 #[test]
 fn an_axe_hit_disables_the_shield_for_five_seconds() {
+    let w = world();
     let mut s = session();
     s.inventory.slots[0] = Some(Stack::new(Item::SHIELD, 1));
     raise(&mut s, 6);
     assert!(s.disable_shield());
     assert!(!s.shield_raised());
     assert_eq!(s.shield_cooldown(), DISABLE_TICKS);
-    assert!(!s.start_blocking(0), "cannot raise while disabled");
+    assert!(!s.start_blocking(0, &w), "cannot raise while disabled");
     for _ in 0..DISABLE_TICKS - 1 {
         s.tick_blocking(0, true);
     }
-    assert!(!s.start_blocking(0));
+    assert!(!s.start_blocking(0, &w));
     s.tick_blocking(0, true);
     assert_eq!(s.shield_cooldown(), 0);
-    assert!(s.start_blocking(0));
+    assert!(s.start_blocking(0, &w));
     // A lowered shield is not disabled by an axe.
     s.stop_blocking();
     assert!(!s.disable_shield());
@@ -172,6 +271,7 @@ fn an_axe_hit_disables_the_shield_for_five_seconds() {
 
 #[test]
 fn the_offhand_shield_rises_when_the_main_hand_passes_but_not_over_food() {
+    let w = world();
     let mut s = session();
     s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
     // Empty hand, a sword, a block: the off-hand shield.
@@ -179,17 +279,17 @@ fn the_offhand_shield_rises_when_the_main_hand_passes_but_not_over_food() {
         [None, Some(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron)), Some(Block::STONE.into())]
     {
         s.inventory.slots[0] = main.map(|i| Stack::new(i, 1));
-        assert_eq!(s.shield_hand(0), Some(Hand::Off), "{main:?}");
+        assert_eq!(s.shield_hand(0, &w), Some(Hand::Off), "{main:?}");
     }
     // Hungry with bread in the main hand: eating wins.
     s.vitals.hunger.food = 10.0;
     s.inventory.slots[0] = Some(Stack::new(Item::BREAD, 1));
-    assert_eq!(s.shield_hand(0), None);
+    assert_eq!(s.shield_hand(0, &w), None);
     s.inventory.slots[0] = Some(Stack::new(Item::BOW, 1));
-    assert_eq!(s.shield_hand(0), None);
+    assert_eq!(s.shield_hand(0, &w), None);
     // A shield in the main hand is raised from there.
     s.inventory.slots[0] = Some(Stack::new(Item::SHIELD, 1));
-    assert_eq!(s.shield_hand(0), Some(Hand::Main));
+    assert_eq!(s.shield_hand(0, &w), Some(Hand::Main));
 
     // Raising the off-hand shield, then swapping it away lowers it.
     s.inventory.slots[0] = None;
@@ -243,16 +343,17 @@ fn use_falls_back_to_the_offhand_for_blocks_and_torches() {
 
 #[test]
 fn eating_works_from_the_offhand_and_leaves_the_main_hand_alone() {
+    let w = world();
     let mut s = session();
     let mut entities = Entities::new(7);
     s.vitals.hunger.food = 5.0;
     let sword = Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1);
     s.inventory.slots[0] = Some(sword);
     s.inventory.offhand = Some(Stack::new(Item::BREAD, 2));
-    assert_eq!(s.consumable_in_hands(0), Some(Item::BREAD));
+    assert_eq!(s.consumable_in_hands(0, &w), Some(Item::BREAD));
     let mut done = None;
     for _ in 0..40 {
-        let step = s.tick_consumption_either(0, true, &mut entities).unwrap();
+        let step = s.tick_consumption_either(0, true, &w, &mut entities).unwrap();
         if let Some(c) = step.completed {
             done = Some(c);
             break;
@@ -267,24 +368,25 @@ fn eating_works_from_the_offhand_and_leaves_the_main_hand_alone() {
 
 #[test]
 fn a_main_hand_shield_or_bow_keeps_the_use_from_offhand_food() {
+    let w = world();
     for main in [Item::SHIELD, Item::BOW, crate::weapons::TRIDENT, crate::weapons::spear(crate::item::Tier::Iron)] {
         let mut s = session();
         s.vitals.hunger.food = 5.0;
         s.inventory.slots[0] = Some(Stack::new(main, 1));
         s.inventory.offhand = Some(Stack::new(Item::BREAD, 2));
-        assert_eq!(s.consumable_in_hands(0), None, "{main:?}");
-        assert!(s.consumption_duration_either(0).is_err(), "{main:?}");
+        assert_eq!(s.consumable_in_hands(0, &w), None, "{main:?}");
+        assert!(s.consumption_duration_either(0, &w).is_err(), "{main:?}");
     }
     // An interrupted off-hand meal doesn't keep its claim on the next click.
     let mut s = session();
     let mut entities = Entities::new(7);
     s.vitals.hunger.food = 5.0;
     s.inventory.offhand = Some(Stack::new(Item::BREAD, 2));
-    s.tick_consumption_either(0, true, &mut entities).unwrap();
+    s.tick_consumption_either(0, true, &w, &mut entities).unwrap();
     assert!(s.consuming());
     s.cancel_consumption();
     s.inventory.slots[0] = Some(Stack::new(Item::SHIELD, 1));
-    assert_eq!(s.consumable_in_hands(0), None);
+    assert_eq!(s.consumable_in_hands(0, &w), None);
 }
 
 #[test]
@@ -475,8 +577,321 @@ fn a_chest_in_front_takes_the_click_from_the_shield() {
     assert!(!s.held_up_by_use(0, &w, true));
 }
 
+/// Match the host's `use_item_on`. Java 26.4.1's
+/// `BlockTransformer.playerHasBlockingItemUseIntent` would let the
+/// off-hand shield win while standing. This host transforms either way.
+#[test]
+fn a_guest_predicts_a_tool_swing_only_where_the_host_can_use_it() {
+    use crate::world::{copper, overworld_blocks as ob};
+    let mut w = world();
+    let mut entities = Entities::new(7);
+    let target = P + IVec3::new(2, 1, 0);
+    let exposed = copper::block(copper::Family::Block, copper::Stage::Exposed, 0);
+    for (tool, block, covered, sneaking, acts) in [
+        ("iron_hoe", Block::DIRT, false, false, true),
+        ("iron_hoe", Block::DIRT, false, true, true),
+        ("iron_hoe", Block::DIRT, true, false, false),
+        ("iron_hoe", Block::STONE, false, false, false),
+        ("iron_hoe", ob::COARSE_DIRT, false, false, true),
+        ("iron_hoe", ob::ROOTED_DIRT, true, false, true),
+        ("iron_shovel", ob::PODZOL, false, false, true),
+        ("iron_shovel", Block::DIRT, true, false, false),
+        ("iron_axe", Block::LOG, false, false, true),
+        ("iron_axe", exposed, false, false, true),
+        ("iron_axe", Block::STONE, false, false, false),
+        ("honeycomb", exposed, false, false, true),
+        ("shears", Block::PUMPKIN, false, false, true),
+        ("shears", Block::PUMPKIN, false, true, false),
+    ] {
+        w.set_block(target, block);
+        w.set_block(target + IVec3::Y, if covered { Block::STONE } else { Block::AIR });
+        let mut s = session();
+        s.inventory.slots[0] = Some(give(tool));
+        s.inventory.offhand = Some(give("shield"));
+        let what = format!("{tool} on {block:?}, covered={covered}, sneaking={sneaking}");
+        let swing = s.use_swing_hand(0, &w, sneaking);
+        assert_eq!(w.get_block(target), Some(block), "prediction must not edit the world");
+        let ctx = UseContext { sneaking, others: &[], spare_block: false };
+        let used = s.use_held(0, &mut w, &mut entities, &ctx).ok().flatten();
+        assert_eq!(used.is_some_and(|u| !u.off_hand), acts, "host: {what}");
+        assert_eq!(swing, acts.then_some(Hand::Main), "guest: {what}");
+    }
+}
+
+#[test]
+fn a_missed_item_use_does_not_hide_an_offhand_meal() {
+    let mut w = world();
+    let mut entities = Entities::new(7);
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+    for item in [
+        "iron_hoe",
+        "brush",
+        "flint_and_steel",
+        "fire_charge",
+        "bone_meal",
+        "bucket",
+        "glass_bottle",
+        "water_bucket",
+        "firework_rocket",
+        "pig_spawn_egg",
+        "item_frame",
+        "minecart",
+        "end_crystal",
+    ] {
+        let mut s = session();
+        s.inventory.slots[0] = Some(give(item));
+        assert_eq!(s.use_swing_hand(0, &w, false), None, "{item} in air");
+        assert!(s.use_held(0, &mut w, &mut entities, &ctx).ok().flatten().is_none(), "host used {item}");
+        s.inventory.offhand = Some(give("golden_apple"));
+        assert_eq!(s.predict_use(0, &w, false, None), PredictedUse::Eat { hand: Hand::Off, drink: false }, "{item}");
+    }
+    let target = P + IVec3::new(2, 1, 0);
+    for item in ["bucket", "glass_bottle"] {
+        let mut s = session();
+        s.inventory.slots[0] = Some(give(item));
+        s.inventory.offhand = Some(give("golden_apple"));
+        w.set_block(target, Block::STONE);
+        assert!(s.held_up_by_use(0, &w, false));
+        w.set_block(target, Block::WATER);
+        assert_eq!(s.use_swing_hand(0, &w, false), Some(Hand::Main), "{item} at a source");
+        assert!(s.use_held(0, &mut w, &mut entities, &ctx).unwrap().is_some_and(|u| !u.off_hand));
+    }
+}
+
+#[test]
+fn a_failed_stone_placement_leaves_the_other_hand_free() {
+    let mut w = world();
+    let mut s = session();
+    s.inventory.slots[0] = Some(give("stone"));
+    s.inventory.offhand = Some(give("golden_apple"));
+    for (distance, acts) in [(1, false), (2, true)] {
+        let target = P + IVec3::new(distance, 1, 0);
+        w.set_block(target, Block::DIRT);
+        assert_eq!(s.use_swing_hand(0, &w, false), acts.then_some(Hand::Main));
+        assert_eq!(s.held_up_by_use(0, &w, false), !acts);
+        assert_eq!(s.place_held(0, &mut w, &[]).is_ok(), acts);
+        w.set_block(target, Block::AIR);
+    }
+}
+
+#[test]
+fn a_guest_checks_the_tool_hand_face_permissions_and_cooldown() {
+    let mut w = world();
+    let mut s = session();
+    let hoe = give("iron_hoe");
+    s.inventory.slots[0] = Some(hoe);
+    assert_eq!(s.use_swing_hand(0, &w, false), None, "no target");
+    let target = P + IVec3::new(2, 1, 0);
+    w.set_block(target, Block::DIRT);
+    s.inventory.offhand = Some(give("shield"));
+    s.vitals.cooldowns.start(&hoe, 20);
+    assert!(s.held_up_by_use(0, &w, false));
+    s.vitals.cooldowns.tick(1.);
+    s.set_mode(GameMode::Adventure);
+    assert!(s.held_up_by_use(0, &w, false));
+    s.set_mode(GameMode::Survival);
+    s.inventory.offhand = Some(hoe);
+    s.inventory.slots[0] = Some(give("stick"));
+    assert_eq!(s.use_swing_hand(0, &w, false), Some(Hand::Off));
+    w.set_block(P + IVec3::Y * 3, Block::DIRT);
+    s.player.pitch = std::f32::consts::FRAC_PI_2 - 0.01;
+    assert_eq!(s.block_target_with(&w, 0).unwrap().1, IVec3::NEG_Y);
+    assert_eq!(s.use_swing_hand(0, &w, false), None, "the bottom face cannot be tilled");
+}
+
 fn give(text: &str) -> Stack {
     crate::agent::item_argument::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+#[test]
+fn riptide_keeps_the_main_hand_in_rain_but_passes_under_a_roof() {
+    use crate::world::{
+        terrain::{Dimension, Generation},
+        world_type::{WorldKind, WorldOptions},
+    };
+    use std::time::{Duration, Instant};
+
+    let plains = Arc::new(WorldOptions::new(WorldKind::Flat(Default::default())));
+    let generator = Generator::with_options(7, Dimension::Overworld, Generation::LATEST, plains);
+    let mut w = World::new_remote(Arc::new(generator), 2);
+    for y in Dimension::Overworld.chunk_rows() {
+        w.receive_chunk(IVec3::new(0, y, 0), World::flat_test_chunk(y, P.y - 1));
+    }
+    let until = Instant::now() + Duration::from_secs(10);
+    while w.snow_line_at(P.x, P.z).is_none() {
+        assert!(Instant::now() < until, "waiting for the plains weather data");
+        w.update_background();
+        std::thread::yield_now();
+    }
+    w.raining = true;
+    let mut s = session();
+    let mut trident = Stack::new(crate::weapons::TRIDENT, 1);
+    trident.enchants = trident.enchants.with(enchant::Enchantment::Riptide, 1);
+    s.inventory.slots[0] = Some(trident);
+    s.inventory.offhand = Some(Stack::new(Item::SPYGLASS, 1));
+    assert!(s.in_water_or_rain(&w));
+    assert!(!s.start_scoping(0, &w));
+    let mut entities = Entities::new(7);
+    let charge = |s: &mut PlayerSession, w: &World, entities: &mut Entities| {
+        s.start_draw(0, w, entities).unwrap();
+        for _ in 0..10 {
+            s.tick_draw(0, true, w, entities);
+        }
+    };
+    charge(&mut s, &w, &mut entities);
+    let roof = P + 3 * IVec3::Y;
+    w.set_block(roof, Block::GLASS);
+    assert!(w.sky_exposed(P));
+    assert!(s.release_draw(0, &w, &mut entities).is_none(), "sheltered since starting the charge");
+    assert!(!s.spinning());
+    assert_eq!(s.inventory.get(0).unwrap().damage, 0);
+    s.player.in_water = true;
+    assert!(s.start_draw(0, &w, &mut entities).is_some(), "water still permits Riptide under glass");
+    s.cancel_draw();
+    s.player.in_water = false;
+    for block in [Block::GLASS, Block::LEAVES, Block::STONE] {
+        w.set_block(roof, block);
+        assert!(!s.in_water_or_rain(&w), "{block:?}");
+        assert!(s.start_draw(0, &w, &mut entities).is_none());
+        assert!(s.start_scoping(0, &w));
+        assert!(s.using(0).unwrap().off);
+        s.stop_scoping();
+    }
+    w.set_block(roof, Block::AIR);
+    charge(&mut s, &w, &mut entities);
+    assert!(s.release_draw(0, &w, &mut entities).is_some());
+    assert!(s.spinning(), "removing the roof restores Riptide");
+}
+
+#[test]
+fn each_hand_checks_its_own_cooldown_before_starting_use() {
+    let w = world();
+    let mut s = session();
+    let glass = give(r#"spyglass[use_cooldown={seconds:1,cooldown_group:"test:main"}]"#);
+    let other = Stack::new(Item::SPYGLASS, 1);
+    s.inventory.slots[0] = Some(glass);
+    s.inventory.offhand = Some(other);
+    s.vitals.cooldowns.start(&glass, 20);
+    assert!(s.start_scoping(0, &w));
+    assert!(s.using(0).unwrap().off);
+    s.stop_scoping();
+    s.vitals.cooldowns.start(&other, 20);
+    assert!(!s.start_scoping(0, &w));
+    assert!(!s.held_up_by_use(0, &w, false));
+    assert_eq!(s.use_swing_hand(0, &w, false), None, "neither cooldown swings an arm");
+    s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+    assert_eq!(s.shield_hand(0, &w), Some(Hand::Off));
+    s.inventory.offhand = Some(Stack::new(Item::MILK_BUCKET, 1));
+    assert_eq!(s.consumable_in_hands(0, &w), Some(Item::MILK_BUCKET));
+    s.vitals.cooldowns.tick(1.);
+    assert_eq!(s.consumable_in_hands(0, &w), None);
+    assert!(s.start_scoping(0, &w));
+    assert!(!s.using(0).unwrap().off);
+}
+
+#[test]
+fn a_ready_meal_cannot_take_over_the_hand_already_in_use() {
+    let w = world();
+    let main = give("golden_apple");
+    for item in [Item::SHIELD, Item::SPYGLASS] {
+        let mut s = session();
+        s.inventory.slots[0] = Some(main);
+        s.inventory.offhand = Some(Stack::new(item, 1));
+        s.vitals.cooldowns.start(&main, 1);
+        let held = PredictedUse::Hold { hand: Hand::Off, animation: UseAnimation::of(item) };
+        assert_eq!(s.predict_use(0, &w, false, None), held);
+        if item == Item::SHIELD {
+            assert!(s.start_blocking(0, &w));
+        } else {
+            assert!(s.start_scoping(0, &w));
+        }
+        s.vitals.cooldowns.tick(0.05);
+        assert!(!s.item_cooling_down(0));
+        assert_eq!(s.predict_use(0, &w, false, None), held);
+        assert_eq!(s.using_item(), item == Item::SHIELD);
+        assert!(s.using(0).unwrap().off);
+        s.tick_blocking(0, false);
+        s.tick_scoping(0, false);
+        assert_eq!(s.predict_use(0, &w, false, None), PredictedUse::Eat { hand: Hand::Main, drink: false });
+    }
+}
+
+#[test]
+fn a_failed_held_use_neither_swings_nor_hides_an_offhand_action() {
+    let mut w = world();
+    w.set_block(P + IVec3::new(2, 1, 0), Block::STONE);
+    let mut s = session();
+    let trident = Stack::new(crate::weapons::TRIDENT, 1);
+    let worn = Stack { damage: trident.durability().unwrap() - 1, ..trident };
+    let riptide = Stack { enchants: trident.enchants.with(enchant::Enchantment::Riptide, 1), ..trident };
+    s.vitals.hunger.food = 20.;
+    for unavailable in [give("bread"), give("bread[blocks_attacks={}]"), worn, riptide] {
+        for off in [false, true] {
+            s.inventory.slots[0] = (!off).then_some(unavailable);
+            s.inventory.offhand = off.then_some(unavailable);
+            assert!(!s.held_up_by_use(0, &w, false), "{unavailable:?}, off={off}");
+            assert_eq!(s.use_swing_hand(0, &w, false), None, "{unavailable:?}, off={off}");
+        }
+        s.inventory.slots[0] = Some(unavailable);
+        for other in ["stone", "bundle", "ender_pearl", "snowball"] {
+            s.inventory.offhand = Some(give(other));
+            assert!(!s.held_up_by_use(0, &w, false), "{unavailable:?}, {other}");
+            assert_eq!(s.use_swing_hand(0, &w, false), Some(Hand::Off), "{unavailable:?}, {other}");
+        }
+        s.inventory.offhand = Some(give("shield"));
+        assert_eq!(s.shield_hand(0, &w), Some(Hand::Off));
+        assert!(s.held_up_by_use(0, &w, false));
+        assert_eq!(s.use_swing_hand(0, &w, false), None);
+    }
+    s.inventory.slots[0] = Some(give("stick"));
+    s.inventory.offhand = Some(riptide);
+    s.player.in_water = true;
+    assert!(s.held_up_by_use(0, &w, false));
+    s.vitals.cooldowns.start(&riptide, 20);
+    assert!(!s.held_up_by_use(0, &w, false));
+    assert_eq!(s.use_swing_hand(0, &w, false), None);
+}
+
+#[test]
+fn a_passengers_noninteractive_stack_passes_to_an_offhand_meal() {
+    let mut w = world();
+    let mut s = session();
+    s.player.vehicle = Some(1);
+    s.vitals.hunger.food = 8.;
+    s.inventory.offhand = Some(give("bread"));
+    for main in ["stick", "iron_ingot", "mace", "bread[!consumable]", "stone"] {
+        s.inventory.slots[0] = Some(give(main));
+        assert!(s.held_up_by_use(0, &w, false), "{main}");
+        assert_eq!(s.use_swing_hand(0, &w, false), None, "{main}");
+    }
+    for main in ["bundle", "ender_pearl", "snowball", "wind_charge", "iron_helmet", "writable_book"] {
+        s.inventory.slots[0] = Some(give(main));
+        assert_eq!(s.use_swing_hand(0, &w, false), Some(Hand::Main), "{main}");
+    }
+    s.vitals.pearl_cooldown = 1.;
+    s.vitals.wind_charge_cooldown = 1.;
+    s.vitals.chorus_cooldown = 1.;
+    s.vitals.horn_cooldown = 1.;
+    s.hands.cooldown = 20;
+    for main in [
+        Item::ENDER_PEARL,
+        crate::world::trial::WIND_CHARGE,
+        crate::content::chorus::CHORUS_FRUIT,
+        Item::GOAT_HORN,
+        Item::SHIELD,
+    ] {
+        s.inventory.slots[0] = Some(Stack::new(main, 1));
+        assert_eq!(s.consumable_in_hands(0, &w), Some(Item::BREAD), "{main:?}");
+        assert!(s.held_up_by_use(0, &w, false), "{main:?}");
+        assert_eq!(s.use_swing_hand(0, &w, false), None, "{main:?}");
+    }
+    w.set_block(P + IVec3::new(2, 1, 0), Block::CHEST);
+    assert_eq!(s.use_swing_hand(0, &w, false), Some(Hand::Main), "a passenger can still open a chest");
+    assert!(s.held_up_by_use(0, &w, true), "sneaking skips the chest");
+    s.player.hands_busy = true;
+    assert_eq!(s.use_swing_hand(0, &w, false), None, "steering prevents the click");
+    s.inventory.slots[0] = Some(give("bundle"));
+    assert_eq!(s.bundle_hand(0, &w), None);
 }
 
 /// `Item.getUseAnimation`: a stack's `consumable` says how it is held up,
@@ -504,7 +919,7 @@ fn a_stacks_own_components_say_how_it_is_used() {
             s.vitals.hunger.food = 8.0;
             *(if off { &mut s.inventory.offhand } else { &mut s.inventory.slots[0] }) = Some(give(text));
             assert!(s.held_up_by_use(0, &w, false), "{text}");
-            s.tick_consumption_either(0, true, &mut Entities::new(1)).unwrap();
+            s.tick_consumption_either(0, true, &w, &mut Entities::new(1)).unwrap();
             let using = s.using(0).unwrap();
             assert_eq!((using.animation, using.off), (animation, off), "{text}");
         }
@@ -513,7 +928,7 @@ fn a_stacks_own_components_say_how_it_is_used() {
         let mut s = session();
         s.inventory.slots[0] = Some(give(text));
         assert!(s.held_up_by_use(0, &w, false), "{text}");
-        assert!(s.start_blocking(0), "{text}");
+        assert!(s.start_blocking(0, &w), "{text}");
         assert_eq!(s.using(0).map(|u| u.animation), Some(Use::Block), "{text}");
     }
     // What was taken off holds nothing up, and a hat that would block is

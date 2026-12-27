@@ -452,6 +452,9 @@ binary framing:
 - the player's own state (vitals, XP, effects, seat) and its open
   screen (container contents, work slots, brewing stand, merchant offers or
   vehicle storage);
+- an optional `elder_curse` event for the affected player only. Both
+  boolean values show the image. Only `true` plays the sound. Restoring
+  Mining Fatigue from a save does not repeat the event.
 - other players as a lite pose, the host's own as anyone's: position, look,
   held item, armor, health, seat, arm swing, eating, sneaking, sprinting
   (`sprint`), gliding and `pose` (Java's `DATA_POSE`, numbered 0 standing,
@@ -459,7 +462,11 @@ binary framing:
   their legs, body, wings and swim itself, as `RemotePlayer.tick` does. Book
   and storage contents are omitted from other players' equipment, and a stack
   whose text is over 2 KiB leaves out what isn't seen on it;
-- time, weather and nearby mobs. Each pose includes the mob's age group,
+- time and weather, including the optional `day_count` and
+  `thunder_strength` fields. The guest applies the snapshot before
+  replaying unacknowledged input, so rain can enable Riptide. Replay
+  does not advance a horn or bundle timer again.
+- nearby mobs. Each pose includes the mob's age group,
   animation clock and light. In a frozen game (`/tick freeze`) a mob whose
   clock stands still isn't animated. It also carries the active appearance fields,
   including a cold strider's coat and shiver, a piglin's hands and pose,
@@ -590,8 +597,9 @@ while the host keeps the full stack and processes clicks against it.
 Sockets are nonblocking during gameplay. Each peer has at most 2 MiB queued;
 chunk sending yields at 512 KiB backlog and sends at most 32 new chunks per
 host tick. Polling limits bytes, frames and accepts. A desktop host admits at
-most eight joined guests; a dedicated server admits `max-players` (20 by
-default). Either accepts a few more connections than that, so a status
+most eight joined guests. The LAN advertisement and `/list` include the
+host for a total capacity of nine. A dedicated server admits
+`max-players` (20 by default). Either accepts a few more connections, so a status
 request or a refused player still gets an answer. These limits apply only to
 players online. Worlds keep past guests' profiles in the `agents` array in
 `level.txt` and load each session when that guest joins. Older builds read

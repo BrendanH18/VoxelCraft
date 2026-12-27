@@ -83,10 +83,41 @@ fn listener_tags_match_java_both_ways() {
             assert_eq!(named, java.contains(e["name"].as_str().unwrap()), "{tag} on {}", e["name"]);
         }
     }
-    // Wool occludes; wool and carpets dampen; amethyst blocks resonate.
+    // Full wool blocks occlude and dampen. Amethyst blocks resonate.
     assert_eq!(f["block_tags"]["occludes_vibration_signals"], serde_json::json!(["#minecraft:wool"]));
     assert!(vibration::occludes(Block::WOOL) && vibration::dampens(Block::WOOL));
     assert_eq!(f["block_tags"]["vibration_resonators"], serde_json::json!(["minecraft:amethyst_block"]));
+}
+
+#[test]
+fn sculk_and_vibration_block_tags_cover_every_state_of_their_members() {
+    use voxelcraft::{
+        commands::blocks::state_java_id,
+        datapack::active::builtin_tag,
+        world::{block::STATE_CAPACITY, sculk_spread},
+    };
+
+    for (tag, member) in [
+        ("sculk_replaceable", sculk_spread::replaceable as fn(Block) -> bool),
+        ("dampens_vibrations", vibration::dampens),
+        ("occludes_vibration_signals", vibration::occludes),
+    ] {
+        let expected: BTreeSet<_> = builtin_tag("block", tag).unwrap().iter().map(String::as_str).collect();
+        let mut seen = BTreeSet::new();
+        let mut wrong = BTreeSet::new();
+        for b in (0..STATE_CAPACITY as u16).map(Block) {
+            let Some(id) = state_java_id(b) else { continue };
+            let included = member(b);
+            if included {
+                seen.insert(id);
+            }
+            if included != expected.contains(id) {
+                wrong.insert(id);
+            }
+        }
+        assert!(wrong.is_empty(), "{tag} disagrees for states of {wrong:?}");
+        assert_eq!(seen, expected, "{tag}");
+    }
 }
 
 #[test]
@@ -122,8 +153,8 @@ const COVERAGE: &[(&str, &str)] = &[
     ("core.dispenser.DispenseItemBehavior$4.execute", "posted: automation dispense (bucket pickup)"),
     ("core.dispenser.DispenseItemBehavior$6.execute", "posted: automation dispense (TNT)"),
     ("core.dispenser.DispenseItemBehavior$7.execute", "posted: automation dispense (wither skull)"),
-    ("core.dispenser.DispenseItemBehavior$8.execute", "absent: dispensers don't place carved pumpkins"),
-    ("core.dispenser.DispenseItemBehavior$9.takeLiquid", "absent: dispensers don't fill glass bottles"),
+    ("core.dispenser.DispenseItemBehavior$8.execute", "posted: dispensing place_dispensed_pumpkin"),
+    ("core.dispenser.DispenseItemBehavior$9.takeLiquid", "posted: dispense_behavior fill_bottle"),
     ("core.dispenser.FlintAndSteelDispenseItemBehavior.execute", "absent: dispensers don't use flint and steel"),
     ("core.dispenser.ShearsDispenseItemBehavior.tryShearBeehive", "absent: dispensers don't use shears"),
     ("core.dispenser.ShearsDispenseItemBehavior.tryShearEntity", "absent: dispensers don't use shears"),
@@ -588,6 +619,88 @@ fn dispensers_click_empty_and_post_their_bucket_behaviours() {
     w.set_block(dropper - IVec3::X, r::REDSTONE_BLOCK);
     ticks(&mut w, 5);
     assert!(kinds(&at(&mut w, dropper)).is_empty());
+}
+
+#[test]
+fn a_dispensed_pumpkin_posts_one_placement_even_when_the_build_disappears() {
+    use voxelcraft::entity::{Entities, golem::finish_golems};
+
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let head = P + IVec3::X;
+    let neck = head + IVec3::X;
+    let base = neck + IVec3::X;
+    w.set_block(neck, Block::SNOW);
+    w.set_block(base, Block::SNOW);
+    w.set_block(P, r::dispenser(2, false));
+    w.chest_mut(P).unwrap().slots[0] = Some(Stack::new(Block::CARVED_PUMPKIN, 2));
+    w.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    ticks(&mut w, 5);
+    assert_eq!(w.get_block(head), Some(Block::AIR));
+    assert_eq!(w.take_break_sounds(), [(head, Block::CARVED_PUMPKIN), (neck, Block::SNOW), (base, Block::SNOW)]);
+    finish_golems(&mut w, &mut e);
+    assert_eq!(e.mobs.len(), 1);
+    assert!(w.drops.is_empty() && e.items.is_empty());
+    let events = w.take_entity_game_events();
+    assert_eq!(kinds(&events), [GameEvent::BlockPlace]);
+    assert_eq!(events[0].pos, head.as_dvec3() + DVec3::splat(0.5));
+    assert_eq!((events[0].source, events[0].affected), (EventSource::NONE, None));
+
+    w.set_block(P - IVec3::X, Block::AIR);
+    w.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    ticks(&mut w, 5);
+    w.tick_automation_entities(&mut e);
+    assert_eq!(w.chest(P).unwrap().slots[0], Some(Stack::new(Block::CARVED_PUMPKIN, 1)));
+    assert!(at(&mut w, head).is_empty());
+}
+
+#[test]
+fn dispenser_bottle_pickup_is_at_the_dispenser_only_on_a_fill() {
+    use voxelcraft::{entity::Entities, event_cues::Cue, potion::Potion, world::bees};
+
+    let hive = |honey| bees::block(false, Facing::East, honey);
+    let center = P.as_dvec3() + DVec3::splat(0.5);
+    let sensor = P + IVec3::Z * 4;
+    for (target, filled, after) in [
+        (Block::WATER, Some(Item::potion(Potion::WATER)), Block::WATER),
+        (hive(5), Some(Item::HONEY_BOTTLE), hive(0)),
+        (hive(4), None, hive(4)),
+    ] {
+        let mut w = world();
+        let mut e = Entities::new(1);
+        w.set_block(sensor, cb::SCULK_SENSOR);
+        w.set_block(P, r::dispenser(2, false));
+        w.set_block(P + IVec3::X, target);
+        w.chest_mut(P).unwrap().slots[0] = Some(Stack::new(Item::GLASS_BOTTLE, 1));
+        w.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+        ticks(&mut w, 5);
+        assert!(w.has_deferred_dispenses());
+        // A save between the scheduled tick and the entity pass must
+        // still produce exactly one pickup.
+        w.load_automation(&w.automation_to_string());
+        w.tick_automation_entities(&mut e);
+        w.tick_automation_entities(&mut e);
+        let pickups: Vec<_> = w
+            .take_entity_game_events()
+            .into_iter()
+            .filter(|p| p.event == GameEvent::FluidPickup)
+            .map(|p| (p.pos, p.source, p.affected))
+            .collect();
+        assert_eq!(w.get_block(P + IVec3::X), Some(after));
+        assert_eq!(w.chest(P).unwrap().slots[0], filled.map(|item| Stack::new(item, 1)));
+        if filled.is_some() {
+            assert_eq!(pickups, [(center, EventSource::NONE, None)], "{target:?}");
+            assert_eq!(w.take_cue_sounds(), [(center + DVec3::X * 0.5, Cue::BottleFill)]);
+            assert!(e.items.is_empty());
+        } else {
+            assert!(pickups.is_empty());
+            assert_eq!(w.take_cue_sounds(), [(center, Cue::DispenserDispense)]);
+            assert_eq!(e.items.len(), 1);
+            assert_eq!(e.items[0].stack.item, Item::GLASS_BOTTLE);
+        }
+        ticks(&mut w, 5);
+        assert_eq!(w.sculk_entity(sensor).unwrap().last_frequency, if filled.is_some() { 12 } else { 0 });
+    }
 }
 
 #[test]

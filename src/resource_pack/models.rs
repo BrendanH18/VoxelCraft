@@ -874,8 +874,34 @@ fn quadrant(v: Option<&Value>) -> u8 {
     (deg / 90) as u8
 }
 
+/// Java 26.4.1 `BlockStateModel.Unbaked.ELEMENT_CODEC`: only a list
+/// entry has a weight. An omitted weight is one.
+fn weight(entry: &Value) -> Option<i32> {
+    let Some(w) = entry.get("weight") else { return Some(1) };
+    i32::try_from(w.as_u64()?).ok().filter(|&w| w > 0)
+}
+
+/// Check a definition once, before expanding it into states and neighbour
+/// combinations. Each list is a separate `WeightedRandom.getTotalWeight`
+/// and must fit the positive int bound of `BitRandomSource.nextInt`.
+fn check_weights(def: &Value) -> Result<(), &'static str> {
+    let variants = def.get("variants").and_then(Value::as_object).into_iter().flat_map(|v| v.values());
+    let parts = def.get("multipart").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.get("apply"));
+    for list in variants.chain(parts).filter_map(Value::as_array) {
+        let mut total = 0i32;
+        for entry in list {
+            let w = weight(entry).ok_or("variant weight must be a positive int")?;
+            total = total.checked_add(w).ok_or("sum of variant weights exceeds 2147483647")?;
+        }
+        if total == 0 {
+            return Err("weighted variant list is empty");
+        }
+    }
+    Ok(())
+}
+
 fn choices(v: &Value) -> Vec<Choice> {
-    let one = |o: &Value| {
+    let one = |o: &Value, weight| {
         Some(Choice {
             model: full_id(o.get("model")?.as_str()?),
             rot: Rotation {
@@ -884,12 +910,12 @@ fn choices(v: &Value) -> Vec<Choice> {
                 z: quadrant(o.get("z")),
                 uvlock: o.get("uvlock").and_then(Value::as_bool).unwrap_or(false),
             },
-            weight: o.get("weight").and_then(Value::as_u64).unwrap_or(1).max(1) as u32,
+            weight,
         })
     };
     match v {
-        Value::Array(a) => a.iter().filter_map(one).take(MAX_CHOICES).collect(),
-        o => one(o).into_iter().collect(),
+        Value::Array(a) => a.iter().filter_map(|o| one(o, weight(o)? as u32)).take(MAX_CHOICES).collect(),
+        o => one(o, 1).into_iter().collect(),
     }
 }
 
@@ -931,8 +957,13 @@ fn when_matches(w: &Value, props: &Properties) -> bool {
 }
 
 /// The models a blockstate definition gives a state with `props` (`None`
-/// when no variant matches).
+/// when no variant matches or the definition has invalid weights).
 pub fn select(def: &Value, props: &Properties) -> Option<Selected> {
+    check_weights(def).ok()?;
+    select_checked(def, props)
+}
+
+fn select_checked(def: &Value, props: &Properties) -> Option<Selected> {
     if let Some(variants) = def.get("variants").and_then(Value::as_object) {
         let (_, v) = variants.iter().find(|(key, _)| key_matches(key, props))?;
         let c = choices(v);
@@ -983,9 +1014,9 @@ impl JavaFaces {
     /// `None` where the state's look is put together from several parts.
     pub fn of(&mut self, b: Block) -> Option<([Option<String>; 6], u8)> {
         let id = crate::commands::blocks::state_java_id(b)?;
-        let file = || vanilla_json("minecraft", &format!("blockstates/{id}.json"));
+        let file = || vanilla_json("minecraft", &format!("blockstates/{id}.json")).filter(|d| check_weights(d).is_ok());
         let def = self.blockstates.entry(id).or_insert_with(file).as_ref()?;
-        let Selected::Variants(choices) = select(def, &state::stored(b))? else { return None };
+        let Selected::Variants(choices) = select_checked(def, &state::stored(b))? else { return None };
         let choice = choices.first()?;
         let model = self.resolver.resolve(&choice.model)?;
         let turn = choice.rot.matrix();
@@ -1361,18 +1392,18 @@ impl StateModel {
     }
 }
 
-/// [`Blocks::state`]'s flag for a state whose model depends on its neighbours.
+/// [`Blocks::state`]'s flag for a model derived from neighbours or motion.
 pub const STATE_DERIVED: u32 = 1 << 31;
 
 /// Every taken-over block state's baked model.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Blocks {
     /// Per state id: 0 for the game's own drawing, else 1 + its index in
-    /// [`Blocks::models`], or for a state whose model depends on its
-    /// neighbours [`STATE_DERIVED`], its [`Derived`] kind in bits 24 to
+    /// [`Blocks::models`], or for a state with computed properties
+    /// [`STATE_DERIVED`], its [`Derived`] kind in bits 24 to
     /// 30 and where its combinations start in [`Blocks::derived`].
     pub state: Vec<u32>,
-    /// Per combination of a neighbour-shaped state's connection
+    /// Per combination of a state's derived
     /// properties ([`Derived::combo`]): 1 + its model's index in
     /// [`Blocks::models`], or 0 where the blockstate gives it no model.
     pub derived: Vec<u32>,
@@ -1384,7 +1415,7 @@ pub struct Blocks {
 
 impl Blocks {
     /// The model drawn for state `b`, if a pack took it over and it
-    /// doesn't depend on the block's neighbours.
+    /// doesn't depend on the block's neighbours or motion.
     #[inline]
     pub fn model(&self, b: Block) -> Option<&StateModel> {
         match self.state.get(usize::from(b.0)) {
@@ -1408,7 +1439,17 @@ impl Blocks {
         self.models.get((m as usize).checked_sub(1)?)
     }
 
-    /// The model of state `b` with the connection properties of
+    /// A moving block stands alone. Only a sliding piston head takes
+    /// a different model according to its progress.
+    fn loose_model(&self, b: Block, short_head: bool) -> Option<&StateModel> {
+        if short_head && Derived::of(b) == Some(Derived::PistonHead) {
+            self.model_combo(b, 1)
+        } else {
+            self.model_at(b, &|_| Block::AIR)
+        }
+    }
+
+    /// The model of state `b` with the derived properties of
     /// combination `combo` (a taken-over fence with given arms).
     pub fn model_combo(&self, b: Block, combo: usize) -> Option<&StateModel> {
         let i = *self.state.get(usize::from(b.0))?;
@@ -1489,10 +1530,12 @@ impl BlockBaker {
         };
         let mut parts = Vec::new();
         for list in &lists {
-            let mut part = Part { total: 0, choices: Vec::new() };
+            // `check_weights` bounded the entire list, including any
+            // entries omitted by MAX_CHOICES.
+            let total = list.iter().map(|c| c.weight).sum();
+            let mut part = Part { total, choices: Vec::with_capacity(list.len()) };
             for c in list {
                 let (start, len, ao) = self.bake(resolver, layers, files, b, sources, c).unwrap_or((0, 0, true));
-                part.total += c.weight;
                 part.choices.push(BakedChoice { weight: c.weight, start, len, ao });
             }
             parts.push(part);
@@ -1627,7 +1670,7 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
     let mut defs: HashMap<&'static str, Option<(Arc<Value>, bool)>> = HashMap::new();
     let mut taken: std::collections::BTreeSet<&'static str> = Default::default();
     // Whether any model a blockstate file names comes from a pack (for the
-    // states whose models depend on their neighbours).
+    // states whose models depend on their neighbours or motion).
     let mut names_pack_model: HashMap<&'static str, bool> = HashMap::new();
     for state in 1..STATE_CAPACITY as u16 {
         let b = Block(state);
@@ -1642,7 +1685,13 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
             .entry(id)
             .or_insert_with(|| {
                 let (ns, path) = split_id(id);
-                files.json(ns, &format!("blockstates/{path}.json")).map(|(v, p)| (Arc::new(v), p))
+                let file = format!("blockstates/{path}.json");
+                let (def, from_pack) = files.json(ns, &file)?;
+                if let Err(reason) = check_weights(&def) {
+                    resolver.warnings.push(format!("{ns}:{file}: {reason}"));
+                    return None;
+                }
+                Some((Arc::new(def), from_pack))
             })
             .clone()
         else {
@@ -1651,7 +1700,7 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
         let mut props = state::stored(b);
         let sources = state::tint_sources(id, b);
         let Some(kind) = Derived::of(b) else {
-            let Some(selected) = select(&def, &props) else { continue };
+            let Some(selected) = select_checked(&def, &props) else { continue };
             let from_pack =
                 def_from_pack || selected.choices().any(|c| resolver.resolve(&c.model).is_some_and(|m| m.from_pack));
             if !from_pack {
@@ -1668,8 +1717,8 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
             taken.insert(id);
             continue;
         };
-        // A fence, wall, pane, wire, string, gate, chorus plant or door's
-        // upper half: one model per combination of the properties the mesher works out.
+        // One model per combination of properties derived from neighbours
+        // or from motion (a piston head's short arm).
         let from_pack = def_from_pack
             || *names_pack_model.entry(id).or_insert_with(|| {
                 let mut models = Vec::new();
@@ -1684,7 +1733,7 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
         for combo in 0..kind.combos() {
             props.truncate(stored);
             kind.props(combo, &mut props);
-            let index = match select(&def, &props) {
+            let index = match select_checked(&def, &props) {
                 Some(selected) => blocks.state_model(&mut resolver, &mut layers, files, b, &sources, selected),
                 None => 0,
             };
@@ -1732,6 +1781,8 @@ pub struct Loose {
     pub seed: [i32; 3],
     /// The biome colours where it is, by [`TintKind::index`].
     pub biome: [u32; 4],
+    /// `PistonHeadBlock.SHORT` on a sliding head, false on other blocks.
+    pub short_head: bool,
 }
 
 /// The quads of a pack's model of state `b` drawn loose, or `None` where
@@ -1755,7 +1806,7 @@ pub fn visit_loose_quads(
     mut visit: impl FnMut(crate::world::colour_blocks::banner::Quad, usize),
 ) -> Option<()> {
     let pack = installed()?;
-    let model = pack.blocks.model_at(b, &|_| Block::AIR)?;
+    let model = pack.blocks.loose_model(b, loose.short_head)?;
     let over = |colour: u32, painted: u32| {
         let c = |shift: u32| {
             let (a, b) = ((colour >> shift & 0xFF) as f32, (painted >> shift & 0xFF).max(1) as f32);

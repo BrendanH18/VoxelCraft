@@ -24,6 +24,7 @@ use voxelcraft::entity::PlayerId;
 use winit::keyboard::KeyCode;
 
 use super::Game;
+use super::chat_click::CommandCheck;
 use super::gui::{self, BUTTON_H, Clipboard, Confirm, Key, Look, Rect, Screen, Size, Step, TextField, Widget, style};
 use super::menu::MenuAction;
 use super::options::OptionsHost;
@@ -201,15 +202,6 @@ impl After {
             After::Wait => Step::replace(Waiting::new(place.clone())),
         }
     }
-}
-
-/// What `ClientPacketListener.verifyCommand` finds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CommandCheck {
-    NoIssues,
-    ParseErrors,
-    SignatureRequired,
-    PermissionsRequired,
 }
 
 /// The commands whose message argument Java signs (`SignableCommand`):
@@ -426,14 +418,10 @@ impl Game {
         match event {
             ClickEvent::RunCommand(command) => {
                 let line = command.strip_prefix('/').unwrap_or(&command).to_string();
-                let key = match self.check_dialog_command(place.seat(), &line) {
-                    CommandCheck::NoIssues => {
-                        self.run_dialog_command(place.seat(), &line);
-                        return after.step(place);
-                    }
-                    CommandCheck::ParseErrors => "multiplayer.confirm_command.parse_errors",
-                    CommandCheck::PermissionsRequired => "multiplayer.confirm_command.permissions_required",
-                    CommandCheck::SignatureRequired => "multiplayer.confirm_command.signature_required",
+                let check = self.check_dialog_command(place.seat(), &line);
+                let Some(key) = check.message_key() else {
+                    self.run_dialog_command(place.seat(), &line);
+                    return after.step(place);
                 };
                 let lines: Vec<String> =
                     dialog::text::tr_with(key, std::slice::from_ref(&line)).split('\n').map(str::to_string).collect();
@@ -442,7 +430,7 @@ impl Game {
                 let from = place.clone();
                 // v1.13 Track 4: a controller player has no chat screen to
                 // send it from, so once confirmed it runs.
-                if key.ends_with("signature_required") && place.seat.is_none() {
+                if check == CommandCheck::SignatureRequired && place.seat.is_none() {
                     // `openSignedCommandSendConfirmationWindow`: to the chat
                     // screen when the dialog closes onto play, else copied.
                     if after == After::Close && place.over_game {

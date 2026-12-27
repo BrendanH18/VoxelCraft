@@ -104,7 +104,7 @@ impl RecoverWorld {
 
     /// Restores the level file once the backup has run, as Java's
     /// `attemptRestore` does whether or not the backup worked.
-    fn restore<H: TitleHost>(host: &mut H, dir: String, backup: prompts::Made, stale: &Cell<bool>) -> Step<H> {
+    fn restore<H: TitleHost>(host: &mut H, dir: String, backup: prompts::Made, stale: Rc<Cell<bool>>) -> Step<H> {
         let storage = Storage::for_world(host.saves_dir().join(&dir));
         let mut lines = Vec::new();
         if let Err(e) = &backup {
@@ -125,8 +125,8 @@ impl RecoverWorld {
                 lines.insert(0, "Recovery was successful!".to_string());
                 Step::replace(
                     Confirm::new("Recovery done", lines, "Continue", move |host: &mut H| {
-                        // Read again: the restored file has its own mods.
-                        worlds::summary(host.saves_dir(), &dir).map_or(Step::Stay, |w| select::play(host, &w))
+                        // Like WorldOpenFlows.openWorldLoadLevelData, check the restored save from the start.
+                        select::open(host, &dir, stale)
                     })
                     .no("Back"),
                 )
@@ -171,7 +171,7 @@ impl<H: TitleHost> Screen<H> for RecoverWorld {
         match id {
             Id::Restore if self.can_restore => {
                 let (dir, stale) = (self.dir.clone(), self.stale.clone());
-                Step::push(prompts::backup(host, &self.dir, move |host, made| Self::restore(host, dir, made, &stale)))
+                Step::push(prompts::backup(host, &self.dir, move |host, made| Self::restore(host, dir, made, stale)))
             }
             Id::Restore => Step::Stay,
             Id::Back => Step::Pop,

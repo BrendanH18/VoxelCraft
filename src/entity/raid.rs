@@ -21,6 +21,7 @@ use crate::inventory::Stack;
 use crate::item::Item;
 use crate::simulation::difficulty::Difficulty;
 use crate::simulation::effects::Effect;
+use crate::world::heightmap::Heightmap;
 
 // ---------------------------------------------------------------- Raid
 
@@ -667,16 +668,15 @@ pub fn roll_gift(table: &[GiftEntry], rng: &mut super::Rng) -> Option<Stack> {
 // ---------------------------------------------------------------- villages
 
 /// Sections holding an occupied village POI (`PoiTypeTags.VILLAGE` with
-/// `Occupancy.IS_OCCUPIED`): a claimed bed or job site, or a bell near one.
+/// `Occupancy.IS_OCCUPIED`): a claimed bed, job site or meeting bell.
 #[derive(Clone, Debug, Default)]
 pub struct VillageSections {
     sections: FxHashSet<IVec3>,
-    /// Claimed and unclaimed beds (`PoiTypes.HOME`), for raiders walking
-    /// through the village and villagers hiding.
+    /// Claimed and unclaimed beds (`PoiTypes.HOME`) for raiders walking
+    /// through the village.
     pub homes: Vec<IVec3>,
-    /// v1.0 second gap round R12b: the occupied village POIs themselves
-    /// (claimed beds and job sites, bells near a claim), which zombies'
-    /// `MoveThroughVillageGoal` walks to.
+    /// The occupied POIs used by `Raids.createOrExtendRaid` and zombies'
+    /// `MoveThroughVillageGoal`. A shared meeting bell occurs only once.
     pub occupied: Vec<IVec3>,
     built: Option<i64>,
 }
@@ -1084,51 +1084,25 @@ impl Entities {
         if !force && self.raids.villages.built.is_some_and(|t| now - t < 20 && t <= now) {
             return;
         }
-        // Loaded villagers' claims; stored villagers' are looked up per
-        // loaded POI in the storage's claim indexes, so the cost doesn't
-        // grow with the explored save.
-        let mut claimed: FxHashSet<IVec3> = FxHashSet::default();
-        let mut meetings: FxHashSet<IVec3> = FxHashSet::default();
-        for m in &self.mobs {
-            if m.kind == MobKind::Villager
-                && m.alive()
-                && let Some(v) = &m.villager
-            {
-                use super::villager_poi::Memory;
-                claimed.extend(v.home.filter(|_| v.local(Memory::Home)));
-                claimed.extend(v.job.filter(|_| v.job_local()));
-                claimed.extend(v.potential_job.filter(|_| v.local(Memory::PotentialJob)));
-                meetings.extend(v.meeting.filter(|_| v.local(Memory::Meeting)));
-            }
-        }
-        // R13b: tickets villagers in other dimensions hold here.
-        for c in &self.foreign_claims {
-            if c.kind == 2 {
-                meetings.insert(c.pos);
-            } else {
-                claimed.insert(c.pos);
-            }
-        }
+        self.rebuild_poi_claims();
         let mut v = VillageSections { built: Some(now), ..Default::default() };
-        let mut bells = Vec::new();
-        let storage = &self.storage;
         world.village_pois(&mut |p, b| {
-            if b.is_bed_head() {
+            // A ticket is for the POI type at this position. A bell
+            // replacing a claimed bed starts with all its tickets free.
+            let occupied = if b.is_bed_head() {
                 v.homes.push(p);
-            }
-            if claimed.contains(&p) || storage.claims_bed(p) || storage.claims_job(p) {
-                claimed.insert(p);
-                v.insert(p);
+                self.bed_claimed(p)
             } else if b.base() == crate::world::block::Block::BELL {
-                bells.push(p);
+                self.meeting_claims(p) > 0
+            } else {
+                self.job_claimed(p)
+            };
+            if occupied {
+                v.insert(p);
             }
         });
-        for p in bells {
-            if meetings.contains(&p) || self.storage.meeting_claims(p) > 0 {
-                v.insert(p);
-            }
-        }
         v.homes.sort_unstable_by_key(|p| p.to_array());
+        v.homes.dedup();
         self.raids.villages = v;
     }
 
@@ -1146,30 +1120,17 @@ impl Entities {
             return None;
         }
         self.refresh_villages(world, true);
-        // The occupied village POIs within 64 blocks (a cube, as
-        // `getInRange` filters by distance): their average is the centre.
-        let mut claimed: FxHashSet<IVec3> = FxHashSet::default();
-        for m in &self.mobs {
-            if m.kind == MobKind::Villager
-                && m.alive()
-                && let Some(v) = &m.villager
-            {
-                claimed.extend(v.home);
-                claimed.extend(v.job);
-            }
-        }
-        // Stored villagers' claims, in memory or in region records.
-        claimed.extend(self.storage.claimed_beds().chain(self.storage.claimed_jobs()));
+        // Java 26.4.1 Raids.createOrExtendRaid averages the occupied
+        // #village records within 64 blocks, once per POI even at a shared bell.
         let mut sum = DVec3::ZERO;
         let mut count = 0;
-        let r2 = f64::from(POI_RADIUS * POI_RADIUS);
-        world.village_pois(&mut |p, _| {
-            if claimed.contains(&p) && p.as_dvec3().distance_squared(at.as_dvec3()) <= r2 {
+        for &p in &self.raids.villages.occupied {
+            if dist_sqr(p, at) <= i64::from(POI_RADIUS * POI_RADIUS) {
                 sum += p.as_dvec3();
                 count += 1;
             }
-        });
-        let center = if count > 0 { (sum / f64::from(count)).floor().as_ivec3() } else { at };
+        }
+        let center = if count > 0 { (sum * (1.0 / f64::from(count))).floor().as_ivec3() } else { at };
         let difficulty = self.difficulty;
         let index = match self
             .raids
@@ -1999,8 +1960,8 @@ impl Entities {
         let effective = self.local_difficulty_at(spawn.as_dvec3());
         let size = effective.ceil() as i32 + 1;
         for i in 0..size {
-            let Some(top) = world.surface(spawn.x, spawn.z) else { break };
-            spawn.y = top + 1;
+            let Some(y) = world.loaded_heightmap(Heightmap::MotionBlockingNoLeaves, spawn.x, spawn.z) else { break };
+            spawn.y = y;
             let ok = self.spawn_patrol_member(world, spawn, i == 0);
             if i == 0 && !ok {
                 break;
@@ -2341,10 +2302,6 @@ impl Entities {
         events: &mut Vec<EntityEvent>,
     ) {
         let m = &self.mobs[i];
-        let open_sky = |p: DVec3| {
-            let cell = p.floor().as_ivec3();
-            world.exposed(cell) && world.surface(cell.x, cell.z).is_none_or(|top| top < cell.y)
-        };
         let Some(v) = &m.villager else { return };
         if stopped {
             if let Some(v) = &mut self.mobs[i].villager {
@@ -2352,17 +2309,25 @@ impl Entities {
             }
             return;
         }
-        if v.celebrate == 0 {
-            if !open_sky(m.pos) {
+        let pos = m.pos;
+        let open_sky = || {
+            let cell = pos.floor().as_ivec3();
+            // Java 26.4.1 MoveToSkySeeingSpot.hasNoBlocksAbove checks both
+            // skylight and MOTION_BLOCKING, which includes glass and leaves.
+            world.sky_light_level(cell).map_or_else(|| world.exposed(cell), |light| light == 15)
+                && world.motion_blocking_height(cell.x, cell.z) <= cell.y
+        };
+        let starting = v.celebrate == 0;
+        if starting {
+            if !open_sky() {
                 return;
             }
             self.mobs[i].villager.as_mut().unwrap().celebrate = CELEBRATION_TICKS;
         }
-        let pos = self.mobs[i].pos;
         if self.rng.next_int(100) == 0 {
             events.push(EntityEvent::Sound { sound: MobSound::Raid(Cue::VillagerCelebrate), pos });
         }
-        if self.rng.next_int(200) == 0 && open_sky(pos) {
+        if self.rng.next_int(200) == 0 && (starting || open_sky()) {
             let color = crate::color::DyeColor::ALL[self.rng.next_int(16) as usize];
             let flight = self.rng.next_int(3) as u8;
             let stack = crate::content::fireworks::rocket(

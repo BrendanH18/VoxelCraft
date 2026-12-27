@@ -24,6 +24,20 @@ use crate::app::gui::{Key, Nav, Screen, Size, Stack, inside};
 use crate::world::storage::{Storage, VERSION_KEY};
 
 #[test]
+fn title_splashes_follow_the_players_day_except_in_captures() {
+    use voxelcraft::{resource_pack::splash, special_dates};
+
+    let scripted = pick_splash(true);
+    for date in [(12, 24), (1, 1), (10, 31)] {
+        special_dates::set_today(Some(date));
+        let (normal, capture) = (pick_splash(false), pick_splash(true));
+        special_dates::set_today(None);
+        assert_eq!(normal, splash::pick(date.0, date.1, None, |_| unreachable!()));
+        assert_eq!(capture, scripted);
+    }
+}
+
+#[test]
 fn visible_world_icon_survives_an_atlas_wrap_in_the_same_frame() {
     let host = Host::new("icon-atlas-wrap");
     let mut icons = Icons::default();
@@ -420,6 +434,47 @@ fn unreadable_worlds_offer_recovery_and_deletion_but_not_editing() {
     assert_eq!(stack.depth(), 2);
 }
 
+/// Cut off a save and restore its kept copy through Select World, stopping
+/// at the Continue / Back question.
+fn restore_to_continue(host: &mut Host, dir: &str) -> Stack<Host> {
+    let path = host.saves.join(dir);
+    let original = std::fs::read(path.join("level.txt")).unwrap();
+    let storage = Storage::new(&path);
+    let mut level = storage.load_level().unwrap();
+    level.props.insert("mode".into(), "creative".into());
+    storage.save_level(&level).unwrap();
+    let text = std::fs::read_to_string(path.join("level.txt")).unwrap();
+    let damaged = &text[..text.len() - 5];
+    std::fs::write(path.join("level.txt"), damaged).unwrap();
+    let world = worlds::summary(&host.saves, dir).unwrap();
+    assert!(world.unreadable.as_deref().is_some_and(|e| e.contains("cut off")), "{world:?}");
+
+    let mut stack = stack_at(host);
+    key(&mut stack, host, KeyCode::ArrowDown);
+    assert!(key(&mut stack, host, KeyCode::Enter).is_none(), "it doesn't open as it is");
+    assert_eq!(stack.depth(), 3);
+    let [(restore, true), (_, true)] = buttons(&stack, host)[..] else { panic!("{:?}", buttons(&stack, host)) };
+    assert!(click(&mut stack, host, restore).is_none());
+    // The backup runs first, then "Recovery done" asks to continue.
+    assert!(tick_until(&mut stack, host, |s, h| s.depth() == 3 && buttons(s, h).len() == 2).is_none());
+    assert_eq!(host_backups(host), 1);
+    let backup = std::fs::read_dir(host.backups_dir()).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read_to_string(backup.join("level.txt")).unwrap(), damaged);
+    assert_eq!(std::fs::read(backup.join("level.txt_old")).unwrap(), original);
+    assert_eq!(std::fs::read(path.join("level.txt")).unwrap(), original);
+    stack
+}
+
+fn restore_to_backup_prompt(host: &mut Host, dir: &str) -> Stack<Host> {
+    let mut stack = restore_to_continue(host, dir);
+    let continue_ = buttons(&stack, host)[0].0;
+    assert!(click(&mut stack, host, continue_).is_none(), "Continue must warn before playing {dir}");
+    assert_eq!(stack.depth(), 3, "the prompt replaces Recovery done");
+    assert_eq!(buttons(&stack, host).len(), 3, "back up, skip or cancel");
+    assert_eq!(rows(&stack, host), 0, "any missing mods are asked about later");
+    stack
+}
+
 /// v1.0 Track 1: Java's `RecoverWorldDataScreen`. A level file cut off by a
 /// crash is restored from the copy the last save kept, after a backup, and
 /// the world then opens; the damaged file is kept beside it.
@@ -427,23 +482,7 @@ fn unreadable_worlds_offer_recovery_and_deletion_but_not_editing() {
 fn a_damaged_level_file_is_restored_from_its_kept_copy_after_a_backup() {
     let mut host = Host::new("recover");
     let path = host.world("base", "name=Survival Base\n", 10);
-    let storage = Storage::new(&path);
-    let mut level = storage.load_level().unwrap();
-    level.props.insert("mode".into(), "creative".into());
-    storage.save_level(&level).unwrap();
-    let text = std::fs::read_to_string(path.join("level.txt")).unwrap();
-    std::fs::write(path.join("level.txt"), &text[..text.len() - 5]).unwrap();
-    let world = worlds::summary(&host.saves, "base").unwrap();
-    assert!(world.unreadable.as_deref().is_some_and(|e| e.contains("cut off")), "{world:?}");
-
-    let mut stack = stack_at(&host);
-    key(&mut stack, &mut host, KeyCode::ArrowDown);
-    assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none(), "it doesn't open as it is");
-    assert_eq!(stack.depth(), 3);
-    let [(restore, true), (_, true)] = buttons(&stack, &host)[..] else { panic!("{:?}", buttons(&stack, &host)) };
-    assert!(click(&mut stack, &mut host, restore).is_none());
-    // The backup runs first, then "Recovery done" asks to continue.
-    tick_until(&mut stack, &mut host, |s, h| s.depth() == 3 && buttons(s, h).len() == 2 && host_backups(h) == 1);
+    let mut stack = restore_to_continue(&mut host, "base");
     assert_eq!(host.level("base").props["name"], "Survival Base", "the kept copy is in place");
     let kept: Vec<_> = std::fs::read_dir(&path)
         .unwrap()
@@ -454,6 +493,55 @@ fn a_damaged_level_file_is_restored_from_its_kept_copy_after_a_backup() {
     let continue_ = buttons(&stack, &host)[0].0;
     let (dir, _) = played(click(&mut stack, &mut host, continue_)).expect("Continue opens the world");
     assert_eq!(dir, "base");
+}
+
+#[test]
+fn restored_newer_world_can_be_cancelled_before_play() {
+    let mut host = Host::new("recover-newer");
+    host.world("future", "version=99.0.0\n", 1);
+    let mut stack = restore_to_backup_prompt(&mut host, "future");
+    let cancel = buttons(&stack, &host)[2].0;
+    assert!(click(&mut stack, &mut host, cancel).is_none());
+    assert_eq!(stack.depth(), 2, "Cancel returns to Select World");
+    assert!(stack.tick(&mut host, SIZE).is_none());
+    assert!(buttons(&stack, &host)[2].1, "the list reloaded and Edit is enabled");
+    assert_eq!(host.level("future").props[VERSION_KEY], "99.0.0");
+    assert_eq!(host_backups(&host), 1, "only the pre-restore backup");
+}
+
+#[test]
+fn restored_custom_dimensions_offer_a_backup_of_the_recovered_world() {
+    let mut host = Host::new("recover-dimensions");
+    let path = host.world("studio", "name=Studio\n", 1);
+    install_workshop(&path);
+    let mut stack = restore_to_backup_prompt(&mut host, "studio");
+    let restored = std::fs::read(path.join("level.txt")).unwrap();
+    let backup = buttons(&stack, &host)[0].0;
+    assert!(click(&mut stack, &mut host, backup).is_none());
+    let out = tick_until(&mut stack, &mut host, |s, _| s.depth() != 4);
+    assert!(matches!(out, Some(Action::Play(dir, None)) if dir == "studio"));
+    assert_eq!(host_backups(&host), 2);
+    assert!(std::fs::read_dir(host.backups_dir()).unwrap().any(|entry| {
+        let backup = entry.unwrap().path();
+        std::fs::read(backup.join("level.txt")).unwrap() == restored
+            && backup.join("datapacks/workshop").join(WORKSHOP_DIMENSION).is_file()
+    }));
+}
+
+#[test]
+fn restored_world_stays_closed_if_the_requested_backup_fails() {
+    let mut host = Host::new("recover-backup-fails");
+    let path = host.world("future", "version=99.0.0\n", 1);
+    let mut stack = restore_to_backup_prompt(&mut host, "future");
+    // Another window acquired the world while the player was deciding.
+    let _lock = Storage::new(path).lock().unwrap();
+    let backup = buttons(&stack, &host)[0].0;
+    assert!(click(&mut stack, &mut host, backup).is_none());
+    assert!(tick_until(&mut stack, &mut host, |s, _| s.depth() != 4).is_none());
+    assert_eq!(buttons(&stack, &host).len(), 1, "a failure notice");
+    assert!(stack.nav(&mut host, Nav::Back, SIZE).is_none());
+    assert_eq!(stack.depth(), 2);
+    assert_eq!(host_backups(&host), 1);
 }
 
 fn host_backups(host: &Host) -> usize {
@@ -668,18 +756,23 @@ fn world_icons_load_bounded_and_fall_back_safely() {
     assert_eq!(before, after, "reading icons never touches a world's save");
 }
 
-#[test]
-fn dimensions_offer_a_backup_and_ask_before_creating_a_world() {
-    let mut host = Host::new("dimensions");
-    let path = host.world("kept", "name=Studio\n", 1);
+const WORKSHOP_DIMENSION: &str = "data/workshop/dimension/rooms/blue_floor.json";
+
+fn install_workshop(path: &Path) {
     let packs = path.join("datapacks").join("workshop");
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/datapacks/workshop");
-    let stem = "data/workshop/dimension/rooms/blue_floor.json";
-    for file in ["pack.mcmeta", stem] {
+    for file in ["pack.mcmeta", WORKSHOP_DIMENSION] {
         let dest = packs.join(file);
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
         std::fs::copy(example.join(file), dest).unwrap();
     }
+}
+
+#[test]
+fn dimensions_offer_a_backup_and_ask_before_creating_a_world() {
+    let mut host = Host::new("dimensions");
+    let path = host.world("kept", "name=Studio\n", 1);
+    install_workshop(&path);
     assert!(asks_first(&host.saves, "kept", &host.mods));
     let mut stack = stack_at(&host);
     assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none());
@@ -706,7 +799,7 @@ fn dimensions_offer_a_backup_and_ask_before_creating_a_world() {
     let (_, new) = played(click(&mut stack, &mut host, yes)).unwrap();
     let choice = new.unwrap().data_packs.unwrap();
     drop(stack);
-    assert!(choice.dir.join("workshop").join(stem).is_file(), "kept through cancellation");
+    assert!(choice.dir.join("workshop").join(WORKSHOP_DIMENSION).is_file(), "kept through cancellation");
     std::fs::remove_dir_all(choice.dir).unwrap();
 
     // Disabled packs contribute nothing. An installed mod can add a
@@ -764,11 +857,7 @@ fn newer_worlds_warn_before_opening() {
     assert_eq!(stack.peek(&host, SIZE).0.slots.len(), 1, "a notice says why");
     // Worlds from this version or older, or from before versions were saved, open directly.
     for dir in ["base", "one_life"] {
-        let world = worlds::summary(&host.saves, dir).unwrap();
-        assert!(
-            played(Stack::<Host>::default().run(select::open(&host, &world, Default::default()))).is_some(),
-            "{dir}"
-        );
+        assert!(played(Stack::<Host>::default().run(select::open(&host, dir, Default::default()))).is_some(), "{dir}");
     }
     let none = voxelcraft::mods::Installed::none();
     assert!(asks_first(&host.saves, "future", &none) && !asks_first(&host.saves, "base", &none));

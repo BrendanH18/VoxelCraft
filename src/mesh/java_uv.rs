@@ -311,7 +311,7 @@ pub(super) fn java_model_at(raw: Block, pos: [i32; 3], neighbour: impl Fn(Facing
         let row = (usize::from(n - 1) * 3 + usize::from(stage.min(2))) * 4 + turn();
         return Some(JModel { faces: J_TURTLE_EGGS[row], kind: JKind::TurtleEgg });
     }
-    java_model(b, neighbour)
+    java_model(b, neighbour, false)
 }
 
 /// v1.0 second gap round R6: the full cubes drawn from baked faces instead
@@ -365,8 +365,9 @@ fn six_way(facing: u8) -> usize {
 
 /// v1.0 second gap round R6: the baked faces of `b` (canonical), if the
 /// game draws any of its model from them. `neighbour` gives the
-/// (canonical) block beside it each way.
-pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Option<JModel> {
+/// (canonical) block beside it each way. Only the moving block renderer
+/// can request a short piston head.
+pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block, short_head: bool) -> Option<JModel> {
     use crate::world::redstone_blocks::{Component, component};
     match component(b) {
         Some(Component::Repeater { facing, delay, on: true }) => {
@@ -482,7 +483,8 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
             return m(J_PISTONS[usize::from(extended) * 6 + six_way(facing)], JKind::Piston { sticky });
         }
         Some(Component::PistonHead { facing, sticky }) => {
-            return m(J_PISTON_HEADS[six_way(facing) * 2], JKind::PistonHead { sticky });
+            let row = six_way(facing) * 2 + usize::from(short_head);
+            return m(J_PISTON_HEADS[row], JKind::PistonHead { sticky });
         }
         // The game's facing is the front's (Java's).
         Some(Component::Observer { facing, on }) => return m(J_OBSERVERS[six_way(facing)], JKind::Observer { on }),
@@ -678,7 +680,7 @@ fn ux01_family(b: Block, neighbour: &impl Fn(Facing) -> Block) -> Option<JModel>
 /// observers (north), cacti and spawners.
 pub(super) fn java_item_model(b: Block) -> Option<JModel> {
     use crate::world::redstone_blocks::{Component, component};
-    let jm = java_model(b, |_| Block::AIR)?;
+    let jm = java_model(b, |_| Block::AIR, false)?;
     let faces = match jm.kind {
         JKind::Anvil => J_ANVILS[0],
         JKind::Grindstone => J_GRINDSTONES[facing_index(Facing::North)],

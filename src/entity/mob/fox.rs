@@ -35,6 +35,7 @@ use super::registered::{Reg, Slot as S, r};
 use super::selector::{JUMP, LOOK, MOVE, Spec, every_tick, spec};
 use super::*;
 use crate::entity::fox::{Prey, Running};
+use crate::world::heightmap::Heightmap;
 
 /// `BlockPos.closerToCenterThan(pos, d)`.
 fn closer_to_centre(block: IVec3, pos: DVec3, d: f64) -> bool {
@@ -809,7 +810,8 @@ impl Mob {
         let far = wanted.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
         let mid = (self.pos - far) * 0.4 + far;
         let to = (mid - self.pos).normalize_or_zero() * 10.0 + self.pos;
-        let surface = |x: i32, z: i32| world.surface(x, z).map(|y| IVec3::new(x, y + 1, z));
+        let surface =
+            |x, z| world.loaded_heightmap(Heightmap::MotionBlockingNoLeaves, x, z).map(|y| IVec3::new(x, y, z));
         let to = to.floor().as_ivec3();
         let reaches =
             surface(to.x, to.z).is_some_and(|p| self.walk_to(world, p, 0, speed, false) || self.nav.path.is_some());

@@ -35,6 +35,12 @@ pub trait Level {
         self.block(p) == Block::AIR
     }
 
+    /// Generation 6's simple blocks use live support tags. Ordered
+    /// decoration uses the saved generation's rules.
+    fn stands(&self, plant: Block, below: Block) -> bool {
+        plant.can_stay_on(below)
+    }
+
     /// `ChunkGenerator.getSeaLevel`, which a basalt column rises out of the
     /// lava below, and the level's bottom and height. The Nether's, unless a
     /// Nether biome is elsewhere.
@@ -783,7 +789,7 @@ pub fn simple(level: &mut impl Level, rng: &mut Rng, p: IVec3, what: Simple) -> 
         Simple::WarpedVegetation => Vegetation::Warped.pick(rng),
     };
     let plant = !matches!(what, Simple::Fire | Simple::SoulFire | Simple::BrownMushroom | Simple::RedMushroom);
-    if plant && !b.can_stay_on(below) {
+    if plant && !level.stands(b, below) {
         return false;
     }
     level.place(p, b);

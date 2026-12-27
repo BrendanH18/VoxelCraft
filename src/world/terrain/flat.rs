@@ -29,9 +29,9 @@ use crate::world::chunk::{
     CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME, ChunkData, WORLD_MAX_Y, WORLD_MIN_Y, chunk_of, index, local_of,
 };
 use crate::world::gen_cache::GenCache;
+use crate::world::heightmap::Heightmap;
 use crate::world::overworld_blocks as ob;
-use crate::world::precipitation::{blocks_motion, motion_blocking};
-use crate::world::terrain::Dimension;
+use crate::world::terrain::{Dimension, Generation};
 use crate::world::world_type::{FlatSettings, WorldOptions};
 
 mod features;
@@ -110,24 +110,30 @@ struct Finished {
 
 impl Flat {
     /// The land of `options`' Overworld, if it is a flat one.
-    pub(super) fn of(options: &WorldOptions, dimension: Dimension) -> Option<Self> {
-        (dimension == Dimension::Overworld).then(|| options.flat(dimension)).flatten().map(Self::new)
+    pub(super) fn of(options: &WorldOptions, dimension: Dimension, generation: Generation) -> Option<Self> {
+        (dimension == Dimension::Overworld)
+            .then(|| options.flat(dimension))
+            .flatten()
+            .map(|settings| Self::new(settings, generation))
     }
 
-    fn new(settings: &FlatSettings) -> Self {
+    fn new(settings: &FlatSettings, generation: Generation) -> Self {
         let mut late = Vec::new();
         // `fillFromNoise` stops at the build height.
         let mut layers: Vec<Block> = settings.blocks().take((WORLD_MAX_Y - WORLD_MIN_Y) as usize).collect();
         let spawn_height = WORLD_MIN_Y + layers.len() as i32;
         for (y, b) in (WORLD_MIN_Y..).zip(&mut layers) {
-            if *b != Block::AIR && !motion_blocking(*b) {
+            if *b != Block::AIR && !Heightmap::MotionBlocking.generated(generation, *b) {
                 late.push((y, std::mem::replace(b, Block::AIR)));
             }
         }
-        let top = |found: fn(Block) -> bool| {
-            layers.iter().rposition(|&b| found(b)).map_or(WORLD_MIN_Y - 1, |i| WORLD_MIN_Y + i as i32)
+        let top = |map: Heightmap| {
+            layers
+                .iter()
+                .rposition(|&b| map.generated(generation, b))
+                .map_or(WORLD_MIN_Y - 1, |i| WORLD_MIN_Y + i as i32)
         };
-        let (ground, surface) = (top(blocks_motion), top(|b| b != Block::AIR));
+        let (ground, surface) = (top(Heightmap::OceanFloor), top(Heightmap::WorldSurface));
         let biome = settings.biome.overworld().unwrap_or(Biome::Plains);
         // Java's flat land never freezes by itself: only the feature does it.
         let column = Column { height: ground, biome, frozen: false, climate: Climate::default() };
@@ -353,7 +359,7 @@ impl Generator {
                     }
                 }
             }
-            canvas.drop_unsupported();
+            canvas.drop_unsupported(self.generation);
             canvas.mend_double_plants();
             canvas.drop_unhung(|p| self.flat_beside(flat, base + p));
             canvas.mend_tips();
@@ -455,12 +461,13 @@ impl Land<'_> {
     /// `PlayerSpawnFinder.getLevelRespawnPos`.
     fn spawn_in(&self, x: i32, z: i32) -> Option<IVec3> {
         let get = |y| crate::physics::BlockSource::block(self, IVec3::new(x, y, z)).unwrap_or(Block::AIR);
-        let top = |from: i32, found: fn(Block) -> bool| (WORLD_MIN_Y..=from).rev().find(|&y| found(get(y)));
-        let surface = top(WORLD_MAX_Y - 1, |b| b != Block::AIR)?;
-        let blocking = top(surface, motion_blocking)?;
+        let top =
+            |from: i32, map: Heightmap| (WORLD_MIN_Y..=from).rev().find(|&y| map.generated(self.g.generation, get(y)));
+        let surface = top(WORLD_MAX_Y - 1, Heightmap::WorldSurface)?;
+        let blocking = top(surface, Heightmap::MotionBlocking)?;
         // Water over the ground: `WORLD_SURFACE` is no higher than what
         // blocks motion, and higher than the floor.
-        if surface <= blocking && top(surface, blocks_motion).is_none_or(|floor| surface > floor) {
+        if surface <= blocking && top(surface, Heightmap::OceanFloor).is_none_or(|floor| surface > floor) {
             return None;
         }
         crate::world::spawn_finder::column_spawn(self, x, z, blocking, WORLD_MIN_Y)
@@ -615,12 +622,12 @@ impl Canvas {
 
     /// Takes out what another Java chunk's feature left without a hold, from
     /// the ground up: a flower where it spread sculk, bamboo over its fern.
-    fn drop_unsupported(&mut self) {
+    fn drop_unsupported(&mut self, generation: Generation) {
         let mut standing = std::mem::take(&mut self.standing);
         standing.sort_unstable_by_key(|p| p.y);
         for p in standing {
             let b = self.get(p);
-            if b != Block::AIR && !features::stays(b, self.get(p - IVec3::Y)) {
+            if b != Block::AIR && !features::stays(generation, b, self.get(p - IVec3::Y)) {
                 self.set(p, if b.holds_water() { Block::WATER } else { Block::AIR });
             }
         }
@@ -684,7 +691,8 @@ impl Canvas {
         for i in 0..AREA {
             let (x, z) = ((i % CHUNK_SIZE) as i32, (i / CHUNK_SIZE) as i32);
             let mut y = i32::from(self.tops[i]);
-            while y >= WORLD_MIN_Y && !motion_blocking(self.get(IVec3::new(x, y, z))) {
+            while y >= WORLD_MIN_Y && !Heightmap::MotionBlocking.generated(g.generation, self.get(IVec3::new(x, y, z)))
+            {
                 y -= 1;
             }
             let (below, top) = (IVec3::new(x, y, z), IVec3::new(x, y + 1, z));
@@ -696,7 +704,7 @@ impl Canvas {
                 && !biome.is_dry()
                 && top.y < WORLD_MAX_Y
                 && (here == Block::AIR || ob::snow_layers(here).is_some())
-                && ob::can_stay_on(ob::SNOW_LAYER, self.get(below)) == Some(true)
+                && ob::can_stay_on_with(ob::SNOW_LAYER, self.get(below), g.generation.live_support_tags()) == Some(true)
             {
                 self.set(top, ob::SNOW_LAYER);
                 let soil = self.get(below);

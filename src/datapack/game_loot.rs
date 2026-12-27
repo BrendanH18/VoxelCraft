@@ -84,18 +84,73 @@ fn pack_tables(packs: &super::DataPacks) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
+/// The enchantment holder sets used by 26.4.1's built-in loot functions
+/// and equipment predicates.
+const LOOT_ENCHANTMENT_TAGS: [&str; 2] = ["minecraft:on_random_loot", "minecraft:smelts_loot"];
+
+/// A pack definition binds a holder even if the engine cannot apply its
+/// effects. Both world opening and tag resolution need the same answer.
+pub(super) fn has_enchantment(packs: &super::DataPacks, id: &str) -> bool {
+    loot_data::enchantments::by_id(id).is_some() || packs.file("enchantment", id).is_some()
+}
+
+/// On world open Java's TagLoader uses a writable enchantment registry.
+/// A required element creates a holder that must bind at freeze, even
+/// when every table using the tag was replaced. A missing nested tag
+/// creates no such holder. Reload uses the already frozen registry.
+pub(super) fn check_enchantment_holders(packs: &super::DataPacks, problems: &mut Vec<String>) {
+    if packs.is_vanilla() || packs.vanilla_index().is_none() {
+        return;
+    }
+    let tags = packs.tags("tags/enchantment");
+    let mut pending = Vec::from(LOOT_ENCHANTMENT_TAGS);
+    let mut seen = BTreeSet::new();
+    while let Some(tag) = pending.pop() {
+        if !seen.insert(tag) {
+            continue;
+        }
+        let Some(entries) = tags.get(tag) else { continue };
+        for entry in entries {
+            if let Some(child) = entry.id.strip_prefix('#') {
+                pending.push(child);
+            } else if entry.required && !has_enchantment(packs, &entry.id) {
+                problems.push(format!("Unbound enchantment {} in #{tag}", entry.id));
+                break;
+            }
+        }
+    }
+}
+
 /// v1.10 Track 7: Java 26.4's loot data validation of the packs' tables,
 /// predicates and item modifiers (`loot_data::validate`): each table in
 /// the context its `type` names.
 pub fn validation(packs: &super::DataPacks, registries: &Registries) -> Vec<loot_data::validate::Problem> {
-    let types: std::collections::BTreeMap<String, String> = pack_tables(packs)
-        .into_iter()
+    let tables = pack_tables(packs);
+    let types: std::collections::BTreeMap<String, String> = tables
+        .iter()
         .filter_map(|(id, bytes)| {
-            let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-            Some((loot_data::full_id(&id), v.get("type")?.as_str()?.to_string()))
+            let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+            Some((loot_data::full_id(id), v.get("type")?.as_str()?.to_string()))
         })
         .collect();
-    loot_data::validate::loot_data(registries, &types)
+    let mut issues = loot_data::validate::loot_data(registries, &types);
+    // Java 26.4.1 also decodes the vanilla tables on reload. Their enchantment
+    // options and equipment predicates must bind even in a tag-only pack.
+    if packs.vanilla_index().is_some() {
+        let replaced = |id: &str| tables.iter().any(|(key, _)| key == id);
+        for name in LOOT_ENCHANTMENT_TAGS {
+            if loot_data::enchantments::tag(Some(registries), name).is_none()
+                && let Some(id) = loot_data::builtin::enchantment_tag_user(name, replaced)
+            {
+                issues.push(loot_data::validate::Problem {
+                    path: loot_data::validate::Validator::root("loot_table", &id),
+                    error: true,
+                    text: format!("Unknown enchantment tag: #{name}"),
+                });
+            }
+        }
+    }
+    issues
 }
 
 impl PackLoot {
@@ -280,14 +335,21 @@ impl Env for WorldEnv<'_> {
 
     fn fluid(&self, p: IVec3) -> Option<BlockView> {
         let b = self.0.get_block(p)?;
-        let id = if b.is_water() || b.is_waterlogged() {
+        let id = if b.holds_water() {
             "minecraft:water"
         } else if b.is_lava() {
             "minecraft:lava"
         } else {
-            return None;
+            return Some(BlockView { id: "minecraft:empty".into(), properties: Vec::new() });
         };
-        Some(BlockView { id: id.into(), properties: Vec::new() })
+        // LiquidBlock stores how far the surface has dropped. The fluid's
+        // level counts eighths present. Falling fluid has eight but isn't a source.
+        let source = crate::world::waterlog::holds_source(b) || b == crate::world::block::Block::LAVA;
+        let amount = 8 - b.fluid_level().unwrap_or(0);
+        Some(BlockView {
+            id: id.into(),
+            properties: vec![("source".into(), source.to_string()), ("level".into(), amount.to_string())],
+        })
     }
 
     fn biome(&self, p: IVec3) -> Option<String> {
@@ -297,6 +359,23 @@ impl Env for WorldEnv<'_> {
 
     fn dimension(&self) -> String {
         crate::commands::parse::dimension_id(self.0.generator.dimension).to_string()
+    }
+
+    fn level(&self) -> Option<crate::world::terrain::Dimension> {
+        Some(self.0.generator.dimension)
+    }
+
+    fn clock(&self, clock: &str) -> Option<i64> {
+        (clock == "minecraft:overworld")
+            .then(|| self.0.loot_day_time.unwrap_or_else(|| self.0.gameplay_day_tick().into()))
+    }
+
+    fn weather(&self) -> crate::atmosphere::Weather {
+        crate::atmosphere::Weather { rain: self.0.rain_level, thunder: self.0.thunder_level }
+    }
+
+    fn thundering(&self) -> bool {
+        f64::from(self.0.thunder_level) > crate::simulation::weather::THUNDERING_ABOVE
     }
 
     fn light(&self, p: IVec3) -> i32 {

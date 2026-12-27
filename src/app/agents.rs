@@ -74,7 +74,7 @@ impl Bot {
     /// Assigns the session's player ID and starts with simulation inactive.
     fn new(id: PlayerId, name: &str, mut agent: Agent) -> Self {
         agent.session.id = id;
-        agent.session.profile_uuid = voxelcraft::waypoints::player_uuid(name);
+        agent.bind_profile(name);
         let (seen_swings, drawn_feet) = (agent.swings, agent.session.player.pos);
         // A profile loaded dead died before it was saved.
         let announced = agent.session.vitals.is_dead();
@@ -181,6 +181,8 @@ impl Agents {
             spectator: b.agent.session.mode == voxelcraft::rules::GameMode::Spectator,
             alive: !b.agent.session.vitals.is_dead(),
             look: b.agent.session.player.forward().as_dvec3(),
+            yaw: b.agent.session.player.yaw,
+            left_handed: b.look.1,
             thorns: Target::thorns_of(&b.agent.session.inventory.armor),
             held_enchants: b
                 .agent
@@ -962,9 +964,12 @@ impl Game {
             let level = if cli { self.cli_level(name) } else { self.profile_level(name, bot.lan_guest) };
             bot.agent.session.operator = level >= PermissionLevel::Gamemasters;
             let cover = covers.iter().find_map(|&(id, cover)| (id == bot.id).then_some(cover));
-            self.mobs.entities.with_interaction_cover(cover, |entities| {
-                bot.agent.tick_rules(&mut self.world, entities, self.difficulty, &self.gamerules);
+            let sprint_cancelled = self.mobs.entities.with_interaction_cover(cover, |entities| {
+                bot.agent.tick_rules(&mut self.world, entities, self.difficulty, &self.gamerules)
             });
+            if sprint_cancelled {
+                self.pads.stop_sprint(name);
+            }
             // A delayed destroy can finish after a tool switch, outside
             // the hand button callback. Send its feedback to the owner.
             if !cli && let Some(text) = bot.agent.debug_stick_message.take() {
@@ -1092,7 +1097,8 @@ impl Game {
             return None;
         }
         let mode = bot.agent.session.mode;
-        let (at, yaw, missing) = match self.respawn_point_of(&super::lan::PlayerRef::Agent(name.to_owned())) {
+        let who = super::lan::PlayerRef::Agent(name.to_owned());
+        let (at, yaw, missing) = match self.respawn_point_of(&who) {
             Some(place) => place,
             None if self.keeps_levels() => {
                 self.agents.players.get_mut(name)?.missing_spawn = true;
@@ -1109,6 +1115,10 @@ impl Game {
         // Hardcore's Spectate World, as the server does for `PERFORM_RESPAWN`.
         if self.hardcore {
             agent.set_mode(voxelcraft::rules::GameMode::Spectator);
+        }
+        if !bot.lan_guest {
+            self.sync_listeners();
+            self.local_respawn_sound(&who);
         }
         Some(missing)
     }
@@ -1141,7 +1151,9 @@ impl Game {
             bot.agent.session.sleeping = None;
             bot.view.arrive();
             if let Some(reply) = bot.reply.take() {
-                let _ = reply.send(json!({"ok":false,"error":"host changed dimension; observe before continuing"}));
+                let _ = reply.send(json!({
+                    "version": VERSION, "ok": false, "error": "host changed dimension; observe before continuing"
+                }));
             }
         }
     }
@@ -1149,6 +1161,8 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn the_catalog_lists_javas_creative_tabs() {
         let tabs = super::catalog_reply("tabs").unwrap();
@@ -1170,7 +1184,29 @@ mod tests {
         assert!(voxelcraft::agent::Command::parse("hotbar load 10").is_err());
     }
 
-    use super::*;
+    #[test]
+    fn host_travel_interrupts_a_timed_action_with_a_versioned_reply() {
+        use crate::app::server::tests::{open_test_server, start_cli_request};
+
+        let (mut game, dir) = open_test_server("cli-host-travel");
+        game.server = None;
+        game.agents.insert("Agent".into(), Agent::new(game.session.player.pos));
+        let response = start_cli_request(&mut game, "wait 40");
+        let bot = game.agents.players.get_mut("Agent").unwrap();
+        assert!(bot.reply.is_some());
+        assert_eq!(bot.agent.remaining, 40);
+        bot.follows_host = true;
+        game.relocate_agents();
+        let reply = response();
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["version"], VERSION);
+        assert_eq!(reply["error"], "host changed dimension; observe before continuing");
+        assert!(game.agents.players["Agent"].reply.is_none());
+        assert_eq!(game.agents.players["Agent"].agent.remaining, 0);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn debug_stick_cli_click_checks_current_access_and_replies_once() {
         use crate::app::server::tests::{cli_request, open_test_server, start_cli_request};

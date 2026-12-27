@@ -43,26 +43,6 @@ impl Level for Planting<'_> {
 }
 
 impl World {
-    /// Roll head age only after a placement request has passed validation.
-    /// All input adapters use the same world RNG, rather than wall-clock time.
-    pub(crate) fn placed_vine_age(&mut self, cell: IVec3, block: Block) -> Result<Block, &'static str> {
-        let mut next = self.rng;
-        let candidate = if matches!(Vine::of(block), Some((_, Some(_)))) {
-            nb::placed_vine(block, super::noise::splitmix64(&mut next))
-        } else if super::plant_ages::head(block).is_some() {
-            // v1.2 Track 8: a kelp or cave vine head takes a random age
-            // below 25 (`GrowingPlantHeadBlock.getStateForPlacement`).
-            super::plant_ages::placed(block, super::noise::splitmix64(&mut next))
-        } else {
-            block
-        };
-        if self.get_block(cell) == Some(candidate) {
-            return Err("block is unchanged");
-        }
-        self.rng = next;
-        Ok(candidate)
-    }
-
     fn flora_rng(&mut self) -> Rng {
         Rng(self.roll())
     }
@@ -188,36 +168,6 @@ impl World {
             age = (age + 1).min(VINE_MAX_AGE);
         }
         true
-    }
-
-    /// Shape updates around a changed cell `p`: weeping vines that lost the
-    /// block they hang from break (all the way down), heads with more vine
-    /// past them become plant, and plant left at the end becomes a head.
-    pub(super) fn update_nether_vines(&mut self, p: IVec3) {
-        for q in [p, p - IVec3::Y, p + IVec3::Y] {
-            let Some(b) = self.get_block(q) else { continue };
-            let Some((vine, age)) = Vine::of(b) else { continue };
-            if vine == Vine::Weeping && !self.get_block(q + IVec3::Y).is_some_and(nb::hangs_from) {
-                // Unsupported: the whole hanging run below drops.
-                let mut at = q;
-                while let Some(v) = self.get_block(at).filter(|v| matches!(Vine::of(*v), Some((Vine::Weeping, _)))) {
-                    self.break_unsupported(at, v, Block::AIR);
-                    at -= IVec3::Y;
-                }
-                continue;
-            }
-            let continues = self.get_block(q + vine.grows()).and_then(Vine::of).is_some_and(|(v, _)| v == vine);
-            match age {
-                Some(_) if continues => {
-                    self.edit(q, vine.plant(), true);
-                }
-                None if !continues && self.get_block(q + vine.grows()).is_some() => {
-                    let age = (self.roll() % VINE_MAX_AGE as u64) as u8;
-                    self.edit(q, vine.head(age), true);
-                }
-                _ => {}
-            }
-        }
     }
 }
 
@@ -353,12 +303,19 @@ mod tests {
         }
         assert_eq!(w.get_block(head - IVec3::Y), Some(Vine::Weeping.head(4)));
         assert_eq!(w.get_block(head), Some(nb::WEEPING_VINES_PLANT), "the old head became plant");
-        // Cutting the middle leaves a head above and drops everything below.
+        // Cutting the middle leaves a head above immediately. Each segment
+        // below the cut then breaks one tick after the previous one.
         w.set_block(roof - IVec3::Y * 2, Block::AIR);
-        assert!(matches!(Vine::of(w.get_block(roof - IVec3::Y).unwrap()), Some((Vine::Weeping, Some(_)))));
-        assert!((3..=10).all(|d| w.get_block(roof - IVec3::Y * d) == Some(Block::AIR)), "down to the floor");
+        assert!(matches!(w.get_block(roof - IVec3::Y).and_then(Vine::of), Some((Vine::Weeping, Some(0..=24)))));
+        for d in 3..=len + 1 {
+            let p = roof - IVec3::Y * d as i32;
+            assert!(w.get_block(p).is_some_and(|b| Vine::Weeping.is_segment(b)));
+            w.tick_block_ticks();
+            assert_eq!(w.get_block(p), Some(Block::AIR));
+        }
         // Removing the roof drops the rest.
         w.set_block(roof, Block::AIR);
+        w.tick_block_ticks();
         assert_eq!(w.get_block(roof - IVec3::Y), Some(Block::AIR));
         // Twisting vines stop growing at the maximum age.
         w.set_block(AT, Vine::Twisting.head(VINE_MAX_AGE));

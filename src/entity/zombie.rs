@@ -408,7 +408,7 @@ fn spot_ok<W: MobWorld + ?Sized>(
     };
     if kind == MobKind::Drowned {
         return at.holds_water()
-            && !monster_spawns::is_redstone_conductor(above)
+            && !world.redstone_conductor_at(cell + IVec3::Y, above)
             && below.holds_water()
             && dark_enough(world, cell, rules, rng);
     }

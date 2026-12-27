@@ -762,9 +762,19 @@ impl Settings {
         }
     }
 
-    /// Reads the options file; a missing or unreadable one gives defaults.
+    /// A missing or unreadable file gives defaults. Skip malformed lines
+    /// before both parsing values and checking for legacy key bindings.
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path).map(|s| Self::parse(&s)).unwrap_or_default()
+        let Ok(bytes) = std::fs::read(path) else { return Self::default() };
+        let text = String::from_utf8(bytes).unwrap_or_else(|error| {
+            log::warn!("Ignoring lines with invalid UTF-8 in {}", path.display());
+            error
+                .as_bytes()
+                .split_inclusive(|&byte| byte == b'\n')
+                .filter_map(|line| std::str::from_utf8(line).ok())
+                .collect()
+        });
+        Self::parse(&text)
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -1913,6 +1923,28 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(read, s);
         assert_ne!(read, Settings::default());
+    }
+
+    #[test]
+    fn invalid_utf8_only_discards_the_damaged_option_even_after_resaving() {
+        let dir = std::env::temp_dir().join(format!("voxelcraft-options-utf8-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("options.txt");
+        // A damaged duplicate must not replace the intact device name.
+        std::fs::write(
+            &path,
+            b"fov=95\r\nsoundDevice=Caf\xc3\xa9\r\nsoundDevice=Head\xffphones\r\nskin=  Alex.png\r\nvolume=0.25",
+        )
+        .unwrap();
+        let settings = Settings::load(&path);
+        settings.save(&path).unwrap();
+        let reloaded = Settings::load(&path);
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(settings.fov, 95.0);
+        assert_eq!(settings.sound_device.name(), "Café");
+        assert_eq!(settings.skin.name(), "  Alex.png");
+        assert_eq!(settings.volume, 0.25);
+        assert_eq!(reloaded, settings);
     }
 
     /// v1.0 R17 (UX-05a): a file that can't be written is reported with

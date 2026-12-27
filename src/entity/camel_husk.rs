@@ -202,45 +202,37 @@ impl Entities {
     /// on camel husks, drowned on zombie nautiluses, and since v1.12 Track
     /// 6 a rider on any mob); a rider whose mount is gone gets off.
     pub(super) fn position_mob_riders(&mut self) {
-        // Stacked riders (baby piglins on baby piglins, or `/ride`'s
-        // stacks) follow their vehicles' new seats: one pass per level.
-        let nested = self.mobs.iter().any(|m| {
-            m.riding.is_some_and(|v| v & MOB_VEHICLE != 0)
-                && (super::piglin_ride::carries_piglins(m.kind)
-                    || self.mobs.iter().any(|r| r.riding == Some(MOB_VEHICLE | m.uid)))
-        });
-        for pass in 0..if nested { super::piglin_ride::STACK_LIMIT } else { 1 } {
-            self.position_mob_riders_once(pass == 0);
-        }
-    }
-
-    fn position_mob_riders_once(&mut self, first: bool) {
-        let mut counts: rustc_hash::FxHashMap<u32, usize> = rustc_hash::FxHashMap::default();
-        for m in &self.mobs {
-            if let Some(v) = m.riding.filter(|v| v & MOB_VEHICLE != 0) {
-                *counts.entry(v & !MOB_VEHICLE).or_default() += 1;
-            }
-        }
-        if counts.is_empty() {
+        // ServerLevel.tickPassenger positions the mount before its riders.
+        // A /ride stack can go deeper than the limit for piglin AI. Walk
+        // from each root once, including a mob just seated on a boat.
+        let on_mob = |v: &u32| v & MOB_VEHICLE != 0;
+        if !self.mobs.iter().any(|m| m.riding.filter(on_mob).is_some()) {
             return;
         }
-        let vehicles: rustc_hash::FxHashMap<u32, usize> = self
+        let mut riders = super::passengers::PassengerIndex::new(&self.mobs);
+        let mounts: rustc_hash::FxHashSet<_> = self
             .mobs
             .iter()
-            .enumerate()
-            // v1.12 Track 6: any mob carries a rider (`/ride`), not only
-            // the jockey mounts.
-            .filter(|(_, m)| m.alive() && counts.contains_key(&m.uid))
-            .map(|(i, m)| (m.uid, i))
+            .filter(|m| m.uid != 0 && m.alive() && riders.carries(MOB_VEHICLE | m.uid))
+            .map(|m| MOB_VEHICLE | m.uid)
             .collect();
-        let mut seated: rustc_hash::FxHashMap<u32, usize> = rustc_hash::FxHashMap::default();
-        let seats: Vec<Option<(DVec3, DVec3)>> = self
-            .mobs
-            .iter()
-            .map(|m| {
-                let uid = m.riding.filter(|v| v & MOB_VEHICLE != 0)? & !MOB_VEHICLE;
-                let &i = vehicles.get(&uid)?;
-                let n = seated.entry(uid).or_default();
+        let mut ready = Vec::new();
+        for (i, m) in self.mobs.iter_mut().enumerate() {
+            if let Some(parent) = m.riding.filter(on_mob) {
+                m.previous_pos = m.pos;
+                if mounts.contains(&parent) {
+                    continue;
+                }
+                m.riding = None;
+            }
+            if mounts.contains(&(MOB_VEHICLE | m.uid)) {
+                ready.push(i);
+            }
+        }
+        while let Some(i) = ready.pop() {
+            let direct = riders.take_direct(MOB_VEHICLE | self.mobs[i].uid);
+            for (n, &j) in direct.iter().enumerate() {
+                let m = &self.mobs[j];
                 let offset = if m.baby && super::zombie::calls_reinforcements(m.kind) {
                     // v1.14 Track 5: `BABY_DIMENSIONS`' `VEHICLE` attachment.
                     if m.kind == MobKind::ZombieVillager { 0.125 } else { 0.1875 }
@@ -250,24 +242,12 @@ impl Entities {
                 } else {
                     -super::minecart::riding_offset(m.kind) * if m.baby { 0.5 } else { 1.0 }
                 };
-                let seat = rider_seat(&self.mobs[i], *n, counts.get(&uid).copied().unwrap_or(1), offset);
-                *n += 1;
-                Some((seat, self.mobs[i].vel))
-            })
-            .collect();
-        for (m, seat) in self.mobs.iter_mut().zip(seats) {
-            if m.riding.is_none_or(|v| v & MOB_VEHICLE == 0) {
-                continue;
-            }
-            if first {
-                m.previous_pos = m.pos;
-            }
-            match seat {
-                Some((p, v)) => {
-                    m.pos = p;
-                    m.vel = v;
+                let seat = rider_seat(&self.mobs[i], n, direct.len(), offset);
+                self.mobs[j].pos = seat;
+                self.mobs[j].vel = self.mobs[i].vel;
+                if mounts.contains(&(MOB_VEHICLE | self.mobs[j].uid)) {
+                    ready.push(j);
                 }
-                None => m.riding = None,
             }
         }
     }

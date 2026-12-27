@@ -1,10 +1,12 @@
 //! Fixed-tick, actor-owned food/drink validation and consumption transactions.
 use super::PlayerSession;
 use super::events::Trigger;
+use super::hands::Hand;
 use crate::{
     content::consumption::{Meal, meal},
-    entity::{Entities, PlayerId},
-    inventory::{HOTBAR_SLOTS, Stack},
+    entity::{Entities, PlayerId, PlayerSound},
+    event_cues::Cue,
+    inventory::{HOTBAR_SLOTS, OFFHAND, Stack},
     item::Item,
 };
 
@@ -114,17 +116,10 @@ impl PlayerSession {
     pub(super) fn consumption_use(&self) -> Option<(usize, u32, u32)> {
         self.consumption.key.map(|(slot, _)| (slot, self.consumption.ticks, self.consumption.duration))
     }
-    /// Java's `isUsingItem` for the movement slow-down: eating, drinking,
-    /// drawing a bow or crossbow, brushing, emptying a bundle, or holding up
-    /// a blown goat horn.
+    /// Whether the active use slows movement.
     pub fn using_item(&self) -> bool {
         // A spear's charge keeps full speed and the sprint (`UseEffects(true, false, 1.0)`).
-        self.consuming()
-            || (self.drawing() && !self.charging_spear())
-            || self.shield_raised()
-            || self.brushing()
-            || self.bundle_in_use()
-            || self.tooting()
+        self.has_active_use() && !self.scoping() && !self.charging_spear()
     }
     pub fn consumption_progress(&self) -> f32 {
         if self.consumption.duration == 0 {
@@ -139,28 +134,40 @@ impl PlayerSession {
 
     /// Validate starting or continuing use without changing player or world state.
     pub fn consumption_duration(&self, slot: usize) -> Result<u32, &'static str> {
+        self.held_meal(slot, Hand::Main).map(|meal| meal.ticks)
+    }
+
+    /// Validate either hand without swapping stacks just to inspect a meal.
+    pub(super) fn held_meal(&self, slot: usize, hand: Hand) -> Result<Meal, &'static str> {
         if self.vitals.is_dead() || self.sleeping.is_some() || !self.mode.can_interact() {
             return Err("player cannot consume now");
         }
         if slot >= HOTBAR_SLOTS {
             return Err("selected slot out of range");
         }
+        // `LivingEntity.startUsingItem` cannot take over an existing use.
+        // The off-hand stack is temporarily in the hotbar during its tick.
+        let off = hand == Hand::Off || self.clicks.off;
+        if self.has_active_use() && (!self.consuming() || self.hands.eating_off != off) {
+            return Err("already using another item");
+        }
+        let slot = if hand == Hand::Off { OFFHAND } else { slot };
         let held = self.inventory.get(slot).ok_or("selected slot empty")?;
         if held.count == 0 || held.count > held.max() {
             return Err("invalid held stack");
         }
-        let duration = meal(&held).ok_or("selected item is not food or a drink")?.ticks;
+        let meal = meal(&held).ok_or("selected item is not food or a drink")?;
         // `UseCooldown`: chorus fruit can't be eaten again for a second.
         if held.item == crate::content::chorus::CHORUS_FRUIT && self.vitals.chorus_cooldown > 0.0 {
             return Err("chorus fruit is cooling down");
         }
-        if self.vitals.cooldowns.on(&held) || duration == 0 && self.consumption.rest > 0 {
+        if self.item_cooling_down(slot) || meal.ticks == 0 && self.consumption.rest > 0 {
             return Err("the item is cooling down");
         }
         if !self.consumes(&held) {
             return Err("not hungry");
         }
-        Ok(duration)
+        Ok(meal)
     }
 
     /// Advance one authoritative gameplay tick, never a caller-supplied duration.
@@ -180,10 +187,12 @@ impl PlayerSession {
             self.cancel_consumption();
             return Ok(Step::default());
         }
-        let duration = self.consumption_duration(slot)?;
+        let meal = self.held_meal(slot, Hand::Main)?;
+        let duration = meal.ticks;
         let held = self.inventory.get(slot).expect("validated held stack");
-        let meal = meal(&held).expect("validated meal");
-        let key = Some((slot, held.item));
+        // Java 26.4.1 LivingEntity.updatingUsingItem follows the used hand.
+        // An off-hand stack only borrows the selected slot for this tick.
+        let key = Some((if self.clicks.off { OFFHAND } else { slot }, held.item));
         if self.consumption.key != key {
             // v1.13 Track 5: a mod can refuse it before the first bite.
             if self.refuses_item(Some(held), self.clicks.off, None) {
@@ -238,6 +247,9 @@ impl PlayerSession {
         };
         if let Some(food) = held.food() {
             self.vitals.hunger.eat(food.nutrition.min(20) as u8, food.saturation);
+            // `FoodProperties.onConsume` includes food that is drunk (honey)
+            // and runs before any teleport from the consume effects.
+            entities.player_sound(self.player.pos, PlayerSound::Event(Cue::PlayerBurp));
         }
         if let Some(contents) = held.potion_contents() {
             for a in contents.scaled(held.potion_duration_scale()) {

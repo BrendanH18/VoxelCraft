@@ -48,7 +48,7 @@ use crate::world::region::RegionStore;
 use crate::world::storage::{self, LevelInfo, Storage};
 use crate::world::terrain::{Dimension, Generation, Generator};
 use crate::world::world_type::WorldOptions;
-use crate::world::{FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY, World};
+use crate::world::{BUBBLE_EDGES_KEY, FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY, World};
 
 /// Built-in dimensions in progress bar order. Custom dimensions follow.
 pub const DIMENSIONS: [Dimension; 3] = [Dimension::Overworld, Dimension::Nether, Dimension::End];
@@ -72,7 +72,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
 /// they are; and the projectiles `Entities::save_props` writes). They are
 /// dropped before [`state_props`] writes them, so a key a save leaves out
 /// when it has nothing to say doesn't keep its old value.
-pub const STATE_KEYS: [&str; 59] = [
+pub const STATE_KEYS: [&str; 62] = [
     "furnaces",
     "chests",
     "items",
@@ -83,10 +83,12 @@ pub const STATE_KEYS: [&str; 59] = [
     "redstone",
     "automation",
     "minecarts",
+    crate::entity::portal_travel::PORTAL_BOAT_LEASHES_KEY,
     "decor",
     "displays",
     "nether_mobs",
     "falling",
+    "falling_motion",
     "wood",
     "utilities",
     "beehives",
@@ -109,6 +111,7 @@ pub const STATE_KEYS: [&str; 59] = [
     "crafters",
     REGION_KEY,
     FLUID_TICKS_KEY,
+    BUBBLE_EDGES_KEY,
     "stored_index",
     "entity_ids",
     "ender_dragons",
@@ -552,7 +555,7 @@ fn migrate(
     // dragon fight...) stay as they were.
     let mut props = level.props.clone();
     props.retain(|k, _| !STATE_KEYS.contains(&k.as_str()));
-    props.extend(state_props(&world, &entities));
+    props.extend(state_props(&mut world, &entities));
     let saved = LevelInfo { seed: level.seed, player: level.player, props };
     let writer = storage.clone();
     let Some(regions) = world.regions() else { return Err(format!("{}: no region store", d.name())) };
@@ -576,10 +579,12 @@ type SaveState = fn(&World) -> String;
 /// (`Game::restore_dimension`'s loads, every system).
 fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, String>) {
     let get = |k: &str| props.get(k).map(String::as_str);
-    let loads: [(&str, LoadState); 27] = [
+    if let Some(falling) = get("falling") {
+        world.load_falling_with_motion(falling, get("falling_motion").unwrap_or(""));
+    }
+    let loads: [(&str, LoadState); 26] = [
         ("redstone", World::load_redstone),
         ("automation", World::load_automation),
-        ("falling", World::load_falling),
         ("brewing", World::load_brewing_stands),
         ("furnaces", World::load_furnaces),
         ("chests", World::load_chests),
@@ -610,9 +615,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
             load(world, v);
         }
     }
-    if let Some(v) = get(FLUID_TICKS_KEY) {
-        world.load_fluid_ticks(v);
-    }
+    world.load_fluid_state(props);
     entities.recover_ids(world);
     entities.load_props(props);
     if let Some(t) = get("stored_index") {
@@ -624,12 +627,12 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
 }
 
 /// What `Game::dimension_props` writes for the state [`restore`] loaded.
-fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
+fn state_props(world: &mut World, entities: &Entities) -> BTreeMap<String, String> {
     let mut props = BTreeMap::new();
-    let saves: [(&str, SaveState); 23] = [
+    world.save_falling_state(&mut props);
+    let saves: [(&str, SaveState); 22] = [
         ("redstone", World::redstone_to_string),
         ("automation", World::automation_to_string),
-        ("falling", World::falling_to_string),
         ("furnaces", World::furnaces_to_string),
         ("brewing", World::brewing_stands_to_string),
         ("chests", World::chests_to_string),
@@ -672,9 +675,7 @@ fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
     // doesn't load the fight, and dragon fireballs never move to chunk
     // records. Leave their original rows for a normal load to bind.
     props.remove(crate::entity::portal_travel::DRAGON_FIREBALLS_KEY);
-    props.insert(REGION_KEY.to_string(), world.region_chunks_to_string());
-    props.insert(GENERATION_KEY.to_string(), world.save_generation().to_string());
-    props.insert(FLUID_TICKS_KEY.to_string(), world.fluid_ticks_to_string());
+    world.save_region_state(&mut props);
     props.insert("stored_index".to_string(), entities.stored_index_to_string());
     props.insert("entity_ids".to_string(), entities.entity_ids_to_string());
     props

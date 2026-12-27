@@ -15,7 +15,7 @@ impl Entities {
         hud: bool,
         background: f32,
     ) {
-        use crate::spectating::{Seen, seen_with_light};
+        use crate::spectating::{Seen, seen_with_item};
         let needs_pick = || {
             self.mobs.iter().any(|m| m.name != Default::default() && !m.flags.has(Flag::CustomNameVisible))
                 || self.decor.iter().any(|d| d.item.is_some_and(|s| s.name != Default::default()))
@@ -40,7 +40,7 @@ impl Entities {
                 })
         };
         self.mesh.picked = if hud && needs_pick() {
-            match seen_with_light(world, self, viewer, others.map(|s| ((), s)), viewer.holds_light(selected)) {
+            match seen_with_item(world, self, viewer, others.map(|s| ((), s)), selected) {
                 Some(Seen::Entity(key)) => Some(key),
                 _ => None,
             }

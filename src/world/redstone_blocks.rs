@@ -377,23 +377,49 @@ pub fn palette_ids() -> impl Iterator<Item = u16> {
         .chain([1329, 1341, 1365, 1377, 1383, 1389])
 }
 
-/// Java `isRedstoneConductor`: full opaque cubes except copper bulbs and
-/// chests of every kind, ender chests included (their collision shape is
-/// inset); the see-through slime block conducts because its collision
-/// shape is full.
+/// Java 26.4.1 `BlockBehaviour.Properties.isRedstoneConductor` in an
+/// empty level. Full collision is the default, independently of opacity.
+/// The state table is shared by redstone, chests and spawning.
+#[inline]
 pub fn conductor(b: Block) -> bool {
-    (b.is_opaque()
-        && super::copper::bulb(b).is_none()
-        && super::double_chest::state(b).is_none()
-        && super::utilities::ender_chest_of(b).is_none())
-        || b == super::stone_blocks::SLIME_BLOCK
+    use super::block::StateSet;
+    static CONDUCTORS: std::sync::LazyLock<StateSet> = std::sync::LazyLock::new(|| {
+        StateSet::of(|b| match crate::commands::blocks::state_java_id(b) {
+            Some("mud" | "soul_sand") => true,
+            Some(
+                "glass" | "tinted_glass" | "ice" | "frosted_ice" | "brittle_ice" | "glowstone" | "sea_lantern"
+                | "redstone_block" | "tnt" | "beacon" | "observer" | "piston" | "sticky_piston" | "moving_piston"
+                | "bamboo" | "scaffolding" | "powder_snow" | "chorus_flower" | "pointed_dripstone" | "sulfur_spike"
+                | "icicle" | "ice_crystal",
+            ) => false,
+            // Java's azaleas have a narrow stem, though our collision box is full.
+            Some("azalea" | "flowering_azalea") => false,
+            _ if b.is_leaves() || b.stained_glass_color().is_some() => false,
+            _ if super::copper::state(b)
+                .is_some_and(|c| matches!(c.family, super::copper::Family::Bulb | super::copper::Family::Grate)) =>
+            {
+                false
+            }
+            _ => super::mount_states::collision_is_full(b),
+        })
+    });
+    CONDUCTORS.has(b)
 }
 
 /// Java wire sides: 0 none, 1 side, 2 up. Isolated default wire is a cross.
 /// `RedStoneWireBlock.getConnectingSide` tests `isRedstoneConductor` above
 /// the wire and at the side.
 pub fn connections(neighbour: impl Fn(glam::IVec3) -> Block) -> [u8; 4] {
+    connections_with(neighbour, |_, b| conductor(b))
+}
+
+pub(super) fn connections_with(
+    neighbour: impl Fn(glam::IVec3) -> Block,
+    side_conducts: impl Fn(glam::IVec3, Block) -> bool,
+) -> [u8; 4] {
     use glam::IVec3;
+    // RedstoneWireBlock.getConnectingSide asks about the state above
+    // at the *wire's* position. It sees no shulker block entity there.
     let clear = !conductor(neighbour(IVec3::Y));
     let mut out = [0; 4];
     for f in Facing::ALL {
@@ -422,7 +448,7 @@ pub fn connections(neighbour: impl Fn(glam::IVec3) -> Block) -> [u8; 4] {
             if clear && n.is_solid() && matches!(component(neighbour(d + IVec3::Y)), Some(Component::Wire(_))) {
                 2
             } else if connects
-                || (!conductor(n) && matches!(component(neighbour(d - IVec3::Y)), Some(Component::Wire(_))))
+                || (!side_conducts(d, n) && matches!(component(neighbour(d - IVec3::Y)), Some(Component::Wire(_))))
             {
                 1
             } else {
@@ -534,7 +560,22 @@ mod tests {
         // A copper bulb is opaque but not a conductor, so wire under it
         // still climbs the stone beside it (`getConnectingSide`).
         let bulb = crate::world::copper::bulb_block(crate::world::copper::Stage::Unaffected, false, false);
-        for (above, climbs) in [(Block::STONE, false), (bulb, true), (Block::AIR, true)] {
+        for (above, climbs) in [
+            (Block::STONE, false),
+            (Block::BARRIER, false),
+            (Block::SOUL_SAND, false),
+            (crate::world::overworld_blocks::MUD, false),
+            (crate::world::overworld_blocks::MANGROVE_ROOTS, false),
+            (bulb, true),
+            (Block::AIR, true),
+            (Block::GLOWSTONE, true),
+            (crate::world::overworld_blocks::SEA_LANTERN, true),
+            (Block::TNT, true),
+            (REDSTONE_BLOCK, true),
+            (OBSERVER, true),
+            (PISTON, true),
+            (STICKY_PISTON, true),
+        ] {
             let sides = connections(|d: glam::IVec3| match (d.x, d.y, d.z) {
                 (0, 1, 0) => above,
                 (1, 0, 0) => Block::STONE,

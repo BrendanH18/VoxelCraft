@@ -7,8 +7,7 @@ use glam::{DVec3, IVec3};
 
 use crate::audio::SoundSource;
 use crate::audio::sounds::{Call, Sound, Voice};
-use crate::entity::{self, Entities, EntityEvent, MobKind, MobSound, PlayerId, Target};
-use crate::physics;
+use crate::entity::{self, BlastOrigin, Entities, EntityEvent, MobKind, MobSound, PlayerId, Target};
 use crate::simulation::damage::Cause;
 use voxelcraft::commands::SOUND_SOURCES;
 use voxelcraft::commands::sound::NamedSound;
@@ -120,14 +119,6 @@ impl Mobs {
     }
 }
 
-/// What a blast spares ([`Game::explode_blocks`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Spared {
-    Nothing,
-    Rails,
-    NetherPortals,
-}
-
 /// v1.13 Track 6: what a blast does besides hurting.
 #[derive(Clone, Copy)]
 struct Breaks {
@@ -135,7 +126,7 @@ struct Breaks {
     silent: bool,
     /// False: no block breaks (`ExplosionInteraction.NONE`).
     blocks: bool,
-    spared: Spared,
+    origin: BlastOrigin,
     /// It sets fires whatever its cause.
     fire: bool,
     /// It posts the `explode` game event first.
@@ -143,7 +134,8 @@ struct Breaks {
 }
 
 impl Breaks {
-    const ALL: Breaks = Breaks { blocks: true, spared: Spared::Nothing, fire: false, vibrates: false, silent: false };
+    const ALL: Breaks =
+        Breaks { blocks: true, origin: BlastOrigin::Ordinary, fire: false, vibrates: false, silent: false };
     /// [`Breaks::ALL`] of a blast in the level (`ServerExplosion.explode`).
     const EVENT: Breaks = Breaks { vibrates: true, ..Breaks::ALL };
 }
@@ -201,13 +193,7 @@ impl Game {
     /// Index of the living mob under the crosshair, if it's within reach and
     /// in front of the targeted block.
     pub(super) fn mob_target(&self) -> Option<usize> {
-        let eye = self.session.player.eye();
-        let dir = self.session.player.forward().as_dvec3();
-        let block_dist = self
-            .target()
-            .and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE))
-            .unwrap_or(self.session.entity_reach());
-        self.mobs.entities.raycast(eye, dir, block_dist.min(self.session.entity_reach())).map(|(i, _)| i)
+        self.session.mob_target_with(&self.world, &self.mobs.entities, self.body.actions.selected)
     }
 
     /// v1.13 Track 3: the F3 screen's line for a mod's mob under the
@@ -230,19 +216,6 @@ impl Game {
         self.session.player.sprinting
     }
 
-    /// The End crystal or dragon part under the crosshair, if it's within
-    /// reach and in front of the targeted block and any mob.
-    fn fight_target(&self) -> Option<crate::entity::dragon::Hit> {
-        let eye = self.session.player.eye();
-        let dir = self.session.player.forward().as_dvec3();
-        let reach = self.session.entity_reach();
-        let block_dist = self
-            .target()
-            .and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE))
-            .unwrap_or(reach);
-        self.mobs.entities.fight_raycast(eye, dir, block_dist.min(reach)).map(|(hit, _)| hit)
-    }
-
     pub(super) fn release_attack(&mut self) {
         self.body.attack_held = false;
     }
@@ -251,8 +224,7 @@ impl Game {
     /// of a click that started as an attack.
     pub(super) fn attacking(&self) -> bool {
         self.body.attack_held
-            || self.mob_target().is_some()
-            || self.fight_target().is_some()
+            || self.session.targets_mob_or_end_fight(&self.world, &self.mobs.entities, self.body.actions.selected)
             || self.lan_player_target(&super::lan::PlayerRef::Host).is_some()
     }
 
@@ -444,6 +416,8 @@ impl Game {
             spectator: self.session.mode == voxelcraft::rules::GameMode::Spectator,
             alive: !self.session.vitals.is_dead(),
             look: self.session.player.forward().as_dvec3(),
+            yaw: self.session.player.yaw,
+            left_handed: self.settings.left_handed,
             thorns: Target::thorns_of(&self.session.inventory.armor),
             held_enchants: self
                 .session
@@ -533,7 +507,7 @@ impl Game {
         if self.dimension != crate::world::terrain::Dimension::Overworld || !self.gamerules.bool("spawn_mobs") {
             return;
         }
-        let clock = self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
+        let clock = self.day_ticks();
         let enemies = self.gamerules.bool("spawn_monsters")
             && self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful;
         self.mobs.entities.siege_tick(&self.world, ctx, clock, enemies);
@@ -558,6 +532,139 @@ impl Game {
         (&mut self.mobs.entities, players)
     }
 
+    /// Drain after both player and entity hits, even on a frozen player
+    /// tick. A world position lets the level's guests hear these too.
+    pub(super) fn play_player_sounds(&mut self) {
+        use voxelcraft::entity::PlayerSound;
+        use voxelcraft::event_cues::Cue;
+        use voxelcraft::simulation::damage::DamageEffects as E;
+
+        for (pos, sound) in self.mobs.entities.take_player_sounds() {
+            match sound {
+                PlayerSound::Hurt { player, effects, lethal } => {
+                    let cry = match effects {
+                        E::Hurt | E::Thorns => Sound::Hurt,
+                        E::Burning => Sound::Event(Cue::PlayerHurtOnFire),
+                        E::Drowning => Sound::Event(Cue::PlayerHurtDrown),
+                        E::Poking => Sound::Event(Cue::PlayerHurtSweetBerryBush),
+                        E::Freezing => Sound::Event(Cue::PlayerHurtFreeze),
+                    };
+                    let local = self.local_sound_level(player) == Some(self.dimension);
+                    self.audio.player_hurt(cry, pos, player, local, lethal);
+                }
+                PlayerSound::Event(cue) => self.audio.play_event(cue, Some(pos), Some(SoundSource::Players)),
+            }
+        }
+    }
+
+    /// MobEffectUtil.addEffectToPlayersAround selects who receives both
+    /// Mining Fatigue and the elder's private game event. A potion with
+    /// the same effect and duration doesn't carry that event.
+    fn elder_guardian_curse(&mut self, player: PlayerId, silent: bool) {
+        use voxelcraft::simulation::effects::Effect::MiningFatigue;
+        let apply = |s: &mut voxelcraft::session::PlayerSession| {
+            let held = s.vitals.effects.get(MiningFatigue);
+            if !s.mode.is_survival() || held.is_some_and(|a| a.amplifier >= 2 && !a.ends_within(1199)) {
+                return false;
+            }
+            s.vitals.apply_effect(MiningFatigue, 2, 6000);
+            true
+        };
+        if player == PlayerId::HOST {
+            if apply(&mut self.session) {
+                self.view.show_elder_curse(self.client_ticks, &mut self.audio, self.session.player.pos, !silent);
+            }
+            return;
+        }
+        let local = self.followed_here().any(|(_, b)| b.id == player);
+        let Some((name, bot)) = self.agents.players.iter_mut().find(|(_, b)| b.id == player) else { return };
+        if !apply(&mut bot.agent.session) {
+            return;
+        }
+        if local {
+            bot.view.show_elder_curse(self.client_ticks, &mut self.audio, bot.agent.session.player.pos, !silent);
+        }
+        if bot.lan_guest
+            && let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str()))
+        {
+            peer.elder_curse = Some((self.dimension, !silent));
+        }
+    }
+
+    /// Resolve one LivingEntity.stabAttack in order. Only a mod veto
+    /// cancels the facing pushes and dismount along with the damage.
+    pub(super) fn mob_stab_player(&mut self, stab: entity::MobSpearHit) {
+        use crate::entity::trident::Owner;
+        let Some(Owner::Mob(attacker)) = stab.cause.by else { return };
+        let mut agent = match stab.player {
+            PlayerId::HOST => None,
+            id => {
+                let Some(bot) = self.agents.by_id_mut(id) else { return };
+                Some(&mut bot.agent)
+            }
+        };
+        let (victim, slot, creative) = match &mut agent {
+            Some(a) => (&mut a.session, a.selected, a.creative),
+            None => (&mut self.session, self.body.actions.selected, false),
+        };
+        let hits = victim.vitals.hits_landed();
+        let shield = if let Some(amount) = stab.damage.map(|d| self.difficulty.mob_damage(d))
+            && amount > 0.
+            && !creative
+            && !victim.mode.invulnerable()
+            && !victim.vitals.is_dead()
+        {
+            let Some(shield) = victim.shield_mob_stab(slot, amount, stab.toward, stab.cause) else {
+                self.mobs.entities.finish_player_stab(stab, None);
+                return;
+            };
+            victim.shield_sounds(shield, &mut self.mobs.entities);
+            shield
+        } else {
+            Default::default()
+        };
+        let victim = if let Some(a) = agent {
+            if shield.left > 0. {
+                // The shield was already resolved above.
+                a.hurt_knocked_from(shield.left, stab.cause, &stab.hit(), None, &mut self.mobs.entities);
+            }
+            &mut a.session
+        } else {
+            if shield.broke {
+                self.show_popup("Shield broke");
+            }
+            if shield.left > 0. && self.damage_player_armored(shield.left, stab.cause) > 0. {
+                let entities = &mut self.mobs.entities;
+                self.session.knocked_back(&stab.hit(), &mut || f64::from(entities.roll_range(0., 1.)));
+            }
+            &mut self.session
+        };
+        let entities = &mut self.mobs.entities;
+        let landed = victim.vitals.hits_landed() != hits;
+        entities.finish_player_stab(stab, Some(landed));
+        // A fresh full block still credits the attacker, but hurtServer
+        // returns false. Absorption and full Resistance return true.
+        if landed || (shield.stopped() && !shield.silent_block) {
+            entities.mob_hurt_player(stab.player, attacker);
+            entities.note_player_mob_hurt_accepted(stab.player);
+        }
+        if stab.pushes[0].is_some() {
+            victim.shoved(stab.pushes, &mut || f64::from(entities.roll_range(0., 1.)));
+        }
+        if stab.dismount
+            && victim.player.vehicle.take().is_some()
+            && let Some(pos) = entities.dismount(&self.world, stab.player)
+        {
+            // ServerPlayer.teleportTo keeps the motion from both pushes.
+            let motion = victim.player.vel;
+            victim.set_down(pos);
+            victim.player.vel = motion;
+        }
+        if landed {
+            victim.mob_stab_effects(attacker, stab.fire, slot, entities);
+        }
+    }
+
     pub(super) fn update_mobs(&mut self, dt: f64) {
         // Entities leave the level with their chunk and return when it loads.
         self.mobs.entities.sync_chunk_entities(&mut self.world);
@@ -577,8 +684,7 @@ impl Game {
             _ => self.day_count.rem_euclid(8) as u8,
         };
         self.mobs.entities.moon_brightness = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][usize::from(phase)];
-        self.mobs.entities.clock_time =
-            self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
+        self.mobs.entities.clock_time = self.day_ticks();
         // Natural spawning checks distance to the shared spawn only in its level.
         self.mobs.entities.world_spawn = (self.dimension == self.world_spawn_dimension).then_some(self.world_spawn);
         self.mobs.entities.trader_spawning =
@@ -793,6 +899,7 @@ impl Game {
                         self.world.decorated_pot_shot(cell);
                     }
                 }
+                EntityEvent::PlayerStab(stab) => self.mob_stab_player(stab),
                 EntityEvent::PlayerHit { player: PlayerId::HOST, damage, knockback, java, cause } => {
                     // Knockback only lands with damage, so hurt immunity
                     // also stops repeated shoves.
@@ -866,8 +973,6 @@ impl Game {
                         bot.agent.session.player.vel += add;
                     }
                 }
-                // v1.0 gap Track 2b: a mob's spear contact that knocks back
-                // or dismounts without (or besides) damage.
                 // v1.10 Track 5: a snowball's hit of 0 pushes only past the
                 // hurt cooldown, with the hurt flash and the hurt sound
                 // (`broadcastDamageEvent`, `playHurtSound`). v1.12 Track 7:
@@ -875,50 +980,29 @@ impl Game {
                 // (`applyItemBlocking`, `BlocksAttacks.onBlocked`).
                 EntityEvent::PlayerShove { player, pushes, hurt } => {
                     use voxelcraft::session::{combat::ZeroHit, hands::ShieldHit};
-                    let blocked = ShieldHit { blocked: true, ..ShieldHit::default() };
-                    if player == PlayerId::HOST {
-                        let entities = &mut self.mobs.entities;
-                        let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
-                        match hurt {
-                            Some(cause) => match self.session.zero_hit(cause, pushes, &mut jitter) {
-                                ZeroHit::Landed => {
-                                    self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
-                                }
-                                ZeroHit::Blocked => self.session.shield_sounds(blocked, &mut self.mobs.entities),
-                                ZeroHit::Refused => {}
-                            },
-                            None => self.session.shoved(pushes, &mut jitter),
-                        }
+                    let session = if player == PlayerId::HOST {
+                        &mut self.session
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
-                        let entities = &mut self.mobs.entities;
-                        let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
-                        match hurt {
-                            Some(cause) => {
-                                if bot.agent.session.zero_hit(cause, pushes, &mut jitter) == ZeroHit::Blocked {
-                                    bot.agent.session.shield_sounds(blocked, &mut self.mobs.entities);
-                                }
+                        &mut bot.agent.session
+                    } else {
+                        continue;
+                    };
+                    let entities = &mut self.mobs.entities;
+                    let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
+                    match hurt {
+                        Some(cause) => match session.zero_hit(cause, pushes, &mut jitter) {
+                            ZeroHit::Landed => session.hurt_sound(cause, entities),
+                            ZeroHit::Blocked => {
+                                session.shield_sounds(ShieldHit { blocked: true, ..ShieldHit::default() }, entities);
                             }
-                            None => bot.agent.session.shoved(pushes, &mut jitter),
-                        }
-                    }
-                }
-                EntityEvent::PlayerDismount { player } => {
-                    if player == PlayerId::HOST {
-                        if self.session.player.vehicle.take().is_some()
-                            && let Some(pos) = self.mobs.entities.dismount(&self.world, PlayerId::HOST)
-                        {
-                            self.session.set_down(pos);
-                        }
-                    } else if let Some(bot) = self.agents.by_id_mut(player)
-                        && bot.agent.session.player.vehicle.take().is_some()
-                        && let Some(pos) = self.mobs.entities.dismount(&self.world, player)
-                    {
-                        bot.agent.session.set_down(pos);
+                            ZeroHit::Refused => {}
+                        },
+                        None => session.shoved(pushes, &mut jitter),
                     }
                 }
                 EntityEvent::PlayerSonicBoom { player: PlayerId::HOST, damage, push, from } => {
-                    // `SonicBoom.tick`: unarmoured, unenchanted damage that a
-                    // raised shield facing the warden still stops, then the push.
+                    // Sonic booms bypass ordinary shields. Custom blockers
+                    // still check the direction and their own damage types.
                     let damage = self.difficulty.mob_damage(damage);
                     let toward = from - self.session.player.pos;
                     let slot = self.body.actions.selected;
@@ -1103,22 +1187,12 @@ impl Game {
                         }
                     }
                 }
+                EntityEvent::ElderGuardianCurse { player, silent } => self.elder_guardian_curse(player, silent),
                 EntityEvent::PlayerEffect { player: PlayerId::HOST, effect, amplifier, ticks } => {
-                    if arrow_effects.allows()
-                        && self.session.mode.is_survival()
-                        && !elder_curse_held(&self.session.vitals.effects, effect, amplifier, ticks)
-                    {
+                    if arrow_effects.allows() && self.session.mode.is_survival() {
                         let damage = self.session.vitals.apply_effect(effect, amplifier, ticks);
                         if damage > 0.0 {
                             self.damage_player(damage, Cause::MAGIC);
-                        }
-                        // R8b: the elder's pulse shows its curse
-                        // (`GUARDIAN_ELDER_EFFECT` to each player it fatigued).
-                        if is_elder_curse(effect, amplifier, ticks) {
-                            self.elder_curse = Some(0);
-                            // R8c: with its sound at the player.
-                            let at = self.session.player.pos;
-                            self.audio.play_event(voxelcraft::event_cues::Cue::ElderGuardianCurse, Some(at), None);
                         }
                     }
                 }
@@ -1126,7 +1200,6 @@ impl Game {
                     if arrow_effects.allows()
                         && let Some(bot) = self.agents.by_id_mut(player)
                         && bot.agent.session.mode.is_survival()
-                        && !elder_curse_held(&bot.agent.session.vitals.effects, effect, amplifier, ticks)
                     {
                         let damage = bot.agent.session.vitals.apply_effect(effect, amplifier, ticks);
                         if damage > 0.0 {
@@ -1233,12 +1306,12 @@ impl Game {
                 EntityEvent::Explosion { center, power, cause, credit_player, silent } => {
                     self.explosion_event(center, power, cause, credit_player, silent)
                 }
-                EntityEvent::CartExplosion { center, power, spares_rails } => {
-                    let spared = if spares_rails { Spared::Rails } else { Spared::Nothing };
-                    self.explode_blocks(center, power, Cause::TNT, false, Breaks { spared, ..Breaks::EVENT });
+                EntityEvent::CartExplosion { center, power, spares_rails, cause, credit_player } => {
+                    let origin = BlastOrigin::Cart { spares_rails };
+                    self.explode_blocks(center, power, cause, credit_player, Breaks { origin, ..Breaks::EVENT });
                 }
                 EntityEvent::PortalTntExplosion { center, power, cause, credit_player, silent } => {
-                    let breaks = Breaks { spared: Spared::NetherPortals, silent, ..Breaks::EVENT };
+                    let breaks = Breaks { origin: BlastOrigin::PortalTnt, silent, ..Breaks::EVENT };
                     self.explode_blocks(center, power, cause, credit_player, breaks);
                 }
                 EntityEvent::WindBurst(burst) => self.wind_burst(&burst),
@@ -1644,11 +1717,12 @@ impl Game {
                             continue;
                         }
                         // v1.0 second gap round R3: attack, shield and equip sounds.
-                        MobSound::Named(event) => {
+                        MobSound::Named(event) | MobSound::NamedNeutral(event) => {
                             // Everyone near enough hears it by name, as
                             // `/playsound` plays it.
-                            let players = SOUND_SOURCES.iter().position(|s| *s == "player").unwrap_or(0);
-                            let sound = NamedSound::new(event, players);
+                            let channel = if matches!(sound, MobSound::NamedNeutral(_)) { "neutral" } else { "player" };
+                            let source = SOUND_SOURCES.iter().position(|s| *s == channel).unwrap_or(0);
+                            let sound = NamedSound::new(event, source);
                             let _ = self.play_named_sound(None, Some((self.dimension, pos)), &sound);
                             continue;
                         }
@@ -1951,8 +2025,11 @@ impl Game {
                 }
                 EntityEvent::PearlGateway { owner, cell, .. } => {
                     if owner == PlayerId::HOST {
-                        if !self.session.vitals.is_dead() && self.session.sleeping.is_none() {
-                            self.enter_gateway(cell);
+                        if !self.session.vitals.is_dead() && self.session.sleeping.is_none() && self.enter_gateway(cell) {
+                            // Java 26.4.1: ThrownEnderpearl.onHit teleports the
+                            // owner as a non-passenger. Release the seat before
+                            // the host can save while the destination loads.
+                            self.session.stop_riding(&mut self.mobs.entities);
                         }
                     } else if let Some(name) =
                         self.agents.players.iter().find(|(_, bot)| bot.id == owner).map(|(name, _)| name.clone())
@@ -2283,11 +2360,11 @@ impl Game {
         blast.destroys_blocks &= breaks.blocks;
         // TNT never sets fires, whoever lit it (its text may name a ghast).
         let fire = breaks.fire || !cause.tnt && self.gamerules.explosion_fire(cause.text);
-        let find = |world: &mut crate::world::World, wanted: bool| match (wanted, breaks.spared) {
+        let find = |world: &mut crate::world::World, wanted: bool| match (wanted, breaks.origin) {
             (false, _) => Vec::new(),
-            (true, Spared::Nothing) => world.exploded_cells(center, power),
-            (true, Spared::Rails) => world.rail_sparing_exploded_cells(center, power),
-            (true, Spared::NetherPortals) => world.portal_sparing_exploded_cells(center, power),
+            (true, BlastOrigin::Cart { spares_rails: true }) => world.rail_sparing_exploded_cells(center, power),
+            (true, BlastOrigin::PortalTnt) => world.portal_sparing_exploded_cells(center, power),
+            (true, _) => world.exploded_cells(center, power),
         };
         // v1.13 Track 5: a mod can refuse the whole blast.
         let source = voxelcraft::rules::ExplosionSource::of(cause);
@@ -2315,7 +2392,8 @@ impl Game {
         // v1.0 gap Track 8f: whoever was behind the blast (TNT's owner, a
         // ghast) is the attacker of every mob and player it hurts.
         let flags = (credit_player, blast.destroys_blocks);
-        self.mobs.entities.explode_by(&self.world, center, power, flags, cause.by);
+        self.mobs.entities.explode_from(&self.world, center, power, flags, cause, breaks.origin);
+        let direct = breaks.origin.direct_cart().unwrap_or("explosion");
         let blamed = match cause.by {
             Some(crate::entity::trident::Owner::Mob(uid)) => Some(uid),
             _ => None,
@@ -2334,20 +2412,18 @@ impl Game {
                 }
             }
             self.session.player.vel += push;
-            self.session.blown_by("explosion");
+            self.session.blown_by(direct);
         }
         for bot in self.agents.players.values_mut().filter(|b| b.active && !b.follows_host) {
             if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
-                let taken =
-                    bot.agent.hurt(self.difficulty.mob_damage(damage), cause, DVec3::ZERO, &mut self.mobs.entities);
+                let damage = self.difficulty.mob_damage(damage);
+                let taken = bot.agent.hurt_blast(damage, cause, direct, center, push, &mut self.mobs.entities);
                 if taken > 0.0
                     && let Some(uid) = blamed
                 {
                     self.mobs.entities.mob_hurt_player(bot.id, uid);
                     self.mobs.entities.note_player_mob_hurt_accepted(bot.id);
                 }
-                bot.agent.session.player.vel += push;
-                bot.agent.session.blown_by("explosion");
             }
         }
         if blast.destroys_blocks {
@@ -2370,7 +2446,7 @@ impl Game {
         // behind it (`TntBlock.wasExploded`: `explosion.getIndirectSourceEntity()`,
         // v1.0 gap Track 8e).
         for (cell, short_fuse) in std::mem::take(&mut self.world.primed_tnt) {
-            self.mobs.entities.prime_tnt(cell, short_fuse, cause.by);
+            self.mobs.entities.prime_tnt(cell, short_fuse, breaks.origin.indirect_source(cause));
         }
         if !breaks.silent {
             self.audio.play(Sound::Explosion, Some(center), 1.0, (0.9, 1.05));
@@ -2393,24 +2469,87 @@ impl Game {
     }
 }
 
-/// R8b: the elder guardian's pulse (Mining Fatigue III for 6000 ticks), the
-/// only source of that exact effect.
-fn is_elder_curse(effect: voxelcraft::simulation::effects::Effect, amplifier: u8, ticks: u32) -> bool {
-    effect == voxelcraft::simulation::effects::Effect::MiningFatigue && amplifier == 2 && ticks == 6000
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::server::tests::open_test_server;
+    use crate::entity::{minecart::CartKind, trident::Owner};
+    use crate::world::block::Block;
 
-/// v0.16 Track F: `MobEffectUtil.addEffectToPlayersAround` as the elder
-/// guardian calls it (Mining Fatigue III for 6000 ticks, display limit
-/// 1200) skips a player whose Mining Fatigue is already at least III with
-/// more than 1199 ticks left. The elder's pulse is the only source of that
-/// exact effect.
-fn elder_curse_held(
-    effects: &voxelcraft::simulation::effects::Effects,
-    effect: voxelcraft::simulation::effects::Effect,
-    amplifier: u8,
-    ticks: u32,
-) -> bool {
-    use voxelcraft::simulation::effects::Effect;
-    is_elder_curse(effect, amplifier, ticks)
-        && effects.get(Effect::MiningFatigue).is_some_and(|a| a.amplifier >= 2 && a.ticks > 1199)
+    #[test]
+    fn rocket_hands_follow_each_players_live_arm_setting_and_inventory() {
+        use voxelcraft::{agent::Agent, content::fireworks::FIREWORK_ROCKET, inventory::Stack};
+        let (mut game, dir) = open_test_server("rocket-hands");
+        game.server = None;
+        let stack = Stack::new(FIREWORK_ROCKET, 2);
+        game.session.player.yaw = 1.25;
+        game.session.inventory.offhand = Some(stack);
+        game.agents.insert("Guest".into(), Agent::new(game.session.player.pos));
+        let guest = game.agents.players.get_mut("Guest").unwrap();
+        guest.active = true;
+        guest.agent.session.player.yaw = 2.5;
+        guest.agent.session.inventory.slots[guest.agent.selected] = Some(stack);
+        for left in [true, false] {
+            game.settings.left_handed = left;
+            game.agents.players.get_mut("Guest").unwrap().look.1 = !left;
+            let ctx = game.entity_ctx();
+            let [host, guest] = &ctx.players[..] else { panic!("expected host and guest") };
+            assert_eq!((host.left_handed, host.yaw, host.offhand_item), (left, 1.25, Some(stack.item)));
+            assert_eq!((guest.left_handed, guest.yaw, guest.held_item), (!left, 2.5, Some(stack.item)));
+        }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_flame_arrow_blasts_a_tnt_cart_and_checks_the_track_during_the_hit_update() {
+        for primed in [false, true] {
+            let (mut game, dir) = open_test_server("cart-arrow-blast");
+            game.server = None;
+            game.world.load_test_column(glam::IVec2::ZERO, 60);
+            let rail = IVec3::new(8, 75, 8);
+            game.world.set_block(rail - IVec3::Y, Block::STONE);
+            game.world.set_block(rail, Block::RAIL);
+            game.session.set_mode(voxelcraft::rules::GameMode::Survival);
+            let entities = &mut game.mobs.entities;
+            let id = entities.place_cart(&game.world, CartKind::Tnt, rail).unwrap();
+            entities.cart_mut(id).unwrap().fuse = primed.then_some(40);
+            entities.tick_minecarts(&mut game.world, &[]);
+            let at = entities.cart(id).unwrap().pos;
+            game.session.player.pos = at + DVec3::Z * 6.;
+            let mut arrow = entity::Arrow::shot(at + DVec3::new(-1.25, 0.35, 0.), DVec3::X, 1., true);
+            arrow.enchants.set(voxelcraft::enchant::Enchantment::Flame, 1);
+            arrow.owner = Some(PlayerId(17));
+            entities.arrows.push(arrow);
+            game.update_mobs(0.05);
+            assert!(game.mobs.entities.cart(id).is_none());
+            assert_eq!(game.session.vitals.kill_credit(), Some(Owner::Player(PlayerId(17))));
+            assert_eq!(game.world.get_block(rail).is_some_and(Block::is_rail), primed);
+            drop(game);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn tnt_cart_blast_credits_damage_but_does_not_own_the_tnt_block_it_lights() {
+        let (mut game, dir) = open_test_server("cart-blast-credit");
+        game.server = None;
+        game.world.load_test_column(glam::IVec2::ZERO, 60);
+        let center = DVec3::new(8.5, 75., 8.5);
+        game.session.set_mode(voxelcraft::rules::GameMode::Survival);
+        game.session.player.pos = center + DVec3::X * 6.;
+        let by = Some(Owner::Player(PlayerId(17)));
+        let entities = &mut game.mobs.entities;
+        let id = entities.spawn_cart(CartKind::Tnt, center);
+        entities.explode_by(&game.world, center + DVec3::Z * 4., 2., (true, true), by);
+        entities.cart_mut(id).unwrap().fuse = Some(0);
+        game.world.set_block(center.floor().as_ivec3() - IVec3::Z, Block::TNT);
+        entities.tick_minecarts(&mut game.world, &[]);
+        game.update_mobs(0.05);
+        assert_eq!(game.session.vitals.kill_credit(), by);
+        assert_eq!(game.mobs.entities.tnt.len(), 1);
+        assert_eq!(game.mobs.entities.tnt[0].owner, None);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

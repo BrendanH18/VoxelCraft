@@ -230,6 +230,17 @@ impl FallingBlock {
         (entry, motion)
     }
 
+    /// Read level and region lists in the same order, consuming the
+    /// matching motion even when its block entry is invalid.
+    pub(super) fn entries<'a>(text: &'a str, motion: &'a str) -> Option<impl Iterator<Item = Self> + 'a> {
+        let mut entries = text.split('|');
+        if entries.next() != Some("v1") {
+            return None;
+        }
+        let mut motions = motion.split(';');
+        Some(entries.filter_map(move |entry| Self::parse(entry, motions.next().unwrap_or(""))))
+    }
+
     /// Reads one [`FallingBlock::entry`]; `None` for a malformed or
     /// impossible block. A malformed motion is ignored.
     pub fn parse(entry: &str, motion: &str) -> Option<FallingBlock> {
@@ -417,6 +428,18 @@ impl World {
         self.falling.push(FallingBlock::new(block, p.as_dvec3(), 0.0));
     }
 
+    /// Keep the ordered motion entries paired with the blocks that
+    /// remain in the level file after region records have been taken.
+    pub fn save_falling_state(&self, props: &mut std::collections::BTreeMap<String, String>) {
+        props.insert("falling".into(), self.falling_to_string());
+        let motion = self.falling_motion_to_string();
+        if motion.is_empty() {
+            props.remove("falling_motion");
+        } else {
+            props.insert("falling_motion".into(), motion);
+        }
+    }
+
     /// Optional dimension property. Removed source cells and these in-flight
     /// blocks are saved in the same world snapshot, preventing loss mid-fall.
     pub fn falling_to_string(&self) -> String {
@@ -480,24 +503,23 @@ impl World {
     /// ([`World::falling_motion_to_string`]; v1.0 round 2 R1), whose entries
     /// go with the blocks in order. A malformed motion entry is ignored.
     pub fn load_falling_with_motion(&mut self, text: &str, motion: &str) {
-        let mut entries = text.split('|');
-        if entries.next() != Some("v1") {
-            return;
-        }
+        let Some(blocks) = FallingBlock::entries(text, motion) else { return };
         self.falling.clear();
         self.stored_falling.clear();
-        let mut motions = motion.split(';');
-        for entry in entries {
-            let motion = motions.next().unwrap_or("");
-            if let Some(block) = FallingBlock::parse(entry, motion) {
-                // Blocks of chunks that aren't loaded wait in storage.
-                let chunk = self.entity_chunk(block.pos);
-                if self.chunk_loaded(chunk) {
-                    self.falling.push(block);
-                } else {
-                    self.stored_falling.entry(chunk).or_default().push(block);
-                }
+        let newer = std::mem::take(&mut self.region_records.superseding_falling);
+        for block in blocks {
+            if !newer.contains(&block.identity.uuid) {
+                self.restore_falling(block);
             }
+        }
+    }
+
+    pub(super) fn restore_falling(&mut self, block: FallingBlock) {
+        let chunk = self.entity_chunk(block.pos);
+        if self.chunk_loaded(chunk) {
+            self.falling.push(block);
+        } else {
+            self.stored_falling.entry(chunk).or_default().push(block);
         }
     }
 
@@ -530,7 +552,6 @@ impl World {
         self.drop_unsupported_wall_torches(p);
         self.drop_unhung_colour_blocks(p);
         self.solidify_nearby_powder(p);
-        self.update_nether_vines(p);
         self.update_overworld_plants(p);
         // v1.2 Track 8: `VineBlock.updateShape` beside the change, and
         // `SnowyBlock.updateShape` under it.
@@ -557,10 +578,14 @@ impl World {
             }
             let above = p + IVec3::Y;
             match self.get_block(above) {
-                // A cactus breaks on its own tick (`CactusBlock.updateShape`).
-                Some(a) if !super::plant_soils::stands_on(a, b) && super::growth_states::cactus_age(a).is_none() => {
+                // Cactus, kelp and twisting vines recheck support on their own ticks.
+                Some(a)
+                    if !super::plant_soils::stands_on(a, b)
+                        && super::growth_states::cactus_age(a).is_none()
+                        && super::growing_plant::Plant::of(a).is_none() =>
+                {
                     // A plant or torch that just lost its support pops off;
-                    // kelp and seagrass leave their water behind.
+                    // seagrass leaves its water behind.
                     self.break_unsupported(above, a, if a.is_waterlogged() { Block::WATER } else { Block::AIR });
                     p = above;
                 }

@@ -41,12 +41,16 @@ pub(crate) struct Pack(PathBuf);
 
 impl Pack {
     pub(crate) fn new(name: &str) -> Self {
+        Self::with_java(name, JAVA)
+    }
+
+    pub(crate) fn with_java(name: &str, java: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("voxelcraft-named-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let files: [(&str, &[u8]); 7] = [
             ("pack.mcmeta", br#"{"pack":{"min_format":[104,0],"max_format":[104,0],"description":"Test"}}"#),
             ("assets/mypack/sounds.json", SOUNDS.as_bytes()),
-            ("assets/minecraft/sounds.json", JAVA.as_bytes()),
+            ("assets/minecraft/sounds.json", java.as_bytes()),
             ("assets/mypack/sounds/roar.ogg", TONE),
             ("assets/mypack/sounds/hiss.ogg", TONE),
             ("assets/mypack/sounds/theme.ogg", TONE),
@@ -93,7 +97,7 @@ pub(crate) struct Heard {
     pub(crate) gain: f32,
     pub(crate) range: f32,
     buf: u16,
-    pitch: f32,
+    pub(crate) pitch: f32,
     event: Option<Event>,
 }
 
@@ -121,8 +125,13 @@ impl Ear {
 
     /// The plays since the last call.
     pub(crate) fn heard(&self) -> Vec<Heard> {
+        self.heard_with(|_| {})
+    }
+
+    /// Also inspect commands in the order the mixer would process them.
+    pub(crate) fn heard_with(&self, observe: impl FnMut(&Command)) -> Vec<Heard> {
         let later = self.synth.try_iter().filter_map(|s| s.play);
-        let plays = self.rx.try_iter().chain(later).filter_map(|c| match c {
+        let plays = self.rx.try_iter().chain(later).inspect(observe).filter_map(|c| match c {
             Command::Play { level, sound, gain, pitch, source, pos, range, event, .. } => {
                 Some(Heard { level, sound: Some(sound), stream: false, source, pos, gain, range, buf: 0, pitch, event })
             }
@@ -172,6 +181,270 @@ fn bell() -> Sound {
 
 const AT: DVec3 = DVec3::new(1.0, 2.0, 3.0);
 
+/// The horn's instance volume is 16, even though the original synth's
+/// calibrated gain is 1. Its replacement has volume 0.5 and distance 24.
+const HORN: &str = r#"{
+    "item.goat_horn.sound.0": {"replace":true, "subtitle":"subtitles.test.horn",
+        "sounds":[{"name":"mypack:hiss", "volume":0.5, "attenuation_distance":24}]},
+    "item.goat_horn.sound.1": {"replace":true,
+        "sounds":[{"name":"mypack:theme", "type":"event", "volume":0.25}]},
+    "item.goat_horn.sound.2": {"replace":true,
+        "sounds":[{"name":"block.bell.use", "type":"event", "volume":0.25}]},
+    "item.goat_horn.sound.3": {"replace":true, "subtitle":"subtitles.test.silent", "sounds":[]},
+    "item.goat_horn.sound.4": {"sounds":[{"name":"mypack:hiss", "volume":0.5, "attenuation_distance":24}]},
+    "block.fire.ambient": {"replace":true,
+        "sounds":[{"name":"mypack:hiss", "volume":2.0, "attenuation_distance":12}]}
+}"#;
+
+fn check_caption(a: &mut Audio, at: DVec3, range: f64, text: &str) {
+    let mut shown = |distance| a.subtitles(at + DVec3::X * distance, DVec3::NEG_Z, DVec3::X);
+    let inside = shown(range - 0.01);
+    assert_eq!(inside.len(), 1, "{inside:?}");
+    assert_eq!(&*inside[0].text, text);
+    assert!(shown(range).is_empty());
+}
+
+#[test]
+fn loud_replacements_use_the_instance_volume_and_the_selected_entry() {
+    use voxelcraft::event_cues::Cue;
+    let mut a = Audio::silent();
+    let pack = Pack::with_java("horn", HORN);
+    let ear = Ear::new(&mut a, Some(&pack));
+    a.set_subtitles(true);
+    a.tap = Some(Vec::new());
+    let horn = Sound::Horn(0);
+    a.play(horn, Some(AT), 1., (1., 1.));
+    let heard = ear.heard();
+    let [h] = heard.as_slice() else { panic!("{heard:?}") };
+    assert_eq!((h.sound, h.stream, h.gain, h.range, h.event), (None, false, 8., 192., Some(horn.into())));
+    assert_eq!(a.tap.as_ref().unwrap()[0], (horn, Some(AT), 1., (1., 1.), SoundSource::Records, None));
+    check_caption(&mut a, AT, 192., "subtitles.test.horn");
+
+    // A streamed file through two events: 16 × 0.25 × 0.5 = 2.
+    a.play(Sound::Horn(1), Some(AT), 1., (1., 1.));
+    let heard = ear.heard();
+    assert_eq!((heard[0].stream, heard[0].gain, heard[0].range), (true, 2., 32.));
+    // A redirect to a built-in sound inherits its file distance, not
+    // the bell's usual instance volume of 2.
+    a.play(Sound::Horn(2), Some(AT), 1., (1., 1.));
+    let heard = ear.heard();
+    assert_eq!((heard[0].sound, heard[0].gain, heard[0].range), (Some(bell()), 1., 64.));
+    assert_eq!(heard[0].event, Some(Sound::Horn(2).into()));
+    a.subtitles.clear();
+    a.play(Sound::Horn(3), Some(AT), 1., (1., 1.));
+    assert!(ear.heard().is_empty() && a.subtitles.is_empty());
+
+    // An explicit volume supersedes the usual one, for a command or a
+    // game event with its own rolled volume.
+    a.play_named(SoundSource::Players, "item.goat_horn.sound.0", Some(AT), 1.5, 1.);
+    let heard = ear.heard();
+    assert_eq!((heard[0].gain, heard[0].range), (0.75, 24.));
+    check_caption(&mut a, AT, 24., "subtitles.test.horn");
+    a.play_event_with(Cue::FireAmbient, Some(AT), None, 1.75, 1.);
+    let heard = ear.heard();
+    assert_eq!((heard[0].gain, heard[0].range), (3.5, 42.));
+    a.play_event_at(Cue::FireAmbient, Some(AT), None, 1.);
+    let heard = ear.heard();
+    assert_eq!((heard[0].gain, heard[0].range), (4., 48.));
+    a.play_event_unattenuated(Cue::FireAmbient, AT);
+    assert!(ear.heard()[0].range.is_infinite());
+}
+
+#[test]
+fn an_appended_entry_and_the_original_share_a_caption_but_keep_their_own_ranges() {
+    let mut a = Audio::silent();
+    let pack = Pack::with_java("horn-append", HORN);
+    let ear = Ear::new(&mut a, Some(&pack));
+    a.set_subtitles(true);
+    a.rng = Rng::new(123);
+    let mut picked = [false; 2];
+    for _ in 0..32 {
+        a.subtitles.clear();
+        a.play(Sound::Horn(4), Some(AT), 0.75, (1., 1.));
+        let heard = ear.heard();
+        let [h] = heard.as_slice() else { panic!("{heard:?}") };
+        if let Some(sound) = h.sound {
+            assert_eq!((sound, h.gain), (Sound::Horn(4), 0.75));
+            check_caption(&mut a, AT, 256., "Goat Horn plays");
+            picked[0] = true;
+        } else {
+            assert_eq!((h.gain, h.range), (8., 192.));
+            check_caption(&mut a, AT, 192., "Goat Horn plays");
+            picked[1] = true;
+        }
+    }
+    assert_eq!(picked, [true; 2]);
+}
+
+/// A real mixer, with the same 440 Hz test signal at three distances.
+#[test]
+fn a_replacement_horn_fades_linearly_to_the_caption_boundary() {
+    let pack = Pack::with_java("horn-mix", HORN);
+    let peak = |distance| {
+        let mut a = Audio::silent();
+        let ear = Ear::new(&mut a, Some(&pack));
+        let mut mixer = Mixer::new(Arc::new(Bank::empty()), ear.rx, 48_000., 1.).with_pack_sounds(ear.buffers);
+        a.play(Sound::Horn(0), Some(DVec3::X * distance), 1., (1., 1.));
+        let mut out = [0.0; 2 * 512];
+        mixer.render(&mut out, 2);
+        out.into_iter().map(f32::abs).fold(0., f32::max)
+    };
+    let near = peak(0.);
+    assert!(near > 0.05 && near < 0.2, "unity gain for test tone, got {near}");
+    assert!((peak(96.) / near - 0.5).abs() < 1e-4);
+    assert_eq!(peak(192.), 0.);
+}
+
+#[test]
+fn record_gain_is_applied_once_and_captions_follow_its_range() {
+    let mut a = Audio::silent();
+    let pack = Pack::with_java(
+        "records",
+        r#"{
+        "music_disc.cat": {"replace":true, "subtitle":"subtitles.test.disc",
+            "sounds":[{"name":"mypack:theme", "stream":true, "volume":0.5, "attenuation_distance":20}]},
+        "music_disc.13": {"replace":true, "subtitle":"subtitles.test.disc",
+            "sounds":[{"name":"mypack:theme", "volume":0.125, "attenuation_distance":20}]}
+    }"#,
+    );
+    let ear = Ear::new(&mut a, Some(&pack));
+    a.set_subtitles(true);
+    let mut peaks = Vec::new();
+    for (disc, expected_gain, expected_range) in [("cat", 1., 40.), ("13", 0.5, 20.)] {
+        a.subtitles.clear();
+        assert!(a.start_record(IVec3::ZERO, disc));
+        let RecordCommand::Start { mut feed, gain, range, pos, .. } = ear.streams.try_recv().unwrap() else {
+            panic!("expected a record to start");
+        };
+        assert_eq!((gain, range, pos), (expected_gain, expected_range, [0.5; 3]));
+        check_caption(&mut a, DVec3::splat(0.5), f64::from(range), "subtitles.test.disc");
+        let started = Instant::now();
+        let mut peak = 0.0f32;
+        while !feed.ended() {
+            while let Some(s) = feed.pop() {
+                peak = peak.max(s.abs());
+            }
+            assert!(started.elapsed().as_secs() < 20, "decoder stalled");
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        peaks.push(peak);
+    }
+    assert!(peaks[0] > 0.05);
+    assert_eq!(peaks[0], peaks[1], "the decoder must leave the gain to the mixer");
+}
+
+#[test]
+fn a_parrot_uses_the_wardens_clicks_and_the_dragons_call_in_its_own_category() {
+    use voxelcraft::event_cues::Cue;
+    let mut a = Audio::silent();
+    let ear = Ear::new(&mut a, None);
+    a.tap = Some(Vec::new());
+    for (cue, call, gain, rate) in [
+        (Cue::ParrotImitateWarden, Sound::Warden(crate::entity::warden::Cue::TendrilClicks), 0.8, 2.0),
+        (Cue::ParrotImitateEnderDragon, Sound::Event(Cue::EnderDragonAmbient), 0.2, 1.8),
+    ] {
+        let bird = Sound::Event(cue);
+        a.play_event_at(cue, Some(AT), None, 0.9);
+        let heard = ear.heard();
+        let [h] = heard.as_slice() else { panic!("{heard:?}") };
+        assert_eq!((h.sound, h.source, h.event), (Some(call), SoundSource::Neutral, Some(bird.into())));
+        assert_eq!((h.gain, h.pitch, h.range), (0.7 * gain, 0.9 * rate, 16.));
+        let tap = a.tap.as_mut().unwrap().pop().unwrap();
+        assert_eq!(tap, (bird, Some(AT), 0.7, (0.9, 0.9), SoundSource::Neutral, None));
+
+        // On a player's shoulder, the final pitch is clamped after scaling.
+        a.play_event_with(cue, Some(AT), Some(SoundSource::Players), 1., 1.15);
+        let heard = ear.heard();
+        assert_eq!((heard[0].source, heard[0].gain, heard[0].pitch), (SoundSource::Players, gain, 2.));
+        a.play_named(SoundSource::Neutral, cue.event(), Some(AT), 1., 1.);
+        let heard = ear.heard();
+        assert_eq!((heard[0].sound, heard[0].gain, heard[0].pitch), (Some(call), gain, rate));
+
+        // Standalone sound exports use the same original source.
+        let rendered = bird.render(0);
+        assert!((0..call.variants()).any(|variant| {
+            let expected = dsp::resample(&call.render(variant), rate);
+            rendered.iter().copied().eq(expected.into_iter().map(|s| s * gain))
+        }));
+    }
+}
+
+#[test]
+fn a_pack_can_replace_either_the_imitation_or_the_imitated_call() {
+    use voxelcraft::event_cues::Cue;
+    let mut a = Audio::silent();
+    let pack = Pack::with_java(
+        "imitations",
+        r#"{
+        "entity.warden.tendril_clicks": {"replace":true,
+            "sounds":[{"name":"mypack:hiss", "pitch":0.75, "volume":0.5, "attenuation_distance":30}]},
+        "entity.parrot.imitate.ender_dragon": {"replace":true, "sounds":[{"name":"mypack:roar", "pitch":0.75}]}
+    }"#,
+    );
+    let ear = Ear::new(&mut a, Some(&pack));
+    for (cue, gain, pitch, range) in
+        [(Cue::ParrotImitateWarden, 0.7 * 0.8 * 0.5, 1.5, 30.), (Cue::ParrotImitateEnderDragon, 0.7, 0.75, 16.)]
+    {
+        a.play_event_at(cue, Some(AT), None, 1.);
+        let heard = ear.heard();
+        let [h] = heard.as_slice() else { panic!("{heard:?}") };
+        assert_eq!((h.sound, h.event, h.source), (None, Some(Sound::Event(cue).into()), SoundSource::Neutral));
+        assert_eq!((h.gain, h.pitch, h.range), (gain, pitch, range));
+    }
+}
+
+#[test]
+fn weapon_entry_modifiers_belong_to_the_selected_file() {
+    use crate::weapons::Cue;
+    let mut a = Audio::silent();
+    let ear = Ear::new(&mut a, None);
+    a.rng = Rng::new(42);
+    let mut rates = [false; 3];
+    for _ in 0..64 {
+        a.play(Sound::Weapon(Cue::TridentReturn), Some(AT), 1., (1., 1.));
+        let heard = ear.heard();
+        let h = &heard[0];
+        assert_eq!((h.gain, h.range), (1., 128.));
+        rates[[0.8, 1., 1.2].iter().position(|&p| p == h.pitch).unwrap()] = true;
+    }
+    assert_eq!(rates, [true; 3]);
+    a.play(Sound::Weapon(Cue::TridentHitGround), Some(AT), 1., (1.2, 1.2));
+    let heard = ear.heard();
+    assert_eq!((heard[0].gain, heard[0].pitch, heard[0].range), (0.9, 1.2, 16.));
+    a.play(Sound::Weapon(Cue::WindBurst), Some(AT), 1., (0.7, 0.7));
+    let heard = ear.heard();
+    assert_eq!((heard[0].pitch, heard[0].range), (0.7 * 1.25, 32.));
+    let pack = Pack::with_java(
+        "weapon",
+        r#"{
+        "item.trident.return": {"replace":true, "sounds":[{"name":"mypack:hiss", "pitch":1.1}]}
+    }"#,
+    );
+    let ear = Ear::new(&mut a, Some(&pack));
+    a.play(Sound::Weapon(Cue::TridentReturn), Some(AT), 1., (1., 1.));
+    let heard = ear.heard();
+    assert_eq!((heard[0].sound, heard[0].pitch, heard[0].range), (None, 1.1, 160.));
+}
+
+#[test]
+fn a_bubble_column_applies_only_the_selected_entrys_volume() {
+    use voxelcraft::event_cues::Cue;
+    let mut a = Audio::silent();
+    let pack = Pack::with_java(
+        "bubble-volume",
+        r#"{
+        "block.bubble_column.whirlpool_ambient": {"replace":true, "sounds":[{"name":"mypack:hiss", "volume":0.5}]}
+    }"#,
+    );
+    let ear = Ear::new(&mut a, Some(&pack));
+    for (cue, volume) in [(Cue::BubbleColumnUpwardsAmbient, 0.6), (Cue::BubbleColumnWhirlpoolAmbient, 0.5)] {
+        a.play_event_with(cue, Some(AT), None, 0.3, 0.95);
+        let heard = ear.heard();
+        let [h] = heard.as_slice() else { panic!("{heard:?}") };
+        assert_eq!((h.source, h.gain, h.pitch, h.range), (SoundSource::Blocks, 0.3 * volume, 0.95, 16.));
+    }
+}
+
 #[test]
 fn a_packs_event_plays_its_entries_by_weight_with_their_volume_and_pitch() {
     let (mut a, ear, _pack) = audio("weights");
@@ -193,6 +466,21 @@ fn a_packs_event_plays_its_entries_by_weight_with_their_volume_and_pitch() {
     }
     // 3 to 1.
     assert!((325..=425).contains(&count[0]), "{count:?}");
+}
+
+#[test]
+fn mannequin_falls_reach_the_neutral_channel_without_a_pack() {
+    let mut audio = Audio::silent();
+    let ear = Ear::new(&mut audio, None);
+    for (event, sound) in [
+        ("entity.generic.big_fall", Sound::Land),
+        ("entity.generic.small_fall", Sound::Event(voxelcraft::event_cues::Cue::PlayerSmallFall)),
+    ] {
+        audio.play_named(SoundSource::Neutral, event, Some(AT), 1., 1.);
+        let heard = ear.heard();
+        assert_eq!(heard.len(), 1);
+        assert_eq!((heard[0].source, heard[0].sound), (SoundSource::Neutral, Some(sound)));
+    }
 }
 
 #[test]

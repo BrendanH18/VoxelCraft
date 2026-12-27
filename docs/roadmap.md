@@ -94,16 +94,52 @@ known gaps for [1.0](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0).
 [release](delivery-records.md#115-release-preparation) as a private draft
 for review. The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.15)
 at `00372d2b5` includes all three parts of [Worlds made by players](#v115-proposal)
-and the audit fixes below.
+and the eleven fixes from the [initial code audit](verification/2026-12-26-code-audit.md).
 [Try a workshop or a moonlit observatory](custom-dimensions.md)
 to explore a new level. The [combined checks](verification/2026-12-25-v1.15-integration.md#combined-results)
 cover input, travel, rendering and saves. [Checks during review](verification/2026-12-25-v1.15-integration.md#checks-during-pr-review)
 also cover silent goat jumps, the view through barriers and personal respawns.
 Owner play remains open.
 
-**A code audit on 2026-12-26** fixed eleven bugs and removed about 50,000
-lines of unused data and code. The [record](verification/2026-12-26-code-audit.md)
-lists 182 more suspected bugs that are still open.
+The December 26 audit removed about 50,000 lines of unused code and
+data. It also flagged 182 more possible bugs.
+
+**Changes beyond the 1.15 tag.** The [first follow-up](verification/2026-12-26-v1.15-reliability.md)
+addresses 41 of them in saved worlds, map data and play across levels.
+Those fixes keep nearby golems and trader llamas distinct on reload,
+preserve a dragon's flight and scheduled sculk updates, and prevent
+partial writes from replacing an unreadable chunk. A map can give items
+with typed data and direct rewards and sounds to the player's current
+level. [Live save checks](verification/2026-12-26-v1.15-reliability.md#live-saves-and-the-book-editor)
+reopened all 85 saved chunks and restored two players in separate
+levels.
+
+The [second round](verification/2026-12-27-v1.15-audit.md) addresses
+140 of the other 141 findings. The [enchanting text](verification/2026-12-27-v1.15-audit.md#menus-and-enchanting)
+follows the reference's word counts and sequence of draws. Its words
+and glyphs remain original, so that finding is partial. Other changes
+cover the difference between a mace smash and Wind Burst, which sounds
+reach an allay, and how an open LAN world counts its host in `/list`.
+New worlds use [generation 13](verification/2026-12-27-v1.15-audit.md#generation-and-heightmaps)
+for mansion stairs and heightmap placement. A pack reload leaves the
+terrain generator's height and support rules intact. Existing worlds
+retain their generation. The [fresh save checks](verification/2026-12-27-v1.15-audit.md#save-and-upgrade-checks)
+reopened all 81 records in the first run and all 86 in each repeat.
+Workshop and High Meadow restored both players' inventories even
+when they rejoined in reverse order. The 1.14 upgrade kept the
+Overworld build, player inventory and generation 12 across two opens.
+
+After a read error, [saving again before a chunk loads](verification/2026-12-27-v1.15-audit.md#interrupted-reads-and-repeated-saves)
+kept its saved chest and inhabitants. Recovery restored a falling
+block once, with its newer motion, after a second interruption.
+Editing regenerated blocks can still replace unread terrain, and
+items put in a temporary container can disappear on reload.
+All 182 [sampled outputs](verification/2026-12-27-v1.15-audit.md#output-digests)
+matched the updated expectations. The [targeted Linux runs](verification/2026-12-27-v1.15-audit.md#combined-checks)
+passed 6,751 client tests and 5,401 headless tests, with Clippy
+clean in both configurations. The [screenshots](verification/2026-12-27-v1.15-audit.md#screenshots)
+use software rendering. [Full CI](https://github.com/BrendanH18/VoxelCraft/actions/runs/52135377501)
+passed on `e3efcf9a7`. Owner play remains open.
 
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`

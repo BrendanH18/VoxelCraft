@@ -70,12 +70,12 @@ pub(super) const TITLE_MENUS: [&str; 16] = [
     "mods-differ",
 ];
 
-/// v1.6 Track 4 (DEF-05): `SplashManager.getSplash` as the title screen
-/// opens. Scripted runs (captures) take the first line and no date's.
+/// `SplashManager.getSplash` uses the local calendar (`SpecialDates.dayNow`)
+/// when the title opens. Scripted captures always take the first pack line.
 fn pick_splash(scripted: bool) -> Option<String> {
     use voxelcraft::resource_pack::splash;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let (month, day) = if scripted { (0, 0) } else { splash::utc_date(now.as_secs()) };
+    let (month, day) = if scripted { (0, 0) } else { voxelcraft::special_dates::today() };
     let mut seed = now.as_nanos() as u64 | 1;
     splash::pick(month, day, None, |n| {
         if scripted {
@@ -641,13 +641,10 @@ impl Title {
         self.menus.open(super::options::quit_unsaved(reason, |_| Step::Out(Action::Quit)));
     }
 
-    /// Opens a world from outside the list (`--world`) the way the list
-    /// does: a world saved by a newer version, or with mods that aren't
-    /// there, asks first.
+    /// Use the same checks as Select World for a world opened with `--world`.
     pub fn confirm_open(&mut self, dir: &str) -> Option<Action> {
         let stale = self.select_world();
-        let world = worlds::summary(&self.saves_dir, dir)?;
-        let step = select::open(self, &world, stale);
+        let step = select::open(self, dir, stale);
         self.menus.run(step)
     }
 

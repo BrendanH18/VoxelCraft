@@ -62,7 +62,6 @@ impl Contents {
     pub(crate) fn saved_bytes(&self) -> usize {
         let stack = |s: &Stack| crate::inventory::stack_to_string(Some(*s)).len();
         let kept = self.kept.name.as_str().map_or(0, str::len) + self.kept.extra.map_or(0, |e| e.field().len());
-        let text = |t: &Option<String>| t.as_ref().map_or(0, String::len);
         self.chest.iter().flat_map(|c| c.slots.iter().flatten()).map(stack).sum::<usize>()
             + self.inventory.as_deref().map_or(0, Inventory::saved_bytes)
             + self.banner.map_or(0, |b| b.name.to_hex().len() + b.patterns.map_or(0, |p| p.field().len()))
@@ -71,10 +70,11 @@ impl Contents {
             + kept
             + self.sign.as_ref().map_or(0, SignEntity::saved_bytes)
             + self.jigsaw.as_ref().map_or(0, |j| j.saved_bytes())
-            + self
-                .command_block
-                .as_ref()
-                .map_or(0, |c| c.base.command.len() + text(&c.base.custom_name) + text(&c.base.last_output))
+            + self.command_block.as_ref().map_or(0, |c| {
+                c.base.command.len()
+                    + c.base.custom_name.as_ref().map_or(0, |name| name.saved_bytes())
+                    + c.base.last_output.as_ref().map_or(0, String::len)
+            })
             + self.spawner.map_or(0, |k| k.name().len())
             + self.structure.as_deref().map_or(0, |e| e.to_snbt().len())
     }

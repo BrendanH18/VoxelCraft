@@ -295,6 +295,9 @@ fn elders_pulse_fatigue_and_keep_to_their_home() {
     let mut m = Mob::new(MobKind::ElderGuardian, DVec3::ZERO, 0.0);
     let mut c = ctx(vec![player(DVec3::new(40.0, 0.0, 0.0))]);
     c.players.push(Target::new(PlayerId(8), DVec3::Y, false));
+    c.players.push(Target::new(PlayerId(9), DVec3::X * 50., true));
+    m.team = Some(3);
+    c.players.push(Target { team: Some((3, true)), ..Target::new(PlayerId(10), DVec3::X, true) });
     let mut events = Vec::new();
     m.uid = 1000;
     m.tick_count = 199;
@@ -302,23 +305,11 @@ fn elders_pulse_fatigue_and_keep_to_their_home() {
     assert!(events.is_empty(), "not this tick");
     m.tick_count = 200;
     m.guardian_after_goals(&c, &mut events);
-    let fatigue = |events: &[EntityEvent]| {
-        events
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e,
-                    EntityEvent::PlayerEffect {
-                        effect: crate::simulation::effects::Effect::MiningFatigue,
-                        amplifier: 2,
-                        ticks: 6000,
-                        ..
-                    }
-                )
-            })
-            .count()
-    };
-    assert_eq!(fatigue(&events), 1, "the creative player is spared");
+    assert_eq!(events, [EntityEvent::ElderGuardianCurse { player: PlayerId::HOST, silent: false }]);
+    events.clear();
+    m.flags.set(crate::entity::flags::Flag::Silent, true);
+    m.guardian_after_goals(&c, &mut events);
+    assert_eq!(events, [EntityEvent::ElderGuardianCurse { player: PlayerId::HOST, silent: true }]);
     assert_eq!(m.restrict, Some((IVec3::ZERO, 16)));
     // Home and the restriction goal.
     let w = sea();

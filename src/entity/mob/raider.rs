@@ -9,6 +9,7 @@
 //! are their bodies.
 use super::*;
 use crate::entity::raid;
+use crate::world::heightmap::Heightmap;
 
 /// A goal's movement this tick (`think`'s direction and speed).
 type Wish = (Option<DVec3>, f64);
@@ -166,8 +167,8 @@ impl Mob {
             let long = turned * raid::PATROL_TURN_SCALE + target_v;
             let step = (long - self.pos).normalize_or_zero() * raid::PATROL_STEP + self.pos;
             let cell = step.floor().as_ivec3();
-            let y = world.surface(cell.x, cell.z).map_or(cell.y, |t| t + 1);
-            let path_target = IVec3::new(cell.x, y, cell.z);
+            let y = world.loaded_heightmap(Heightmap::MotionBlockingNoLeaves, cell.x, cell.z).unwrap_or(cell.y);
+            let path_target = cell.with_y(y);
             if leader {
                 r.patrol_step = Some(path_target);
             }
@@ -186,9 +187,48 @@ impl Mob {
                     0,
                     raid::PATROL_WANDER_OFFSET + rng.next_int(raid::PATROL_WANDER_SPREAD) as i32,
                 );
-            let y = world.surface(wander.x, wander.z).map_or(wander.y, |t| t + 1);
+            let y = world.loaded_heightmap(Heightmap::MotionBlockingNoLeaves, wander.x, wander.z).unwrap_or(wander.y);
             s.raider_walk = Some(DVec3::new(f64::from(wander.x) + 0.5, f64::from(y), f64::from(wander.z) + 0.5));
         }
         Some((dir, speed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::test_util::Grid;
+
+    #[test]
+    fn patrol_steps_and_random_retries_use_the_no_leaves_heightmap() {
+        let mut world = Grid::flat(1);
+        let step = IVec3::new(10, 1, 3);
+        for (roof, y) in [
+            (Block::GLASS, 7),
+            (Block::LEAVES, 1),
+            (Block::LEAVES.with_water(true), 7),
+            (crate::java_registry::block("stone_pressure_plate", "").unwrap(), 7),
+            (crate::world::overworld_blocks::snow_layer(8), 1),
+            (Block::TORCH, 1),
+        ] {
+            let mut m = Mob::new(MobKind::Pillager, DVec3::new(0.5, 1.0, 0.5), 0.0);
+            let r = &mut m.illager.as_mut().unwrap().raider;
+            r.patrol_leader = true;
+            r.patrolling = true;
+            r.companions = true;
+            r.patrol_target = Some(IVec3::new(100, 1, 0));
+            // An airborne walker fails to start a path and rolls moveRandomly.
+            m.on_ground = false;
+            let mut rng = Rng::new(7);
+            let mut rolls = rng.clone();
+            let retry = IVec3::new(rolls.next_int(16) as i32 - 8, 1, rolls.next_int(16) as i32 - 8);
+            world.set(step.with_y(6), roof);
+            world.set(retry.with_y(6), roof);
+            m.patrol_goal(&world, &mut rng).unwrap();
+            let s = m.illager.as_ref().unwrap();
+            assert_eq!(s.raider.patrol_step, Some(step.with_y(y)), "{roof:?}");
+            assert_eq!(s.raider.patrol_cooldown, raid::PATROL_FAILED_COOLDOWN);
+            assert_eq!(s.raider_walk.unwrap().floor().as_ivec3(), retry.with_y(y), "{roof:?}");
+        }
     }
 }

@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 
+use super::condition::Input;
 use super::number::{Float, Int};
 use super::{Condition, Ctx, Function, Ids, field, full_id, short_id, string};
 use crate::inventory::Stack;
@@ -62,26 +63,33 @@ enum Choice {
     Table(usize),
 }
 
-fn opt_condition(v: &Value) -> Result<Option<Condition>, String> {
-    v.get("condition").map(Condition::parse).transpose()
-}
-fn opt_modifier(v: &Value) -> Result<Option<Function>, String> {
-    v.get("modifier").map(Function::parse).transpose()
-}
+impl Input {
+    fn opt_condition(self, v: &Value) -> Result<Option<Condition>, String> {
+        v.get("condition").map(|v| self.condition(v)).transpose()
+    }
 
-impl Table {
-    pub fn parse(v: &Value) -> Result<Self, String> {
-        Ok(Self {
+    fn opt_modifier(self, v: &Value) -> Result<Option<Function>, String> {
+        v.get("modifier").map(|v| self.function(v)).transpose()
+    }
+
+    pub(crate) fn table(self, v: &Value) -> Result<Table, String> {
+        Ok(Table {
             random_sequence: v.get("random_sequence").and_then(Value::as_str).map(full_id),
             pools: v
                 .get("pools")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .map(Pool::parse)
+                .map(|v| Pool::parse(v, self))
                 .collect::<Result<_, _>>()?,
-            modifier: opt_modifier(v)?,
+            modifier: self.opt_modifier(v)?,
         })
+    }
+}
+
+impl Table {
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        Input::Json.table(v)
     }
 
     /// `getRandomItems`: every stack the table yields, split to stack size.
@@ -112,18 +120,18 @@ impl Table {
 }
 
 impl Pool {
-    fn parse(v: &Value) -> Result<Self, String> {
+    fn parse(v: &Value, input: Input) -> Result<Self, String> {
         Ok(Self {
             entries: field(v, "entries")?
                 .as_array()
                 .ok_or("Not a list")?
                 .iter()
-                .map(Entry::parse)
+                .map(|v| Entry::parse(v, input))
                 .collect::<Result<_, _>>()?,
-            condition: opt_condition(v)?,
-            modifier: opt_modifier(v)?,
-            rolls: Int::parse(field(v, "rolls")?)?,
-            bonus_rolls: v.get("bonus_rolls").map(Float::parse).transpose()?.unwrap_or(Float::Constant(0.0)),
+            condition: input.opt_condition(v)?,
+            modifier: input.opt_modifier(v)?,
+            rolls: input.int(field(v, "rolls")?)?,
+            bonus_rolls: v.get("bonus_rolls").map(|v| input.float(v)).transpose()?.unwrap_or(Float::Constant(0.0)),
         })
     }
 
@@ -176,21 +184,21 @@ impl Pool {
 }
 
 impl Entry {
-    fn parse(v: &Value) -> Result<Self, String> {
+    fn parse(v: &Value, input: Input) -> Result<Self, String> {
         let int = |k: &str, d: i32| {
             v.get(k).map_or(Ok(d), |n| {
                 n.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or_else(|| format!("Not an int: {n}"))
             })
         };
         let children = || -> Result<Vec<Entry>, String> {
-            v.get("children").and_then(Value::as_array).into_iter().flatten().map(Entry::parse).collect()
+            v.get("children").and_then(Value::as_array).into_iter().flatten().map(|v| Entry::parse(v, input)).collect()
         };
         let t = super::number::kind(v)?;
         let kind = match t {
             "empty" => EntryKind::Empty,
             "item" => EntryKind::Item(full_id(string(v, "name")?)),
             "loot_table" => EntryKind::Table(
-                super::HolderSet::parse(field(v, "value")?, TableRef::parse)?,
+                super::HolderSet::parse(field(v, "value")?, |v| TableRef::parse(v, input))?,
                 super::opt_bool(v, "expand", false)?,
             ),
             "tag" => {
@@ -207,8 +215,8 @@ impl Entry {
             kind,
             weight: int("weight", 1)?,
             quality: int("quality", 0)?,
-            condition: opt_condition(v)?,
-            modifier: opt_modifier(v)?,
+            condition: input.opt_condition(v)?,
+            modifier: input.opt_modifier(v)?,
         })
     }
 
@@ -340,10 +348,10 @@ impl Entry {
 }
 
 impl TableRef {
-    fn parse(v: &Value) -> Result<Self, String> {
+    fn parse(v: &Value, input: Input) -> Result<Self, String> {
         match v {
             Value::String(s) => Ok(TableRef::Id(full_id(s))),
-            other => Ok(TableRef::Inline(Box::new(Table::parse(other)?))),
+            other => Ok(TableRef::Inline(Box::new(input.table(other)?))),
         }
     }
 }

@@ -3,8 +3,9 @@
 //! `ServerPlayerGameMode.useItemOn`; see tests/fixtures/java/26.3/README.md.
 use glam::{DVec3, IVec3};
 
+use super::HeldSlot;
 use crate::{
-    content::interaction::{block_use_precedes_item, skips_block_use},
+    content::interaction::{block_use_precedes_hit, skips_block_use},
     entity::Entities,
     inventory::Inventory,
     item::Item,
@@ -73,14 +74,14 @@ pub fn use_held(
     entities: &mut Entities,
     reach: f64,
 ) -> Use {
-    let Some(held) = inventory.get(slot).map(|stack| stack.item).filter(|&item| handles(item)) else {
+    let Some(held) = inventory.get(slot).filter(|s| handles(s.item)) else {
         return Use::NotHeld;
     };
     let skipped = skips_block_use(inventory, slot, sneaking);
-    if let Some((pos, _)) = world.raycast(player.eye(), player.forward().as_dvec3(), reach)
-        && block_use_precedes_item(world, pos, Some(held), skipped, (player.eye(), player.forward().as_dvec3()))
+    if let Some((hit, _)) = world.raycast_outline(player.eye(), player.forward().as_dvec3(), reach, None)
+        && block_use_precedes_hit(world, hit, Some(held), skipped)
     {
-        return Use::Block(pos);
+        return Use::Block(hit.cell);
     }
     Use::Item(use_bucket(player, inventory, slot, mode, world, entities, reach))
 }
@@ -100,14 +101,29 @@ pub fn use_bucket(
     if !mode.can_interact() {
         return None;
     }
-    let creative = mode.is_creative();
-    let stack = inventory.get(slot)?;
-    let held = stack.item;
     let eye = player.eye();
     let dir = player.forward().as_dvec3();
-    if entities.capture_water_creature(world, inventory, slot, creative, eye, dir, reach) {
+    if entities.capture_water_creature(world, inventory, slot, mode.is_creative(), eye, dir, reach) {
         return Some(Effect::Creature);
     }
+    use_item(player, HeldSlot { inventory, slot, hands_swapped: false }, mode, world, entities, reach)
+}
+
+/// The session has already tried the picked entity. The usually longer
+/// block ray for filling and pouring must never pick a creature again.
+pub(crate) fn use_item(
+    player: &Player,
+    hand: HeldSlot<'_>,
+    mode: GameMode,
+    world: &mut World,
+    entities: &mut Entities,
+    reach: f64,
+) -> Option<Effect> {
+    let stack = hand.inventory.get(hand.slot)?;
+    let held = stack.item;
+    let creative = mode.is_creative();
+    let eye = player.eye();
+    let dir = player.forward().as_dvec3();
     let creature = crate::entity::aquatic::bucket_kind(held).is_some();
     if held != Item::GLASS_BOTTLE && !(mode.can_build() || mode == GameMode::Adventure) {
         return None;
@@ -121,13 +137,18 @@ pub fn use_bucket(
     };
     match held {
         Item::GLASS_BOTTLE => {
-            // `BottleItem.use`: any water source fills it, including the
-            // water a waterlogged block holds; the water stays.
+            // BottleItem.use checks nearby breath before tracing for water.
+            // Both use ItemUtils.createFilledResult, including the last bottle.
+            if entities.collect_dragon_breath(player.pos, player.collision_shape()) {
+                hand.exchange(Item::DRAGON_BREATH, creative, entities, player);
+                return Some(Effect::BottleFilled { at: player.pos.floor().as_ivec3() });
+            }
+            // Any water source fills it, including a waterlogged block.
             let (at, _) = world.raycast_sources(eye, dir, reach)?;
             if !may_interact(world, at) || !waterlog::holds_source(world.get_block(at)?) {
                 return None;
             }
-            super::exchange(inventory, slot, Item::potion(Potion::WATER), creative, entities, player);
+            hand.exchange(Item::potion(Potion::WATER), creative, entities, player);
             Some(Effect::BottleFilled { at })
         }
         Item::BUCKET => {
@@ -136,7 +157,7 @@ pub fn use_bucket(
                 return None;
             }
             let (result, fluid) = pick_up_by(world, at, creative)?;
-            super::exchange(inventory, slot, result, creative, entities, player);
+            hand.exchange(result, creative, entities, player);
             Some(Effect::Filled { at, fluid })
         }
         Item::POWDER_SNOW_BUCKET => {
@@ -153,7 +174,7 @@ pub fn use_bucket(
             }
             world.set_block(at, crate::world::scaffolding::POWDER_SNOW);
             if !creative {
-                super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
+                hand.exchange(Item::BUCKET, false, entities, player);
             }
             Some(Effect::Poured { at, fluid: crate::world::scaffolding::POWDER_SNOW })
         }
@@ -162,7 +183,7 @@ pub fn use_bucket(
             let effect = pour(world, player, reach, fluid, creative, &may_use)?;
             // Creative keeps its filled bucket and does not receive an empty one.
             if !creative {
-                super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
+                hand.exchange(Item::BUCKET, false, entities, player);
             }
             Some(effect)
         }
@@ -179,7 +200,7 @@ pub fn use_bucket(
             }
             entities.release_mob_bucket(world, stack, at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
             if !creative {
-                super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
+                hand.exchange(Item::BUCKET, false, entities, player);
             }
             Some(Effect::Released { at, bucket: held })
         }
@@ -193,7 +214,7 @@ pub fn use_bucket(
             // `MobBucketItem.checkExtraContent` spawns even where the water evaporated.
             entities.release_mob_bucket(world, stack, at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
             if !creative {
-                super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
+                hand.exchange(Item::BUCKET, false, entities, player);
             }
             // `BucketItem.emptyContents` plays the empty sound only when the water stays.
             Some(if evaporated { effect } else { Effect::Released { at, bucket: held } })

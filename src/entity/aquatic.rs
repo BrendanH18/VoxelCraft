@@ -11,6 +11,7 @@ use crate::{
     item::Item,
     physics,
     simulation::difficulty::Difficulty,
+    survival_items::HeldSlot,
     world::{World, block::Block, terrain::Dimension},
 };
 use glam::{DVec3, IVec3};
@@ -497,9 +498,21 @@ impl Entities {
         if inventory.get(slot).is_none_or(|stack| stack.item != Item::WATER_BUCKET) {
             return false;
         }
-        let distance =
-            world.raycast(eye, dir, reach).map_or(reach, |(p, _)| (p.as_dvec3() + DVec3::splat(0.5)).distance(eye));
-        let Some((i, _)) = self.raycast(eye, dir, distance) else { return false };
+        let Some((i, _)) = self.raycast(eye, dir, world.entity_pick_reach(eye, dir, reach)) else { return false };
+        self.capture_water_creature_at(i, HeldSlot { inventory, slot, hands_swapped: false }, creative, eye, dir)
+    }
+
+    pub(crate) fn capture_water_creature_at(
+        &mut self,
+        i: usize,
+        hand: HeldSlot<'_>,
+        creative: bool,
+        eye: DVec3,
+        dir: DVec3,
+    ) -> bool {
+        if hand.inventory.get(hand.slot).is_none_or(|stack| stack.item != Item::WATER_BUCKET) {
+            return false;
+        }
         let m = &self.mobs[i];
         let Some(item) = bucket_item(m.kind) else { return false };
         // v1.13 Track 3: the bucket would let out the base.
@@ -517,9 +530,10 @@ impl Entities {
         }
         let filled = self.take_bucketed(i, item);
         if !creative {
-            inventory.slots[slot] = Some(filled);
-        } else if inventory.add_stack(filled) > 0 {
-            self.throw(filled, eye, dir);
+            hand.inventory.take_one(hand.slot);
+        }
+        if let Some(left) = hand.insert_result(filled, creative) {
+            self.throw(left, eye, dir);
         }
         true
     }

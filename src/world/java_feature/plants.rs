@@ -17,7 +17,8 @@ pub fn bamboo(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin: IVec3) 
     if !air(level.get(origin)) {
         return false;
     }
-    if !ob::BAMBOO.can_stay_on(level.get(origin - IVec3::Y)) {
+    let below = level.get(origin - IVec3::Y);
+    if !level.block_support(ob::BAMBOO, below) {
         return true;
     }
     let height = rng.next_int(12) + 5;

@@ -82,10 +82,12 @@ impl World {
         };
         // Emptied, it's an edit to save, or a structure's cage would have its
         // mob again with its chunk.
+        let cpos = super::chunk::chunk_of(p);
         if kind.is_none()
             && old.is_some()
-            && let Some(slot) = self.chunks.get_mut(&super::chunk::chunk_of(p))
+            && let Some(slot) = self.chunks.get_mut(&cpos)
         {
+            let slot = if !slot.modified && !self.remote { self.first_chunk_edit(cpos) } else { slot };
             (slot.modified, slot.unsaved) = (true, true);
         }
     }
@@ -270,7 +272,7 @@ impl World {
                 }
                 Feature::TrialVault if super::trial::vault(block).is_some() => self.register_trial_vault(p),
                 Feature::StructureLoot(seed, table) if super::utilities::decorated_pot_of(block).is_some() => {
-                    if let Some(stack) = super::loot::single_slot(seed, table) {
+                    if let Some(stack) = self.pot_loot(seed, table, p) {
                         self.generate_pot_loot(p, stack);
                     }
                 }

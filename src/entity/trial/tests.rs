@@ -173,6 +173,36 @@ fn vaults_reward_each_player_once_per_key() {
 }
 
 #[test]
+fn vault_ejection_pitch_rises_to_the_last_reward_across_reload() {
+    let p = IVec3::new(8, 64, 8);
+    let pos = p.as_dvec3() + DVec3::splat(0.5);
+    for pitches in [&[0.8, 1.0, 1.2][..], &[1.2]] {
+        let mut w = world();
+        let mut e = Entities::new(32);
+        w.set_block(p, tr::vault_block(Facing::North, VaultState::Ejecting, true));
+        let v = w.trial.vaults.get_mut(&p.to_array()).unwrap();
+        v.items_to_eject = vec![Stack::new(TRIAL_KEY, 1); pitches.len()];
+        v.total_ejections = pitches.len() as u32;
+        for (i, &pitch) in pitches.iter().enumerate() {
+            if i > 0 {
+                let saved = w.trial_to_string();
+                w.trial.vaults.clear();
+                w.load_trial(&saved);
+                for _ in 1..20 {
+                    assert!(step(&mut w, &mut e, &[]).is_empty());
+                }
+            }
+            assert_eq!(step(&mut w, &mut e, &[]), [TrialOutcome::VaultEject { pos, pitch }]);
+            assert_eq!(e.items.len(), i + 1);
+            assert!(e.pending_sounds.is_empty(), "no second, unpitched cue");
+        }
+        for _ in 0..20 {
+            assert!(step(&mut w, &mut e, &[]).is_empty(), "no ejection on closing");
+        }
+    }
+}
+
+#[test]
 fn ominous_vaults_take_ominous_keys() {
     let mut w = world();
     let mut e = Entities::new(9);

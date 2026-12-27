@@ -492,15 +492,16 @@ impl Game {
             } else {
                 input
             };
-            // v1.4 Track 5: selectors, `/execute` and the commands
-            // built on them.
-            if local_command && voxelcraft::commands::handles(input, &self.command_players()) {
+            // Standalone game rules use the same operator feedback as
+            // game rules behind `/execute`. They remain host-only on LAN.
+            if local_command
+                && (words.first() == Some(&"gamerule") || voxelcraft::commands::handles(input, &self.command_players()))
+            {
                 let reply = self.run_server_command(None, self.host_level(), input);
-                let told = self.gamerules.bool("send_command_feedback");
                 // v1.8 Track 5: errors in red (`sendFailure`).
                 let errors = reply.error_texts();
                 // v1.12 Track 6: with Java's styles.
-                let feedback = reply.feedback_texts().into_iter().filter(|_| told);
+                let feedback = reply.feedback_texts().into_iter();
                 for line in feedback.chain(errors) {
                     self.console.push(line);
                 }
@@ -692,6 +693,7 @@ impl Game {
             Command::Time(time) => {
                 let clock = self.command_clock()?;
                 let ticks = self.set_command_time(clock, time)?;
+                self.update_all_level_environments();
                 return Ok(format!("Set time to {ticks}"));
             }
             Command::TimeAdd(ticks) => {
@@ -701,6 +703,7 @@ impl Game {
                 } else {
                     self.apply_clock_ticks(clock, self.command_clock_ticks(clock).saturating_add(ticks).max(0));
                 }
+                self.update_all_level_environments();
                 return Ok(format!("Added {ticks} ticks"));
             }
             // Game time counts server ticks independently of the level's clock.
@@ -731,7 +734,7 @@ impl Game {
                 return Ok(format!("{name} = {value}"));
             }
             Command::GameRule { name, value: Some(text) } => {
-                let value = self.gamerules.set(&name, &text)?;
+                let value = self.gamerules.set_by_command(&name, &text)?;
                 self.world.set_tile_drops(self.gamerules.bool("block_drops"));
                 return Ok(format!("Set {name} to {value}"));
             }
@@ -855,9 +858,7 @@ impl Game {
     fn command_clock_ticks(&self, clock: WorldClock) -> i64 {
         match clock {
             WorldClock::End => self.end_clock,
-            WorldClock::Overworld => {
-                self.day_count.saturating_mul(24_000).saturating_add((self.day_time * 24_000.0).round() as i64)
-            }
+            WorldClock::Overworld => self.day_ticks(),
         }
     }
 

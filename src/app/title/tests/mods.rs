@@ -37,8 +37,7 @@ fn away(host: &Host, dir: &str) -> Vec<Absent> {
 /// Opens a world as the list does.
 fn open(host: &Host, dir: &str) -> (Stack<Host>, Option<Action>) {
     let mut stack = stack_at(host);
-    let world = worlds::summary(&host.saves, dir).unwrap();
-    let out = stack.run(select::open(host, &world, Default::default()));
+    let out = stack.run(select::open(host, dir, Default::default()));
     (stack, out)
 }
 
@@ -170,6 +169,19 @@ impl Host {
     fn level_is_read(&self, dir: &str) -> bool {
         Storage::new(self.saves.join(dir)).load_level().is_ok()
     }
+}
+
+#[test]
+fn restored_newer_world_still_asks_about_missing_mods_after_skipping_backup() {
+    let mut host = Host::new("recover-newer-mods");
+    host.world("hurt", &format!("version=99.0.0\nmods={}\n", saved(&["gone"])), 1);
+    let mut stack = restore_to_backup_prompt(&mut host, "hurt");
+    let skip = buttons(&stack, &host)[1].0;
+    assert!(click(&mut stack, &mut host, skip).is_none());
+    assert_eq!(rows(&stack, &host), 1, "the missing mod");
+    let anyway = buttons(&stack, &host)[1].0;
+    assert!(matches!(click(&mut stack, &mut host, anyway), Some(Action::Play(dir, None)) if dir == "hurt"));
+    assert_eq!(host_backups(&host), 1, "only the pre-restore backup");
 }
 
 #[test]

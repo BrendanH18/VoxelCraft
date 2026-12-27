@@ -32,9 +32,7 @@ impl World {
     }
 
     pub(super) fn outlined(&self, seat: bool) -> bool {
-        let who = seat.then_some(self.seat.as_str());
-        let session = who.map_or(&self.game.session, |name| &self.game.agents.players[name].agent.session);
-        self.game.spectator_outline(session, who)
+        self.game.block_outline(seat.then_some(self.seat.as_str())).is_some()
     }
 
     /// The use button of the host (or the seat).
@@ -44,6 +42,90 @@ impl World {
         } else {
             self.game.use_button(pressed);
         }
+    }
+}
+
+/// GameRenderer.shouldRenderBlockOutline reads the main hand of the
+/// player whose view this is. A matching off-hand item is not enough.
+#[test]
+fn adventure_outlines_follow_each_views_selected_stack() {
+    use voxelcraft::agent::item_argument::parse;
+
+    let mut w = World::new("adventure-outline");
+    w.game.body.actions.selected = 1;
+    w.game.agents.players.get_mut(&w.seat).unwrap().agent.selected = 3;
+    let pick = parse(r#"wooden_pickaxe[can_break={blocks:"stone"}]"#).unwrap();
+    let dirt = parse(r#"dirt[can_place_on={blocks:"stone"}]"#).unwrap();
+    for (seat, at) in [(false, HOST), (true, SEAT)] {
+        let ahead = (at + DVec3::new(3.0, 1.0, 0.0)).floor().as_ivec3();
+        assert!(w.game.world.set_block(ahead, Block::STONE));
+        let s = w.session(seat);
+        s.set_mode(GameMode::Adventure);
+        s.inventory.offhand = Some(pick);
+        s.inventory.slots[1] = Some(pick);
+        s.inventory.slots[3] = None;
+    }
+    assert!(w.outlined(false));
+    assert!(!w.outlined(true), "the seat's selected slot is empty");
+    w.session(true).inventory.slots[3] = Some(dirt);
+    assert!(w.outlined(true), "can_place_on");
+    w.session(false).inventory.slots[1] = Some(parse(r#"stick[can_break={blocks:"sand"}]"#).unwrap());
+    assert!(!w.outlined(false), "can_break does not match");
+    assert!(w.outlined(true), "the host's stack has no effect on the seat");
+}
+
+/// LocalPlayer.pick takes the entity before the block, even when it is
+/// beyond entity reach and the pick becomes a miss.
+#[test]
+fn a_nearer_entity_hides_the_block_in_every_view() {
+    let mut w = World::new("covered-outline");
+    for (seat, at) in [(true, SEAT), (false, HOST)] {
+        w.session(seat).set_mode(GameMode::Survival);
+        let behind = (at + DVec3::new(4.0, 1.0, 0.0)).floor().as_ivec3();
+        assert!(w.game.world.set_block(behind, Block::STONE));
+        assert!(w.outlined(seat));
+        for distance in [2.0, 3.5] {
+            w.game.mobs.entities.spawn(MobKind::Zombie, at + DVec3::X * distance);
+            assert!(!w.outlined(seat), "{seat}: zombie at {distance}");
+            w.game.mobs.entities.mobs.clear();
+        }
+        let other = w.session(!seat);
+        let home = other.player.pos;
+        other.player.pos = at + DVec3::X * 2.0;
+        other.set_mode(GameMode::Survival);
+        assert!(!w.outlined(seat), "{seat}: another player");
+        w.session(!seat).set_mode(GameMode::Spectator);
+        assert!(w.outlined(seat), "{seat}: spectators don't cover a block");
+        w.session(!seat).player.pos = home;
+        let size = w.game.world.border.size();
+        w.game.world.border.set_size(20.0);
+        assert!(!w.outlined(seat), "{seat}: outside the world border");
+        w.game.world.border.set_size(size);
+        w.game.show_hud = false;
+        assert!(!w.outlined(seat), "{seat}: hidden HUD");
+        w.game.show_hud = true;
+        assert!(w.outlined(seat));
+    }
+}
+
+#[test]
+fn holding_scaffolding_hides_a_mob_behind_the_frame_in_both_views() {
+    use voxelcraft::world::scaffolding::SCAFFOLDING;
+
+    let mut w = World::new("scaffolding-outline");
+    w.game.body.actions.selected = 1;
+    w.game.agents.players.get_mut(&w.seat).unwrap().agent.selected = 3;
+    for (seat, at, slot) in [(false, HOST, 1), (true, SEAT, 3)] {
+        let ahead = (at + DVec3::new(2.0, 1.0, 0.0)).floor().as_ivec3();
+        w.game.world.set_block(ahead - IVec3::Y, Block::STONE);
+        w.game.world.set_block(ahead, SCAFFOLDING);
+        w.game.mobs.entities.spawn(MobKind::Zombie, at + DVec3::X * 3.0);
+        let player = w.session(seat);
+        player.set_mode(GameMode::Survival);
+        player.inventory.slots[slot] = None;
+        assert!(!w.outlined(seat), "the eye sees through the frame");
+        w.session(seat).inventory.slots[slot] = Some(Stack::new(Item::SCAFFOLDING, 1));
+        assert!(w.outlined(seat), "the held item gives the frame a full outline");
     }
 }
 

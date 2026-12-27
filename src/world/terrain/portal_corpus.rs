@@ -59,14 +59,6 @@ fn loaded(seed: u64, dimension: Dimension, at: IVec3) -> World {
     world
 }
 
-/// The top block of column `(x, z)` that blocks motion or holds a fluid.
-fn surface(world: &World, x: i32, z: i32) -> i32 {
-    (world.min_y()..world.max_y())
-        .rev()
-        .find(|&y| world.get_block(IVec3::new(x, y, z)).is_some_and(|b| b.is_solid() || b.is_fluid()))
-        .expect("a surface")
-}
-
 /// A lit 2 x 3 portal along X whose bottom corner is `at`, its frame
 /// standing on a platform.
 fn build_portal(world: &mut World, at: IVec3) {
@@ -115,7 +107,7 @@ fn portals_link_and_arrive_on_the_corpus_seeds() {
     for seed in SEEDS {
         // The Overworld portal, on the surface by (8, 8).
         let probe = loaded(seed, Dimension::Overworld, IVec3::new(8, 100, 8));
-        let at = IVec3::new(8, surface(&probe, 8, 8) + 2, 8);
+        let at = IVec3::new(8, probe.weather_surface(8, 8).expect("a surface") + 2, 8);
         drop(probe);
         let mut overworld = loaded(seed, Dimension::Overworld, at);
         build_portal(&mut overworld, at);

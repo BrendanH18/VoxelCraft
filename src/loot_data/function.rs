@@ -10,7 +10,7 @@
 
 use serde_json::Value;
 
-use super::condition::{equipment_level, stack_level};
+use super::condition::{Input, equipment_level, stack_level};
 use super::number::{Float, Int, IntLimit, kind};
 use super::predicate::ItemPred;
 use super::{Condition, Ctx, Who, field, full_id, opt_bool, short_id, string};
@@ -39,10 +39,9 @@ pub enum Kind {
     Sequence(super::HolderSet<Function>),
     SetCount(Int, bool),
     SetItem(String),
-    /// `enchant_with_levels`: the levels and the raw options.
-    EnchantWithLevels(Int, Value),
-    /// `enchant_randomly`, kept raw for `world::loot`'s enchanting.
-    EnchantRandomly(Value),
+    EnchantWithLevels(Int, Option<super::Ids>),
+    /// The holder set and `only_compatible`.
+    EnchantRandomly(Option<super::Ids>, bool),
     SetEnchantments(Vec<(String, Int)>, bool),
     SmeltItem(bool),
     EnchantedCountIncrease(String, Float, i32),
@@ -212,13 +211,13 @@ pub struct AttributeEntry {
     id: String,
     attribute: &'static str,
     operation: crate::entity::attributes::Operation,
-    amount: Float,
+    pub(super) amount: Float,
     /// One is drawn each time.
     slots: Vec<own::SlotGroup>,
 }
 
 impl AttributeEntry {
-    fn parse(v: &Value) -> Result<Self, String> {
+    fn parse(v: &Value, input: Input) -> Result<Self, String> {
         let slot = |v: &Value| {
             let name = v.as_str().ok_or("Not a string")?;
             own::SlotGroup::from_name(name).ok_or_else(|| format!("Unknown element name:{name}"))
@@ -238,7 +237,7 @@ impl AttributeEntry {
                 .id,
             operation: crate::entity::attributes::operation_from(operation)
                 .ok_or_else(|| format!("Unknown element name:{operation}"))?,
-            amount: Float::parse(field(v, "amount")?)?,
+            amount: input.float(field(v, "amount")?)?,
             slots,
         })
     }
@@ -247,45 +246,56 @@ impl AttributeEntry {
 /// `LootItemFunctions.CODEC`: an id, a typed object, or a list (a sequence).
 impl Function {
     pub fn parse(v: &Value) -> Result<Self, String> {
+        Input::Json.function(v)
+    }
+
+    pub fn parse_file(v: &Value) -> Result<Self, String> {
+        Input::Json.modifier(v)
+    }
+}
+
+impl Input {
+    pub(super) fn function(self, v: &Value) -> Result<Function, String> {
         match v {
             Value::String(id) => Ok(Function { condition: None, kind: Kind::Reference(full_id(id)) }),
-            Value::Array(_) => {
-                Ok(Function { condition: None, kind: Kind::Sequence(super::HolderSet::parse(v, Function::parse)?) })
-            }
-            _ => Self::typed(v),
+            Value::Array(_) => Ok(Function {
+                condition: None,
+                kind: Kind::Sequence(super::HolderSet::parse(v, |v| self.function(v))?),
+            }),
+            _ => self.typed_function(v),
         }
     }
 
     /// An item modifier file: a typed object or a list.
-    pub fn parse_file(v: &Value) -> Result<Self, String> {
+    pub(crate) fn modifier(self, v: &Value) -> Result<Function, String> {
         if v.is_string() {
             return Err(format!("Not an item modifier: {v}"));
         }
-        Self::parse(v)
+        self.function(v)
     }
 
-    fn typed(v: &Value) -> Result<Self, String> {
-        let condition = v.get("condition").map(Condition::parse).transpose()?;
-        let int = |k: &str| field(v, k).and_then(Int::parse);
-        let float = |k: &str| field(v, k).and_then(Float::parse);
-        let sub = |k: &str| v.get(k).map(Function::parse).transpose().map(|f| f.map(Box::new));
+    fn typed_function(self, v: &Value) -> Result<Function, String> {
+        let condition = v.get("condition").map(|v| self.condition(v)).transpose()?;
+        let int = |k: &str| self.int(field(v, k)?);
+        let float = |k: &str| self.float(field(v, k)?);
+        let sub = |k: &str| v.get(k).map(|v| self.function(v).map(Box::new)).transpose();
         let who = |k: &str| v.get(k).map(super::Who::parse).transpose();
         let t = kind(v)?;
         let kind = match t {
-            "sequence" => Kind::Sequence(super::HolderSet::parse(field(v, "functions")?, Function::parse)?),
+            "sequence" => Kind::Sequence(super::HolderSet::parse(field(v, "functions")?, |v| self.function(v))?),
             "set_count" => Kind::SetCount(int("count")?, opt_bool(v, "add", false)?),
             "set_item" => Kind::SetItem(full_id(string(v, "item")?)),
-            "enchant_with_levels" => {
-                Kind::EnchantWithLevels(int("levels")?, v.get("options").cloned().unwrap_or(Value::Null))
+            "enchant_with_levels" => Kind::EnchantWithLevels(int("levels")?, super::enchantments::parse(v)?),
+            "enchant_randomly" => {
+                Kind::EnchantRandomly(super::enchantments::parse(v)?, opt_bool(v, "only_compatible", true)?)
             }
-            "enchant_randomly" => Kind::EnchantRandomly(v.clone()),
             "set_enchantments" => Kind::SetEnchantments(
                 v.get("enchantments")
                     .map(|m| {
                         m.as_object()
                             .ok_or("Not a map")?
                             .iter()
-                            .map(|(k, l)| Ok((full_id(k), Int::parse(l)?)))
+                            .map(|(k, l)| Ok((full_id(k), self.int(l)?)))
                             .collect::<Result<Vec<_>, String>>()
                     })
                     .transpose()?
@@ -319,13 +329,13 @@ impl Function {
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .map(|e| Ok((full_id(string(e, "type")?), Int::parse(field(e, "duration")?)?)))
+                    .map(|e| Ok((full_id(string(e, "type")?), self.int(field(e, "duration")?)?)))
                     .collect::<Result<_, String>>()?,
             ),
             "filtered" => {
                 Kind::Filtered(Box::new(ItemPred::parse(field(v, "item_filter")?)?), sub("on_pass")?, sub("on_fail")?)
             }
-            "limit_count" => Kind::LimitCount(IntLimit::parse(field(v, "limit")?)?),
+            "limit_count" => Kind::LimitCount(self.int_limit(field(v, "limit")?)?),
             "apply_bonus" => {
                 let p = v.get("parameters");
                 let num =
@@ -382,7 +392,7 @@ impl Function {
                     .as_array()
                     .ok_or("Not a list")?
                     .iter()
-                    .map(AttributeEntry::parse)
+                    .map(|v| AttributeEntry::parse(v, self))
                     .collect::<Result<_, _>>()?,
                 opt_bool(v, "replace", true)?,
             ),
@@ -410,7 +420,9 @@ impl Function {
         };
         Ok(Function { condition, kind })
     }
+}
 
+impl Function {
     /// `LootItemFunction.apply`: the stack after the function, `None` for
     /// an empty one.
     pub fn apply(&self, stack: Option<Stack>, ctx: &mut Ctx) -> Option<Stack> {
@@ -467,9 +479,11 @@ impl Function {
             },
             Kind::EnchantWithLevels(levels, options) => {
                 let cost = levels.get(ctx);
-                crate::world::loot::enchant_with_cost(s, &name, cost.max(0) as u32, options, ctx.rng);
+                crate::world::loot::enchant_with_cost(s, &name, cost, options.as_ref(), ctx);
             }
-            Kind::EnchantRandomly(raw) => crate::world::loot::enchant_random(s, &name, raw, ctx.rng),
+            Kind::EnchantRandomly(options, compatible) => {
+                crate::world::loot::enchant_random(s, &name, *compatible, options.as_ref(), ctx);
+            }
             Kind::SetEnchantments(list, add) => {
                 if s.item == Item::BOOK {
                     s.item = Item::ENCHANTED_BOOK;

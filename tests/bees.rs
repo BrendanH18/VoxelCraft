@@ -4,6 +4,7 @@ use std::sync::Arc;
 use voxelcraft::{
     enchant::{Enchantment, Enchants},
     entity::{Entities, PlayerId, bee::Occupant},
+    event_cues::Cue,
     inventory::{Stack, StackName},
     item::{Item, Tier, ToolKind},
     player::EYE_HEIGHT,
@@ -47,10 +48,35 @@ fn shears_and_stacked_bottles_harvest_full_hives_once() {
     assert_eq!(s.inventory.slots[0].unwrap().damage, 1);
     assert_eq!(w.drops, vec![(P, Stack::new(Item::HONEYCOMB, 3))]);
     assert_eq!(bees::hive(w.get_block(P).unwrap()).unwrap().2, 0);
+    assert_eq!(w.take_cue_sounds(), [(s.player.pos, Cue::BeehiveShear)]);
     let (mut w, mut s, mut e) = scene(Item::GLASS_BOTTLE, 3);
     s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false }).unwrap();
     assert_eq!(s.inventory.slots[0], Some(Stack::new(Item::GLASS_BOTTLE, 2)));
     assert!(s.inventory.slots.iter().flatten().any(|s| s.item == Item::HONEY_BOTTLE && s.count == 1));
+    assert_eq!(w.take_cue_sounds(), [(s.player.pos, Cue::BottleFill)]);
+}
+
+#[test]
+fn offhand_harvest_sounds_follow_the_used_stack_even_when_it_breaks() {
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+    for (item, breaks, sound) in [
+        (Item::SHEARS, false, Cue::BeehiveShear),
+        (Item::SHEARS, true, Cue::BeehiveShear),
+        (Item::GLASS_BOTTLE, false, Cue::BottleFill),
+    ] {
+        let (mut w, mut s, mut e) = scene(item, 1);
+        s.inventory.offhand = s.inventory.slots[0].take();
+        if breaks {
+            s.inventory.offhand.as_mut().unwrap().damage = item.durability().unwrap() - 1;
+        }
+        let done = s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap();
+        assert!(done.off_hand);
+        assert_eq!(done.tool_broken, breaks.then_some(item));
+        assert_eq!(done.used, Used::Harvested { cell: P });
+        assert_eq!(w.take_cue_sounds(), [(s.player.pos, sound)]);
+        let _ = s.use_held(0, &mut w, &mut e, &ctx);
+        assert!(w.take_cue_sounds().is_empty(), "the emptied hive is silent");
+    }
 }
 #[test]
 fn silk_mining_keeps_occupants_and_placing_restores_them() {
@@ -98,4 +124,5 @@ fn creative_bottles_still_shrink_and_broken_shears_report_the_break() {
         .unwrap();
     assert_eq!(result.tool_broken, Some(Item::SHEARS));
     assert!(s.inventory.slots[0].is_none());
+    assert_eq!(w.take_cue_sounds(), [(s.player.pos, Cue::BeehiveShear)]);
 }

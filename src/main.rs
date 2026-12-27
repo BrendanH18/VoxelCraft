@@ -519,7 +519,8 @@ voxelcraft [options]
   --mute            start with sound muted (M toggles in game)
   --no-hud          start with the HUD and hand hidden (F1 toggles in game)
   --volume <0..1>   master volume (default: 1, or the saved option)
-  --export-sounds   write every synthesized sound to target/sounds/*.wav with stats, and exit\n  --benchmark-scene <survival|building|entities|automation|streaming|menus|title> run live scene
+  --export-sounds   write every synthesized sound to target/sounds/*.wav with stats, and exit
+  --benchmark-scene <SCENES> run live scene
   --benchmark-output <file.json>  write frame samples and statistics
   --benchmark-duration <seconds>  sample period (default 60)
   --benchmark-warmup <seconds>    warm-up after loading (default 10)
@@ -529,6 +530,10 @@ voxelcraft [options]
   --benchmark-no-gpu-timestamps   don't time frames on the GPU (on by default where supported)
   --size <WIDTHxHEIGHT> physical render resolution (benchmark default 1920x1080)
   --validate-assets validate embedded original resources and exit\n  --export-music    render original seeded music to target/music/*.wav with stats, and exit";
+
+fn usage() -> String {
+    USAGE.replace("<SCENES>", &format!("<{}>", voxelcraft::performance::SCENES.join("|")))
+}
 
 fn parse_args() -> Result<Args, String> {
     parse_args_from(std::env::args().skip(1))
@@ -1402,8 +1407,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--export-music" => args.export_music = true,
             "--export-sounds" => args.export_sounds = true,
-            "-h" | "--help" => return Err(USAGE.into()),
-            other => return Err(format!("unknown argument {other}\n\n{USAGE}")),
+            "-h" | "--help" => return Err(usage()),
+            other => return Err(format!("unknown argument {other}\n\n{}", usage())),
         }
     }
     if let Some(world) = &args.world {
@@ -1425,7 +1430,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
     // written back when the options are next saved: the flag is for scripted
     // runs, which read and save no options file.
     if args.gui_scale.is_some() && args.screenshot.is_none() && !args.bench_render && args.benchmark_scene.is_none() {
-        return Err("--gui-scale is for scripted runs (--screenshot, --bench-render, --benchmark)".into());
+        return Err("--gui-scale is for scripted runs (--screenshot, --bench-render, --benchmark-scene)".into());
     }
     if args.open_recipe_book && args.open_block.is_none() {
         args.open_inventory = true;
@@ -1460,6 +1465,7 @@ impl Args {
         self.open_menu = None;
         self.advancements.clear();
         self.advancement_view = None;
+        self.stats = None;
         self.toasts.clear();
         self.time = None;
         self.weather = None;
@@ -1474,6 +1480,8 @@ impl Args {
         self.commands.clear();
         self.press.clear();
         self.carts.clear();
+        self.pots.clear();
+        self.projectiles.clear();
         self.signs.clear();
         self.decor.clear();
         self.brush.clear();
@@ -1502,6 +1510,7 @@ impl Args {
         self.wear.clear();
         self.offhand = None;
         self.enchants.clear();
+        self.dyes.clear();
         self.drop.clear();
     }
 }
@@ -1546,7 +1555,7 @@ fn main() {
                 return;
             }
             Some("--help" | "-h") => {
-                println!("{USAGE}");
+                println!("{}", usage());
                 return;
             }
             _ => {}

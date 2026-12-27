@@ -80,6 +80,13 @@ pub fn find_safe_dismount_location<W: BlockSource + ?Sized>(
     body_fits_at(world, BODY, pos, check_dangerous)
 }
 
+/// Java 26.4.1 `DismountHelper.canDismountTo` checks the whole body
+/// against both block collisions and this level's current border.
+pub(crate) fn can_dismount_to<W: BlockSource + ?Sized>(world: &W, at: DVec3, body: physics::Shape) -> bool {
+    let (min, max) = body.aabb(at);
+    world.within_world_border(min, max) && !physics::box_overlaps_solid(world, min, max)
+}
+
 /// [`find_safe_dismount_location`] for a body of another size.
 fn body_fits_at<W: BlockSource + ?Sized>(
     world: &W,
@@ -96,15 +103,10 @@ fn body_fits_at<W: BlockSource + ?Sized>(
         return None;
     }
     let at = DVec3::new(pos.x as f64 + 0.5, pos.y as f64 + height, pos.z as f64 + 0.5);
-    let (min, max) = body.aabb(at);
-    if physics::box_overlaps_solid(world, min, max) {
+    if !can_dismount_to(world, at, body) {
         return None;
     }
     if invalid_spawn_inside(here) || invalid_spawn_inside(world.block(pos + IVec3::Y)?) {
-        return None;
-    }
-    // v1.0 R2: `getWorldBorder().isWithinBounds(aabb)`.
-    if !super::portal::BORDER.contains_box(min, max) {
         return None;
     }
     Some(at)
@@ -276,6 +278,37 @@ mod tests {
         assert!(find_safe_dismount_location(&grid, IVec3::new(edge - 1, 0, -1), true).is_some());
         assert!(find_safe_dismount_location(&grid, IVec3::new(edge, 0, -1), true).is_none(), "outside");
         assert!(find_stand_up_position(&grid, head, Facing::East, 0.0).is_some_and(|p| p.x < f64::from(edge)));
+    }
+
+    #[test]
+    fn stand_up_checks_the_whole_body_against_the_levels_current_border() {
+        let mut w = crate::world::lighting::flat_test_world([glam::IVec2::ZERO], 63);
+        let head = IVec3::new(6, 64, 6);
+        w.set_block(head - IVec3::X, Block::BED_FOOT);
+        w.set_block(head, Block::BED_HEAD);
+        let north = head - IVec3::Z;
+        let first = DVec3::new(6.5, 64., 5.5);
+        let stand = |w: &World| find_stand_up_position(w, head, Facing::East, 0.);
+        assert_eq!(stand(&w), Some(first));
+
+        // The centre of the first candidate still fits, its north edge doesn't.
+        w.border.set_center(6.5, 8.3);
+        w.border.set_size(6.);
+        assert!(w.border.within(first.x, first.z, 0.));
+        for safe in [true, false] {
+            assert_eq!(find_safe_dismount_location(&w, north, safe), None);
+        }
+        assert_eq!(stand(&w), Some(DVec3::new(4.5, 64., 6.5)));
+        let anchor = IVec3::new(8, 64, 6);
+        assert_eq!(crate::world::utilities::anchor::stand_up(&w, anchor), Some(DVec3::new(7.5, 64., 6.5)));
+
+        w.border.lerp_size(6., 8., 2);
+        w.border.tick();
+        w.border.tick();
+        assert_eq!(stand(&w), Some(first));
+        w.border.set_center(-10., -10.);
+        assert_eq!(stand(&w), None);
+        assert_eq!(crate::world::utilities::anchor::stand_up(&w, anchor), None);
     }
 
     #[test]

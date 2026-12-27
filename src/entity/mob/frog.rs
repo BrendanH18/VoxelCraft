@@ -185,19 +185,19 @@ impl Mob {
         if !self.on_ground {
             return;
         }
-        let below = w.block((self.pos - DVec3::Y * 0.05).floor().as_ivec3());
         let distance = std::mem::take(&mut s.fall_distance);
+        // `Entity.checkFallDamage` skips fallOn altogether at rest, even
+        // with a negative safe_fall_distance.
+        if distance <= 0.0 {
+            return;
+        }
+        let below = w.block((self.pos - DVec3::Y * 0.05).floor().as_ivec3());
         self.landing_power = super::hazards::landing_power(distance, self.safe_fall());
         // v1.0 gap Track 1: the landing block's `fallOn` (hay, slime, a
         // dripstone tip) and `Frog.calculateFallDamage`'s 5 less, as for
         // every other mob.
         let Some(landing) = super::hazards::landing(below) else { return };
-        let damage = super::hazards::fall_damage(
-            MobKind::Frog,
-            distance + landing.extra,
-            landing.modifier,
-            self.effects.jump_boost(),
-        );
+        let damage = self.fall_damage(landing.fallen(distance), landing.modifier);
         if damage > 0.0 {
             // v1.0 Track 5: as `minecraft:fall` damage.
             self.damage_from(damage, landing.cause, rng);
@@ -391,6 +391,50 @@ mod tests {
         }
         assert!(jump_vector(&m, &w, DVec3::new(4.5, 1.5, 0.5), 70).is_none());
     }
+
+    /// Java 26.4.1: `Block.fallOn` halves the distance before
+    /// `LivingEntity.calculateFallDamage` and the frog's five-point discount.
+    #[test]
+    fn a_frog_landing_on_a_bed_or_shelf_mushroom_counts_half_the_distance() {
+        let bed = Block::colored_bed(crate::color::DyeColor::Lime, false);
+        let shelf = |age| crate::world::gen5_blocks::shelf_mushroom(Facing::North, age);
+        for b in [bed, shelf(0), shelf(1)] {
+            let mut world = Grid::flat(0);
+            world.set(IVec3::ZERO, b);
+            let top = crate::physics::collision_top(&world, IVec3::ZERO).unwrap();
+            let mut m = Mob::new(MobKind::Frog, DVec3::new(0.5, top + 0.25, 0.5), 0.0);
+            m.on_ground = false;
+            m.vel.y = -10.0;
+            m.restore_fall_distance(18.0);
+            m.java_tick(&world, None, 0.0, &mut Rng::new(1));
+            assert!(m.on_ground && (m.pos.y - top).abs() < 1.0e-3, "{b:?}");
+            // floor(18.25 / 2 - 3) - 5 = 1.
+            assert_eq!(m.health, 9.0, "{b:?}");
+        }
+    }
+
+    #[test]
+    fn frog_landings_apply_fall_attributes_before_the_five_point_discount() {
+        use crate::entity::attributes::by_id;
+        use crate::simulation::effects::Effect;
+        let world = Grid::flat(1);
+        let mut m = Mob::new(MobKind::Frog, DVec3::new(0.5, 1.0, 0.5), 0.0);
+        m.on_ground = true;
+        let a = m.attributes.get_or_insert_with(Default::default);
+        a.set_base(by_id("safe_fall_distance").unwrap(), 4.0);
+        a.set_base(by_id("fall_damage_multiplier").unwrap(), 2.0);
+        m.effects.add(Effect::JumpBoost, 0, 20);
+        m.frog_fall(10.0, &world, &mut Rng::new(1));
+        // (9 blocks - 4 safe - 1 Jump Boost) * 2 - 5 = 3.
+        assert_eq!(m.health, 7.0);
+
+        let mut resting = Mob::new(MobKind::Frog, m.pos, 0.0);
+        resting.on_ground = true;
+        resting.attributes.get_or_insert_with(Default::default).set_base(by_id("safe_fall_distance").unwrap(), -10.0);
+        resting.frog_fall(resting.pos.y, &world, &mut Rng::new(1));
+        assert_eq!(resting.health, 10.0, "no fall while standing still");
+    }
+
     #[test]
     fn frog_fall_reduces_damage_by_five_and_mid_jump_has_no_drag() {
         let w = Floor(Grid::flat(1));

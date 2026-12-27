@@ -200,30 +200,31 @@ pub fn clamp_page(page: i64, pages: usize) -> usize {
 pub fn wrap(page: &str, width: f32, text_width: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in page.split('\n') {
-        let mut line = String::new();
+        let mut start = 0;
+        let mut end = 0;
         for word in paragraph.split_inclusive(' ') {
-            let candidate = format!("{line}{word}");
-            if text_width(candidate.trim_end()) <= width || line.is_empty() {
-                line = candidate;
-                // A single word longer than the page breaks by character.
-                while text_width(line.trim_end()) > width && line.chars().count() > 1 {
-                    let mut head = String::new();
-                    for c in line.chars() {
-                        if text_width(&format!("{head}{c}")) > width {
-                            break;
-                        }
-                        head.push(c);
-                    }
-                    let rest = line[head.len()..].to_string();
-                    lines.push(head);
-                    line = rest;
+            let word_start = end;
+            end += word.len();
+            if text_width(paragraph[start..end].trim_end()) <= width {
+                continue;
+            }
+            // Break at the preceding space, then fit the word on its own
+            // just as if it had started the paragraph.
+            if start < word_start {
+                lines.push(paragraph[start..word_start].trim_end().to_owned());
+                start = word_start;
+            }
+            for (offset, c) in word.trim_end().char_indices() {
+                let at = word_start + offset;
+                // Always take the first character, even if it alone is
+                // wider than the line (StringSplitter.LineBreakFinder).
+                if at > start && text_width(&paragraph[start..at + c.len_utf8()]) > width {
+                    lines.push(paragraph[start..at].to_owned());
+                    start = at;
                 }
-            } else {
-                lines.push(line.trim_end().to_string());
-                line = word.to_string();
             }
         }
-        lines.push(line.trim_end().to_string());
+        lines.push(paragraph[start..].trim_end().to_owned());
     }
     lines
 }
@@ -287,5 +288,13 @@ mod tests {
         assert_eq!(wrap("aaa bbb\nccc", 40.0, width), ["aaa", "bbb", "ccc"]);
         assert_eq!(wrap("abcdefghij", 30.0, width), ["abcde", "fghij"]);
         assert_eq!(wrap("", 30.0, width), [""]);
+    }
+
+    #[test]
+    fn wrapping_splits_long_words_after_a_space_at_character_boundaries() {
+        let width = |s: &str| s.chars().count() as f32;
+        assert_eq!(wrap("a abcdefghij x", 4.0, width), ["a", "abcd", "efgh", "ij x"]);
+        assert_eq!(wrap("abc é界🦊ßç 語語語語語\n\n", 4.0, width), ["abc", "é界🦊ß", "ç", "語語語語", "語", "", ""]);
+        assert_eq!(wrap("é🦊 x語", 0.0, width), ["é", "🦊", "x", "語"], "always consume at least one character");
     }
 }

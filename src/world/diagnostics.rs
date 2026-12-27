@@ -82,7 +82,7 @@ impl World {
             ("events.notes", self.notes.len()),
             ("events.allay_notes", self.allay_notes.len()),
             ("events.trip_sounds", self.trip_sounds.len()),
-            ("events.golem_heads", self.golem_heads.len()),
+            ("events.golem_summons", self.golem_summons.len()),
             ("events.wither_skulls", self.wither_skulls.len()),
             ("events.beacon", self.beacon_events.len()),
             ("events.conduit", self.conduit_events.len()),

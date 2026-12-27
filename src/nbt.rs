@@ -12,7 +12,8 @@
 //! The reader follows the 26.3 packrat grammar rule by rule, and reports
 //! the first error recorded at the furthest position, as
 //! `ErrorCollector.LongestOnly` does. `\N{name}` escapes are refused: the
-//! game has no table of Unicode character names.
+//! game has no table of Unicode character names. Surrogate escapes must
+//! form pairs because a Rust string cannot hold an isolated surrogate.
 
 /// v1.8 Track 6: binary NBT (`NbtIo`).
 pub mod binary;
@@ -117,6 +118,10 @@ impl Compound {
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Tag)> {
         self.entries.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut Tag)> {
+        self.entries.iter_mut().map(|(k, v)| (k.as_str(), v))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &str> {
@@ -244,11 +249,15 @@ impl Tag {
     }
 
     pub fn doubles(v: [f64; 3]) -> Tag {
-        Tag::List(v.iter().map(|d| Tag::Double(*d)).collect())
+        // Vec3.CODEC writes through NbtOps and DoubleTag.valueOf.
+        Tag::List(v.into_iter().map(|d| Tag::Double(if d == 0.0 { 0.0 } else { d })).collect())
     }
 
     pub fn floats(v: &[f32]) -> Tag {
-        Tag::List(v.iter().map(|f| Tag::Float(*f)).collect())
+        // FloatTag.valueOf also interns either zero as +0. A mob looking
+        // level has -0 pitch after the axis change. Its Rotation must
+        // compare equal when a mod writes the same SNBT back.
+        Tag::List(v.iter().map(|&f| Tag::Float(if f == 0.0 { 0.0 } else { f })).collect())
     }
 
     /// The type's name for messages (`TagType.getName`).
@@ -517,14 +526,23 @@ pub fn java_double(v: f64) -> String {
 
 /// Java's `Float.toString`.
 pub fn java_float(v: f32) -> String {
-    java_number(
-        v.is_nan(),
-        v.is_infinite() && v > 0.0,
-        v.is_infinite(),
-        v == 0.0,
-        v.is_sign_negative(),
-        &format!("{v:e}"),
-    )
+    let mut exp = format!("{v:e}");
+    // Float.toString considers at least two significant digits. For the
+    // smallest subnormals e.g. 1e-45 and 1.4e-45 both read back as 1 bit,
+    // but 1.4e-45 is closer. On a tie Java picks the even last digit.
+    if let Some((m, _)) = exp.split_once('e') {
+        if let Some((_, fraction)) = m.split_once('.') {
+            if fraction.as_bytes().last().is_some_and(|n| n % 2 == 1) {
+                let rounded = format!("{v:.p$e}", p = fraction.len());
+                if rounded != exp && rounded.parse::<f32>() == Ok(v) {
+                    exp = rounded;
+                }
+            }
+        } else if v.is_subnormal() {
+            exp = format!("{v:.1e}");
+        }
+    }
+    java_number(v.is_nan(), v.is_infinite() && v > 0.0, v.is_infinite(), v == 0.0, v.is_sign_negative(), &exp)
 }
 
 fn java_number(nan: bool, positive_infinity: bool, infinite: bool, zero: bool, negative: bool, exp: &str) -> String {
@@ -778,7 +796,7 @@ fn write_pretty(tag: &Tag, out: &mut impl PrettyOut, depth: usize) {
         out.put("]", Piece::Plain);
     }
     match tag {
-        Tag::ByteArray(a) => array(out, "B", a, |put, n| put(&n.to_string(), "B")),
+        Tag::ByteArray(a) => array(out, "B", a, |put, n| put(&n.to_string(), "b")),
         Tag::IntArray(a) => array(out, "I", a, |put, n| put(&n.to_string(), "")),
         Tag::LongArray(a) => array(out, "L", a, |put, n| put(&n.to_string(), "L")),
         Tag::List(l) if l.is_empty() => out.put("[]", Piece::Plain),
@@ -1199,10 +1217,18 @@ impl Parser<'_> {
         } else {
             text.parse::<f64>().ok().filter(|v| v.is_finite()).map(Tag::Double)
         };
-        if tag.is_none() {
-            self.store(at, "Non-finite numbers are not allowed");
+        match tag {
+            // FloatTag.valueOf and DoubleTag.valueOf return their shared
+            // positive zero even for -0 or a negative value that underflows.
+            // Keep the exact bits when reading an existing save.
+            Some(Tag::Float(0.0)) if self.saved.is_none() => Some(Tag::Float(0.0)),
+            Some(Tag::Double(0.0)) if self.saved.is_none() => Some(Tag::Double(0.0)),
+            None => {
+                self.store(at, "Non-finite numbers are not allowed");
+                None
+            }
+            value => value,
         }
-        tag
     }
 
     fn integer_literal(&mut self) -> Option<IntegerLiteral> {
@@ -1356,7 +1382,7 @@ impl Parser<'_> {
                     self.i += 1;
                     let mark = self.i;
                     match self.escape() {
-                        Some(c) => out.push_str(&c),
+                        Some(c) => out.push(c),
                         None => {
                             self.i = mark - 1;
                             break;
@@ -1379,26 +1405,43 @@ impl Parser<'_> {
     }
 
     /// `string_escape_sequence`, after its backslash.
-    fn escape(&mut self) -> Option<String> {
-        let at = self.i;
-        let c = self.peek();
-        let simple = match c {
-            Some('b') => Some("\u{8}"),
-            Some('s') => Some(" "),
-            Some('t') => Some("\t"),
-            Some('n') => Some("\n"),
-            Some('f') => Some("\u{c}"),
-            Some('r') => Some("\r"),
-            Some('\\') => Some("\\"),
-            Some('\'') => Some("'"),
-            Some('"') => Some("\""),
+    fn escape(&mut self) -> Option<char> {
+        let simple = match self.peek() {
+            Some('b') => Some('\u{8}'),
+            Some('s') => Some(' '),
+            Some('t') => Some('\t'),
+            Some('n') => Some('\n'),
+            Some('f') => Some('\u{c}'),
+            Some('r') => Some('\r'),
+            Some(c @ ('\\' | '\'' | '"')) => Some(c),
             _ => None,
         };
-        if let Some(s) = simple {
+        if simple.is_some() {
             self.i += 1;
-            return Some(s.to_string());
+            return simple;
         }
-        let size = match c {
+        let code = self.hex_escape()?;
+        if let Some(c) = char::from_u32(code) {
+            return Some(c);
+        }
+        // Java joins UTF-16 chunks. A high surrogate can pair with just
+        // the next escape, including an eight-digit escape for a low unit.
+        let end = self.i;
+        let rest = &self.s[end..];
+        if (0xD800..=0xDBFF).contains(&code) && (rest.starts_with("\\u") || rest.starts_with("\\U")) {
+            self.i += 1;
+            let low = self.hex_escape()?;
+            if (0xDC00..=0xDFFF).contains(&low) {
+                return char::decode_utf16([code as u16, low as u16]).next()?.ok();
+            }
+        }
+        self.store(end, format!("Invalid Unicode character value: U+{code:08X}"));
+        None
+    }
+
+    fn hex_escape(&mut self) -> Option<u32> {
+        let at = self.i;
+        let size = match self.peek() {
             Some('x') => 2,
             Some('u') => 4,
             Some('U') => 8,
@@ -1411,22 +1454,13 @@ impl Parser<'_> {
                 return None;
             }
         };
-        self.i += 1;
-        let start = self.i;
-        let hex: String = self.s[start..].chars().take(size).take_while(char::is_ascii_hexdigit).collect();
-        if hex.len() < size {
+        let start = at + 1;
+        let Some(hex) = self.s.get(start..start + size).filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit())) else {
             self.store(start, format!("Expected a character literal of length {size}"));
             return None;
-        }
-        self.i += size;
-        let code = u32::from_str_radix(&hex, 16).unwrap_or(u32::MAX);
-        match char::from_u32(code) {
-            Some(c) => Some(c.to_string()),
-            None => {
-                self.store(self.i, format!("Invalid Unicode character value: U+{code:08X}"));
-                None
-            }
-        }
+        };
+        self.i = start + size;
+        u32::from_str_radix(hex, 16).ok()
     }
 
     /// `Term.repeatedWithTrailingSeparator` over `element`.
@@ -1590,12 +1624,12 @@ impl Parser<'_> {
 }
 
 /// `UUID.fromString` and `UUIDUtil.uuidToIntArray`.
-fn uuid_ints(text: &str) -> Option<[i32; 4]> {
+pub(crate) fn uuid_ints(text: &str) -> Option<[i32; 4]> {
     let parts: Vec<&str> = text.split('-').collect();
     if parts.len() != 5 || parts.iter().any(|p| p.is_empty() || p.len() > 16) {
         return None;
     }
-    let n = |s: &str| u64::from_str_radix(s, 16).ok();
+    let n = |s: &str| i64::from_str_radix(s, 16).ok();
     let (a, b, c, d, e) = (n(parts[0])?, n(parts[1])?, n(parts[2])?, n(parts[3])?, n(parts[4])?);
     let most = (a << 32) | ((b & 0xFFFF) << 16) | (c & 0xFFFF);
     let least = ((d & 0xFFFF) << 48) | (e & 0xFFFF_FFFF_FFFF);
@@ -1647,6 +1681,30 @@ mod tests {
         assert_eq!(java_float(0.1), "0.1");
         assert_eq!(java_float(20.0), "20.0");
         assert_eq!(java_float(3.4028235e38), "3.4028235E38");
+        assert_eq!(java_float(f32::from_bits(1)), "1.4E-45");
+        assert_eq!(java_float(f32::from_bits(7)), "9.8E-45");
+        let halfway = f32::from_bits(0x4800_0008); // 131072.125
+        assert_eq!(java_float(halfway), "131072.12");
+        assert_eq!(java_float(-halfway), "-131072.12");
+    }
+
+    #[test]
+    fn command_numbers_use_javas_zero_but_saved_numbers_keep_their_sign() {
+        assert_eq!(parse("-1e-1000f"), Ok(Tag::Float(0.0)));
+        assert_eq!(parse("-0.0d"), Ok(Tag::Double(0.0)));
+        assert_eq!(parse_saved("-0.0f", MAX_DEPTH), Ok(Tag::Float(-0.0)));
+        assert_eq!(parse_saved("-0.0d", MAX_DEPTH), Ok(Tag::Double(-0.0)));
+    }
+
+    #[test]
+    fn emitted_position_motion_and_rotation_round_trip_even_at_negative_zero() {
+        let rotation = Tag::floats(&[90.0, -0.0]);
+        let motion = Tag::doubles([-0.0, 0.125, -0.25]);
+        assert_eq!(rotation, Tag::List(vec![Tag::Float(90.0), Tag::Float(0.0)]));
+        assert_eq!(motion, Tag::List(vec![Tag::Double(0.0), Tag::Double(0.125), Tag::Double(-0.25)]));
+        for tag in [motion, rotation] {
+            assert_eq!(parse(&tag.to_snbt()), Ok(tag));
+        }
     }
 
     #[test]
@@ -1688,6 +1746,53 @@ mod tests {
             ("uuid(\"f81d4fae-7dec-11d0-a765-00a0c91e6bf6\")", "[I;-132296786,2112623056,-1486552928,-920753162]"),
         ] {
             assert_eq!(round(text), out, "{text}");
+        }
+    }
+
+    #[test]
+    fn snbt_joins_adjacent_surrogate_escapes_in_strings_and_keys() {
+        // Java 26.4.1 SnbtGrammar joins the UTF-16 strings for adjacent escapes.
+        for (text, expected) in [
+            (r#""\uD83D\uDE00""#, "😀"),
+            (r"'\ud800\uDC00\uDBFF\udfff'", "\u{10000}\u{10FFFF}"),
+            (r"'\uD83D\U0000DE00\U0000D83D\uDE00'", "😀😀"),
+            (r"'\x41\u00e9\U0001F600\\uD83D\\uDE00'", "Aé😀\\uD83D\\uDE00"),
+        ] {
+            let tag = parse(text).unwrap();
+            assert_eq!(tag, Tag::string(expected));
+            assert_eq!(parse(&tag.to_snbt()).unwrap(), tag);
+        }
+        let text = r#"{'\uD83D\uDE00':"a\uD83D\uDE00b"} rest"#;
+        let (root, end) = parse_compound_prefix(text).unwrap();
+        assert_eq!(root.string("😀"), Some("a😀b"));
+        assert_eq!(&text[end..], " rest");
+        assert_eq!(parse_saved(&text[..end], 1).unwrap(), Tag::Compound(root));
+    }
+
+    #[test]
+    fn snbt_rejects_unpaired_surrogates_and_malformed_hex_escapes() {
+        for text in [
+            r"'\uD800'",
+            r"'\uDC00'",
+            r"'\uDC00\uD800'",
+            r"'\uD800\uD800'",
+            r"'\uD800\u0041'",
+            r"'\uD800\U0001DC00'",
+            r"'\uD800x\uDC00'",
+            r"'\uD800\\uDC00'",
+            r"'\uD800\uDC00\uDFFF'",
+            r"'\U00110000'",
+            r"'\u+012'",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+        let err = parse(r"'é\uD800x'").unwrap_err();
+        assert_eq!(err.at, r"'é\uD800".len());
+        assert_eq!(err.message, "Invalid Unicode character value: U+0000D800");
+        for text in [r"'\uD800\u123'", r"'\uD800\u123é'", r"'\uD800\u"] {
+            let err = parse(text).unwrap_err();
+            assert_eq!(err.at, r"'\uD800\u".len());
+            assert_eq!(err.message, "Expected a character literal of length 4");
         }
     }
 

@@ -4,7 +4,7 @@ use super::villager::Villager;
 use super::{Ctx, Entities, Mob, MobKind, MobWorld};
 use crate::{
     physics,
-    world::{block::Block, terrain::Dimension},
+    world::{block::Block, heightmap::Heightmap, terrain::Dimension},
 };
 use glam::{DVec3, IVec3};
 
@@ -192,12 +192,14 @@ fn spot<W: MobWorld + ?Sized>(
     for _ in 0..SPAWN_ATTEMPTS {
         let x = center.x.floor() as i32 + rng.next_int((range * 2) as u32) as i32 - range;
         let z = center.z.floor() as i32 + rng.next_int((range * 2) as u32) as i32 - range;
-        let Some(y) = world.surface(x, z) else {
+        // WanderingTraderSpawner.findSpawnPositionNear uses the trader's
+        // SpawnPlacements heightmap for both the merchant and its llamas.
+        let Some(y) = world.loaded_heightmap(Heightmap::MotionBlockingNoLeaves, x, z) else {
             continue;
         };
-        let pos = DVec3::new(x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5);
+        let pos = DVec3::new(x as f64 + 0.5, y as f64, z as f64 + 0.5);
         if world.loaded(pos.floor().as_ivec3())
-            && world.block(IVec3::new(x, y, z)).is_some_and(Block::is_opaque)
+            && world.block(IVec3::new(x, y - 1, z)).is_some_and(Block::is_opaque)
             && !physics::overlaps_solid(world, pos, kind.shape())
             && !physics::is_fluid_at(world, pos)
         {
@@ -445,6 +447,29 @@ mod tests {
         fn village_pois(&self, visit: &mut dyn FnMut(IVec3, Block)) {
             for &b in &self.0 {
                 visit(b, Block::BELL);
+            }
+        }
+    }
+
+    #[test]
+    fn trader_and_llama_spots_use_the_no_leaves_heightmap() {
+        let mut w = Grid::flat(1);
+        for (roof, y) in [
+            (Block::STONE, Some(7.0)),
+            (Block::GLASS, None),
+            (Block::LEAVES, Some(1.0)),
+            (Block::LEAVES.with_water(true), None),
+            (Block::TORCH, Some(1.0)),
+        ] {
+            // With range 1 these four columns cover every possible draw.
+            for x in -1..=0 {
+                for z in -1..=0 {
+                    w.set(IVec3::new(x, 6, z), roof);
+                }
+            }
+            for kind in [MobKind::WanderingTrader, MobKind::TraderLlama] {
+                let pos = spot(&w, DVec3::ZERO, 1, kind, &mut crate::entity::Rng::new(3));
+                assert_eq!(pos.map(|p| p.y), y, "{kind:?}, {roof:?}");
             }
         }
     }

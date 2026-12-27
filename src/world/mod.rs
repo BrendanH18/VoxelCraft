@@ -95,10 +95,12 @@ pub mod gen5_blocks;
 mod gen_cache;
 // v1.9 Track 1: the ice, snow brick and calcite building blocks.
 pub mod geode;
+mod growing_plant;
 pub(crate) mod growth;
 pub mod growth_states;
 pub mod hazards;
 pub mod heavy_core;
+pub mod heightmap;
 mod honey;
 pub mod ice_blocks;
 pub mod ice_calcite;
@@ -169,7 +171,7 @@ mod rule_tests;
 pub mod solid;
 #[cfg(test)]
 mod v12_track4_tests;
-pub use chunk_records::{FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
+pub use chunk_records::{BUBBLE_EDGES_KEY, FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
 pub use inhabited::INHABITED_KEY;
 pub mod kept;
 pub mod scaffolding;
@@ -241,6 +243,15 @@ fn mesh_offset(index: usize) -> IVec3 {
     IVec3::new(i % 3, i / 9, i / 3 % 3) - IVec3::ONE
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecordStatus {
+    Missing,
+    /// Unloading rewrites the record even if there's nothing left to keep.
+    Present,
+    /// Regenerated after an I/O error. Preserve unread edits until modified.
+    Unread,
+}
+
 pub struct ChunkSlot {
     pub data: Arc<ChunkData>,
     pub modified: bool,
@@ -267,9 +278,7 @@ pub struct ChunkSlot {
     /// v1.0 Track 3b: the blocks changed since the chunk's record last
     /// held them (or it has none), so a save writes them.
     unsaved: bool,
-    /// The chunk loaded from a region record, so unloading rewrites it
-    /// even when there is nothing left to keep.
-    has_record: bool,
+    record: RecordStatus,
 }
 
 impl ChunkSlot {
@@ -367,15 +376,7 @@ impl GeneratedChunk {
         } else {
             bubble::seeds(&data, pos * CHUNK_SIZE_I)
         };
-        let rolled = features
-            .iter()
-            .filter_map(|(p, feature)| {
-                let l = local_of(*p);
-                let block = data.get(l.x as usize, l.y as usize, l.z as usize);
-                let (name, seed) = spawner::chest_loot(generator, block, *p, feature)?;
-                (seed != 0).then(|| (*p, loot::RolledChest::roll(generator, name, seed, *p)))
-            })
-            .collect();
+        let rolled = Self::roll_chests(generator, &data, &features);
         let block_ticks =
             if generator.shape == terrain::Dimension::Overworld && generator.generation >= terrain::Generation::V7 {
                 eyeblossom::generated(&data, pos)
@@ -386,13 +387,35 @@ impl GeneratedChunk {
         data.replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
         Self { data: Arc::new(data), features, fluid_ticks, bubble_seeds, rolled, block_ticks }
     }
+
+    fn roll_chests(
+        generator: &Generator,
+        data: &ChunkData,
+        features: &[(IVec3, fortress::Feature)],
+    ) -> Vec<(IVec3, loot::RolledChest)> {
+        let mut seen = FxHashSet::default();
+        features
+            .iter()
+            .filter_map(|&(p, feature)| {
+                let l = local_of(p);
+                let block = data.get(l.x as usize, l.y as usize, l.z as usize);
+                let (name, seed) = spawner::chest_loot(generator, block, p, &feature)?;
+                // Registration takes the first chest at each position, even
+                // when it needs the level. A later roll cannot fill its slot.
+                if features.len() > 1 && !seen.insert(p) {
+                    return None;
+                }
+                Some((p, loot::RolledChest::for_worker(generator, name, seed, p)?))
+            })
+            .collect()
+    }
 }
 
-/// Per chunk-column state: skylight heightmap and how many of its chunks
-/// are loaded.
+/// Per chunk-column state, including separate skylight and weather heights.
 struct Column {
     /// Shared copy-on-write, so mesh jobs can snapshot it by reference.
     heights: Arc<[i16; CHUNK_SIZE * CHUNK_SIZE]>,
+    weather: precipitation::WeatherHeights,
     loaded: i32,
     /// v1.2 Track 9: each column's biome colour id
     /// ([`biome_tint`]), once a worker has worked them out.
@@ -413,6 +436,39 @@ pub struct BlockHit {
     pub cell: IVec3,
     pub normal: IVec3,
     pub point: DVec3,
+}
+
+/// One outline pick and the limit it sets on entity rays from the same eye.
+#[derive(Clone, Copy, Debug)]
+pub struct Crosshair {
+    pub block: Option<BlockHit>,
+    pub entity_reach: f64,
+    /// A fence knot is targeted through the outline of its fence,
+    /// but uses entity reach even when it exceeds block reach.
+    pub(crate) knot_cell: Option<IVec3>,
+}
+
+#[derive(Clone, Copy)]
+enum RaycastMode {
+    /// A geometric query, including the mod SDK. A ray starting inside
+    /// a shape has distance zero and no entry face.
+    Outline,
+    /// Player pick, optionally holding a block with a full outline.
+    Player(Option<Block>),
+    Sources,
+    Fluids,
+}
+
+impl RaycastMode {
+    fn hits(self, b: Block) -> bool {
+        b.is_targetable()
+            || match self {
+                Self::Outline => false,
+                Self::Player(held) => held == Some(Block::LIGHT) && b.is_light(),
+                Self::Sources => b == Block::WATER || b == Block::LAVA || b.is_waterlogged() || bubble::is_column(b),
+                Self::Fluids => b.is_fluid() || b.is_waterlogged() || bubble::is_column(b),
+            }
+    }
 }
 
 /// A wall walk already owns its downward notifications. All other
@@ -787,8 +843,8 @@ pub struct World {
     /// v1.0 Track 5: Soul Speed's `particle.soul_escape` (where, pitch),
     /// for the client to play.
     pub soul_sounds: Vec<(DVec3, f32)>,
-    /// Freshly placed carved pumpkins and jack o'lanterns, checked for golem patterns by the game.
-    pub golem_heads: Vec<IVec3>,
+    /// Completed builds, in placement order. Only adding the mobs needs the entity pass.
+    pub(crate) golem_summons: Vec<crate::entity::golem::Summon>,
     /// v0.16 Track C: freshly placed wither skeleton skulls, checked for
     /// the Wither's pattern by the game (`WitherSkullBlock.setPlacedBy`).
     pub wither_skulls: Vec<IVec3>,
@@ -822,8 +878,7 @@ pub struct World {
     pub hatched_tadpoles: Vec<(IVec3, u8)>,
     /// Sniffer eggs that cracked (false) or hatched (true); entities spawn and play them.
     pub sniffer_egg_events: Vec<(IVec3, bool)>,
-    /// Dried ghasts that hatched: where, and the ghastling's yaw; entities
-    /// spawn and play them.
+    /// Dried ghasts that hatched. Entities spawn the baby at this cell and yaw.
     pub dried_ghast_events: Vec<(IVec3, f32)>,
     /// v0.16 Track A: chorus flowers that grew or died; the game plays them.
     pub chorus_events: Vec<end_blocks::ChorusEvent>,
@@ -868,6 +923,10 @@ pub struct World {
     /// `raining`: the faded level, which `BEES_STAY_IN_HIVE`'s weather layer
     /// reads ([`World::bees_stay_for_rain`]).
     pub rain_level: f32,
+    /// Transient clock and faded storm strength for pack rolls. Like
+    /// `rain_level`, the host supplies these from the level simulation.
+    pub loot_day_time: Option<i64>,
+    pub thunder_level: f32,
     mesh_uploads: Vec<(IVec3, MeshData)>,
     mesh_removals: Vec<IVec3>,
 }
@@ -1233,7 +1292,7 @@ impl World {
                 sky_light: None,
                 ticking: Default::default(),
                 unsaved: false,
-                has_record: false,
+                record: RecordStatus::Missing,
             },
         );
         let key = column_of(pos);
@@ -1241,6 +1300,7 @@ impl World {
             self.workers.submit(Job::Foliage(key));
             Column {
                 heights: Arc::new([NO_HEIGHT; CHUNK_SIZE * CHUNK_SIZE]),
+                weather: Default::default(),
                 loaded: 0,
                 tints: None,
                 snow: None,
@@ -1248,7 +1308,9 @@ impl World {
                 sky_lit: false,
             }
         });
-        if !existed {
+        if existed {
+            col.weather = Default::default();
+        } else {
             col.loaded += 1;
             self.columns_changed = next_revision();
         }
@@ -1419,7 +1481,7 @@ impl World {
             event_sounds: Vec::new(),
             lock_sounds: Vec::new(),
             soul_sounds: Vec::new(),
-            golem_heads: Vec::new(),
+            golem_summons: Vec::new(),
             wither_skulls: Vec::new(),
             beacons: Default::default(),
             beacon_events: Vec::new(),
@@ -1456,6 +1518,8 @@ impl World {
             bell_shakes: Default::default(),
             raining: false,
             rain_level: 0.0,
+            loot_day_time: None,
+            thunder_level: 0.0,
             mesh_uploads: Vec::new(),
             mesh_removals: Vec::new(),
         }
@@ -2002,16 +2066,17 @@ impl World {
 
     /// Whether rain (not snow) is falling on cell `p` right now.
     pub fn rains_on(&self, p: IVec3) -> bool {
-        // Match the weather renderer: dry biomes stay clear, and cold
-        // biomes and high ground get snow.
-        self.raining
-            && self.generator.dimension.can_have_weather()
-            && self.sky_exposed(p)
+        // Java 26.4.1 Level.precipitationAt checks both canSeeSky and
+        // MOTION_BLOCKING. Glass passes skylight but stops precipitation.
+        if !self.raining || !self.generator.dimension.can_have_weather() || !self.sky_exposed(p) {
+            return false;
+        }
+        let ground = self.weather_surface(p.x, p.z);
+        p.y >= ground.map_or(self.min_y(), |h| h + 1)
             && self.snow_line_at(p.x, p.z).is_some_and(|line| {
-                // Like the weather sheets: snow or rain by the column's ground.
-                // Unknown ground (a partly loaded column): judge by the cell.
-                let ground = self.surface_height(p.x, p.z).unwrap_or(p.y);
-                line != i16::MAX && ground < line as i32
+                // Match the sheets' ground temperature. With no known
+                // ground (empty or partly loaded column), use the cell.
+                line != i16::MAX && ground.unwrap_or(p.y) < i32::from(line)
             })
     }
 
@@ -2175,6 +2240,14 @@ impl World {
         changed
     }
 
+    /// When the blocks will first go to disk, keep the generation state
+    /// that can't be inferred from the saved blocks alone.
+    fn first_chunk_edit(&mut self, cpos: IVec3) -> &mut ChunkSlot {
+        self.keep_generated_fires_idle(cpos);
+        self.remember_bubble_edges(cpos);
+        self.chunks.get_mut(&cpos).unwrap()
+    }
+
     fn edit_exact_inner(&mut self, p: IVec3, block: Block, sync: bool, walls: WallUpdates, flags: u16) -> bool {
         if !self.contains_y(p.y) {
             return false;
@@ -2198,9 +2271,11 @@ impl World {
         // the save and the memory it holds grew with the distance travelled.
         // Java's `LevelChunk.setBlockState` changes nothing in that case.
         if old != block {
+            let slot = if !slot.modified && !self.remote { self.first_chunk_edit(cpos) } else { slot };
             slot.set_block(l.x as usize, l.y as usize, l.z as usize, block);
             slot.modified = true;
             slot.unsaved = true;
+            self.forget_bubble_seed(p, l);
             self.mods.block_changed(self.generator.dimension, p, old, block);
             // A fire age edit can start a timer or change the exact state
             // of an intentionally idle fire, even when its mesh is unchanged.
@@ -2259,9 +2334,6 @@ impl World {
         self.track_village_poi(p, block);
         if on_place && composter::level(block) == Some(7) {
             self.schedule_redstone(p, 20, 0);
-        }
-        if on_place && pumpkin_blocks::is_head(block) {
-            self.golem_heads.push(p);
         }
         if on_place && old != block && skulls::is_wither_skull(block) && !skulls::is_wither_skull(old) {
             self.wither_skulls.push(p);
@@ -2390,19 +2462,7 @@ impl World {
         if !self.column_loaded(x, z) {
             return None;
         }
-        let l = local_of(IVec3::new(x, 0, z));
-        for cy in self.generator.dimension.chunk_rows().rev() {
-            let slot = self.chunks.get(&IVec3::new(x >> chunk::CHUNK_BITS, cy, z >> chunk::CHUNK_BITS))?;
-            if slot.data.uniform() == Some(Block::AIR) {
-                continue;
-            }
-            for ly in (0..CHUNK_SIZE).rev() {
-                if slot.data.get(l.x as usize, ly, l.z as usize) != Block::AIR {
-                    return Some(cy * CHUNK_SIZE_I + ly as i32);
-                }
-            }
-        }
-        None
+        self.top_matching(x, z, |b| b != Block::AIR)
     }
 
     /// Whether [`World::world_surface_height`] is `Some`: the column is
@@ -2425,13 +2485,14 @@ impl World {
 
     /// Updates the heightmap for an edited block; returns (old, new) heights.
     fn update_height(&mut self, p: IVec3, block: Block) -> (i32, i32) {
-        if !self.generator.dimension.has_skylight() {
-            return (p.y, p.y);
-        }
         let key = column_of(chunk_of(p));
         let l = local_of(p);
         let i = (l.x + l.z * CHUNK_SIZE_I) as usize;
-        let Some(col) = self.columns.get(&key) else { return (p.y, p.y) };
+        let Some(col) = self.columns.get_mut(&key) else { return (p.y, p.y) };
+        col.weather.update(i, p.y, block);
+        if !self.generator.dimension.has_skylight() {
+            return (p.y, p.y);
+        }
         let old = col.heights[i] as i32;
         let stop = block.sky_stop_height(p.y).unwrap_or(NO_HEIGHT as i32);
         let new = if stop > old {
@@ -2797,14 +2858,9 @@ impl World {
         if let Some(data) = self.saved.remove(&pos) {
             self.insert_chunk(pos, data, true);
         } else {
-            let record = self.regions.as_ref().and_then(|store| store.reader().read(pos));
-            match record {
-                Some(record) if record.blocks.is_some() => self.insert_record(pos, record, InstallLight::Now),
-                record => {
-                    let chunk = GeneratedChunk::new(&self.generator, pos, self.generator.generate(pos));
-                    self.insert_generated(pos, chunk, record, InstallLight::Now);
-                }
-            }
+            let reader = self.regions.as_ref().map(|store| store.reader());
+            let chunk = LoadedChunk::new(&self.generator, reader.as_ref(), pos);
+            self.install_loaded_chunk(chunk, InstallLight::Now);
         }
         self.chunks.contains_key(&pos)
     }
@@ -2896,6 +2952,7 @@ impl World {
             workers.submit(Job::Foliage(column_of(pos)));
             Column {
                 heights: Arc::new([NO_HEIGHT; CHUNK_SIZE * CHUNK_SIZE]),
+                weather: Default::default(),
                 loaded: 0,
                 tints: None,
                 snow: None,
@@ -2928,13 +2985,15 @@ impl World {
                 // Blocks that came from `chunks.bin` (not a record) are
                 // written to one at the next save.
                 unsaved: modified && record.is_none(),
-                has_record: record.is_some(),
+                record: if record.is_some() { RecordStatus::Present } else { RecordStatus::Missing },
             },
         );
         if let Some(record) = record {
             self.restore_record(pos, record);
         }
-        if let Some((features, rolled)) = generated {
+        if let Some((features, mut rolled)) = generated {
+            // A pack reload can change a table while the chunk is in flight.
+            rolled.retain(|(_, chest)| chest.is_current());
             self.register_features(&data, features, rolled);
             self.register_return_gateways(pos, &data);
         }
@@ -2961,6 +3020,7 @@ impl World {
             self.falling.extend(blocks);
         }
         self.load_fluids(pos);
+        self.seed_bubble_edges(pos);
         if self.in_mesh_range(pos) {
             self.dirty.insert(pos);
         }
@@ -3028,6 +3088,7 @@ impl World {
         }
         if let Some(col) = self.columns.get_mut(&column_of(pos)) {
             col.loaded -= 1;
+            col.weather = Default::default();
             if col.loaded <= 0 {
                 self.columns.remove(&column_of(pos));
             }
@@ -3208,11 +3269,26 @@ impl World {
         self.mesh_queue.full = self.mesh_in_flight >= cap;
     }
 
+    /// Synchronous and worker reads have identical save ownership rules.
+    fn install_loaded_chunk(&mut self, chunk: LoadedChunk, light: InstallLight) {
+        let LoadedChunk { pos, blocks, record } = chunk;
+        let unread = record.is_err();
+        match (blocks, record.ok().flatten()) {
+            (Some(chunk), record) => self.insert_generated(pos, *chunk, record.map(|r| *r), light),
+            (None, Some(record)) => self.insert_record(pos, *record, light),
+            (None, None) => unreachable!("a missing record always generates blocks"),
+        }
+        if unread {
+            self.chunks.get_mut(&pos).unwrap().record = RecordStatus::Unread;
+        }
+    }
+
     /// Installs the chunks a worker made of one column, with the light it
     /// found for them.
     fn install_column(&mut self, chunks: Vec<LoadedChunk>, light: Option<Box<column_light::ColumnLight>>) {
         let mut installed = Vec::with_capacity(chunks.len());
-        for LoadedChunk { pos, blocks, record } in chunks {
+        for chunk in chunks {
+            let pos = chunk.pos;
             self.gen_in_flight.remove(&pos);
             let overtaken = self.overtaken.remove(&pos);
             if !self.in_keep_range(pos) || self.chunks.contains_key(&pos) {
@@ -3222,12 +3298,7 @@ impl World {
                 self.load_chunk_now(pos);
                 continue;
             }
-            let later = InstallLight::Later(light.as_deref());
-            match (blocks, record) {
-                (Some(chunk), record) => self.insert_generated(pos, *chunk, record.map(|r| *r), later),
-                (None, Some(record)) => self.insert_record(pos, *record, later),
-                (None, None) => continue,
-            }
+            self.install_loaded_chunk(chunk, InstallLight::Later(light.as_deref()));
             installed.push(pos);
         }
         if let Some(&pos) = installed.first() {
@@ -3281,20 +3352,56 @@ impl World {
         self.raycast_hit(origin, dir, max_dist).map(|h| (h.cell, h.normal))
     }
 
-    /// Like [`World::raycast`], with the exact point where the ray meets the
-    /// block's outline (Java's `BlockHitResult.getLocation`).
+    /// Like [`World::raycast`], with the exact point where the ray meets
+    /// the outline. A ray inside a shape starts at the hit point.
     pub fn raycast_hit(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, None)
+        self.raycast_by(origin, dir, max_dist, RaycastMode::Outline).map(|(h, _)| h)
     }
 
     /// `ScaffoldingBlock.getShape` is a full cube while holding scaffolding.
     pub fn raycast_scaffolding(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, Some(scaffolding::SCAFFOLDING))
+        self.raycast_outline(origin, dir, max_dist, Some(scaffolding::SCAFFOLDING)).map(|(h, _)| h)
     }
 
     /// `LightBlock.getShape` has an outline only for a player holding light.
     pub fn raycast_light(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_by(origin, dir, max_dist, |b| b.is_light() || b.is_targetable(), false, Some(Block::LIGHT))
+        self.raycast_outline(origin, dir, max_dist, Some(Block::LIGHT)).map(|(h, _)| h)
+    }
+
+    /// Keep the outline intersection in the same units as entity rays. A
+    /// round trip through world coordinates can turn an exact tie into a hit.
+    pub(crate) fn raycast_outline(
+        &self,
+        origin: DVec3,
+        dir: DVec3,
+        max_dist: f64,
+        full_outline: Option<Block>,
+    ) -> Option<(BlockHit, f64)> {
+        self.raycast_by(origin, dir, max_dist, RaycastMode::Player(full_outline))
+    }
+
+    /// Java 26.4.1 `LocalPlayer.pick` looks as far as the longer range.
+    /// Even a block too far to use can hide a more distant entity.
+    pub(crate) fn crosshair(
+        &self,
+        eye: DVec3,
+        dir: DVec3,
+        block: f64,
+        entity: f64,
+        full_outline: Option<Block>,
+    ) -> Crosshair {
+        let hit = self.raycast_outline(eye, dir, block.max(entity), full_outline);
+        Crosshair {
+            block: hit.filter(|&(_, t)| t <= block).map(|(h, _)| h),
+            knot_cell: hit.filter(|&(_, t)| t <= entity).map(|(h, _)| h.cell),
+            // Entity ray helpers accept their upper bound. Java requires
+            // strictly nearer than both the block and the entity range.
+            entity_reach: hit.map_or(entity, |(_, t)| t.min(entity)).next_down(),
+        }
+    }
+
+    pub(crate) fn entity_pick_reach(&self, eye: DVec3, dir: DVec3, reach: f64) -> f64 {
+        self.crosshair(eye, dir, reach, reach, None).entity_reach
     }
 
     /// The selection outline of the block at `p`: min and max corners
@@ -3362,39 +3469,20 @@ impl World {
     /// including the water a waterlogged block holds (Java's
     /// `ClipContext.Fluid.SOURCE_ONLY`, for buckets and bottles).
     pub fn raycast_sources(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<(IVec3, IVec3)> {
-        self.raycast_by(
-            origin,
-            dir,
-            max_dist,
-            |b| {
-                b.is_targetable() || b == Block::WATER || b == Block::LAVA || b.is_waterlogged() || bubble::is_column(b)
-            },
-            true,
-            None,
-        )
-        .map(|h| (h.cell, h.normal))
+        self.raycast_by(origin, dir, max_dist, RaycastMode::Sources).map(|(h, _)| (h.cell, h.normal))
     }
 
     /// v1.13 Track 6: [`Self::raycast_hit`], stopped by any fluid too
     /// (`ClipContext.Fluid.ANY`).
     pub fn raycast_fluids(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        let hits = |b: Block| b.is_targetable() || b.is_fluid() || b.is_waterlogged() || bubble::is_column(b);
-        self.raycast_by(origin, dir, max_dist, hits, true, None)
+        self.raycast_by(origin, dir, max_dist, RaycastMode::Fluids).map(|(h, _)| h)
     }
 
-    /// DDA traversal stopping at the first cell `hits` accepts whose shape
-    /// the ray meets. With `sources`, a waterlogged cell is also met by its
+    /// DDA traversal stopping at the first accepted cell whose shape
+    /// the ray meets. In fluid modes, a waterlogged cell is also met by its
     /// water's surface (`FlowingFluid.getShape`: a full cell under more
     /// water, else as high as a source).
-    fn raycast_by(
-        &self,
-        origin: DVec3,
-        dir: DVec3,
-        max_dist: f64,
-        hits: impl Fn(Block) -> bool,
-        sources: bool,
-        full_outline: Option<Block>,
-    ) -> Option<BlockHit> {
+    fn raycast_by(&self, origin: DVec3, dir: DVec3, max_dist: f64, mode: RaycastMode) -> Option<(BlockHit, f64)> {
         if !origin.is_finite() || !dir.is_finite() || !max_dist.is_finite() || max_dist < 0.0 || dir == DVec3::ZERO {
             return None;
         }
@@ -3425,15 +3513,33 @@ impl World {
         let mut t = 0.0;
         while t <= max_dist {
             if let Some(b) = self.get_block(cell)
-                && hits(b)
+                && mode.hits(b)
                 && cell.y >= self.min_y()
             {
-                let mut intersection = if full_outline.is_some_and(|held| b.base() == held) {
-                    crate::physics::ray_aabb_face(origin, dir, cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE)
-                } else {
-                    crate::physics::ray_shape(self, cell, origin, dir)
+                let clip = |from| {
+                    if matches!(mode, RaycastMode::Player(Some(held)) if b.base() == held) {
+                        crate::physics::ray_aabb_face(from, dir, cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE)
+                    } else {
+                        crate::physics::ray_shape(self, cell, from, dir)
+                    }
                 };
-                if sources && b.is_waterlogged() {
+                let mut intersection = clip(origin);
+                // VoxelShape.clip tests a point 0.001 along the segment.
+                // An entity enclosing the eye wins over this inside hit.
+                // A ray leaving the shape before the probe can hit a later
+                // part of the same outline, or pass through to the next cell.
+                let probe = max_dist * 0.001;
+                if matches!(mode, RaycastMode::Player(_))
+                    && let Some((hit, _)) = intersection
+                    && hit <= probe
+                {
+                    match clip(origin + dir * probe) {
+                        Some((0.0, _)) => intersection = Some((probe, crate::physics::inside_hit_face(dir))),
+                        later if hit == 0.0 => intersection = later.map(|(t, face)| (probe + t, face)),
+                        _ => {}
+                    }
+                }
+                if matches!(mode, RaycastMode::Sources | RaycastMode::Fluids) && b.is_waterlogged() {
                     let full = self.get_block(cell + IVec3::Y).is_some_and(Block::holds_water);
                     let top = if full { 1.0 } else { 1.0 - Block::WATER.fluid_drop() as f64 / 16.0 };
                     let lo = cell.as_dvec3();
@@ -3447,7 +3553,7 @@ impl World {
                     && hit <= max_dist
                 {
                     let normal = if face == IVec3::ZERO { normal } else { face };
-                    return Some(BlockHit { cell, normal, point: origin + dir * hit });
+                    return Some((BlockHit { cell, normal, point: origin + dir * hit }, hit));
                 }
             }
             if t_max.x < t_max.y && t_max.x < t_max.z {

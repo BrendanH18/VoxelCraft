@@ -103,7 +103,7 @@ pub(super) fn held(
 ) {
     let Some(stack) = held_stack(m) else { return };
     if stack.item.as_potion().is_none() {
-        villager_outfit::crossed_arms_item(out, stack, &posed[ARMS], origin, body, scale, light);
+        villager_outfit::crossed_arms_item(out, m, stack, &posed[ARMS], (origin, body, scale), light);
         return;
     }
     let hand = java_frame(&posed[NOSE], origin, body, scale)
@@ -112,7 +112,7 @@ pub(super) fn held(
         * Mat4::from_rotation_x(140f32.to_radians())
         * Mat4::from_rotation_z(10f32.to_radians())
         * Mat4::from_rotation_x(PI);
-    villager_outfit::ground_item(out, stack, hand, light);
+    villager_outfit::ground_item(out, m, stack, hand, light);
 }
 
 // ------------------------------------------------------------------- art
@@ -433,6 +433,7 @@ mod tests {
         let out = mesh(&m);
         let [bottle] = out.held_items() else { panic!("one bottle") };
         assert_eq!(bottle.stack.item.as_potion(), Potion::from_id("healing"));
+        assert_eq!(bottle.view.entity, Some("witch"));
         let mid = held_at(bottle, Vec3::splat(0.5));
         assert!(mid.x > 3.5 && mid.z.abs() < 2.0 && (16.0..28.0).contains(&mid.y), "{mid}");
         m.show_witch_potion(None);

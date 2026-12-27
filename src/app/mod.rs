@@ -370,9 +370,6 @@ struct Game {
     /// owner or the pearl is out of this level, saved with each owner's
     /// player data.
     owned_pearls: voxelcraft::entity::saved_projectiles::OwnedPearls,
-    /// v1.0 second gap round R8b: ticks into the elder guardian's curse
-    /// before the host's eyes (`ElderGuardianParticle`), while it shows.
-    elder_curse: Option<u32>,
     /// Shared spawn changed by `/setworldspawn`. A missing level falls back
     /// to the Overworld without overwriting the saved pack key.
     world_spawn: glam::IVec3,
@@ -1777,9 +1774,19 @@ impl Game {
     }
 
     fn select(&mut self, slot: usize) {
+        Self::select_hotbar(&mut self.body.actions, &mut self.session, slot);
+    }
+
+    fn select_hotbar(actions: &mut actions::Actions, session: &mut voxelcraft::session::PlayerSession, slot: usize) {
         // Mining progress follows the held item (Java `sameDestroyTarget`), not the slot.
-        if self.body.actions.select(slot) {
-            self.session.cancel_consumption();
+        if !actions.select(slot) {
+            return;
+        }
+        // Java 26.4.1 handleSetCarriedItem stops only a main-hand use.
+        if session.consuming_offhand() {
+            actions.eat_timer = f64::from(session.consumption_progress()) * EAT_TIME;
+        } else {
+            session.cancel_consumption();
         }
     }
 
@@ -1836,30 +1843,15 @@ impl Game {
             crate::enchant::protect(a, &inv.armor, cause)
         });
         let wear = if worn { landed } else { 0.0 };
+        if landed > 0.0 {
+            self.session.hurt_sound(cause, &mut self.mobs.entities);
+        }
         if taken > 0.0 {
             // A stronger hit inside the immunity window keeps the hurt direction, as Java skips it.
             if self.session.vitals.last_hit_fresh() {
                 self.session.player.animation.hurt_direction = 0.0;
             }
             self.session.sleeping = None;
-            // `Player.getHurtSound` by damage type (R16: the drowning, fire,
-            // freezing and berry bush cries have their own events).
-            use voxelcraft::event_cues::Cue as C;
-            use voxelcraft::simulation::damage::DamageType as T;
-            let own = match cause.kind {
-                T::OnFire => Some(C::PlayerHurtOnFire),
-                T::Drown => Some(C::PlayerHurtDrown),
-                T::SweetBerryBush => Some(C::PlayerHurtSweetBerryBush),
-                T::Freeze => Some(C::PlayerHurtFreeze),
-                _ => None,
-            };
-            // R16b: `LivingEntity.hurtServer`: a lethal hit plays no hurt
-            // cry; the death sound (or the totem) follows below.
-            match own {
-                _ if self.session.vitals.is_dead() => {}
-                Some(cue) => self.audio.play_event(cue, None, None),
-                None => self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05)),
-            }
         }
         let saved =
             taken > 0.0 && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected);
@@ -1910,7 +1902,6 @@ impl Game {
             self.session.expect_hit(cause);
             let hit = self.session.shield_intercept_by(slot, amount, toward, disables);
             if hit.blocked {
-                self.session.report_blocked(cause);
                 self.session.shield_sounds(hit, &mut self.mobs.entities);
                 if hit.broke {
                     self.show_popup("Shield broke");
@@ -1934,9 +1925,9 @@ impl Game {
     ) -> f32 {
         let cause = cause.into();
         let (wear, taken) = self.hurt_player(amount, cause, true);
-        // `hurtArmor` wears by what landed (a stronger hit's excess); fire
-        // spares netherite (v1.0 second gap round R3).
-        if taken > 0.0 && wear > 0.0 && self.session.mode.is_survival() {
+        // `hurtArmor` uses the landed amount (a stronger hit's excess)
+        // before Resistance, even when that effect prevents all damage.
+        if wear > 0.0 && self.session.mode.is_survival() {
             for item in self.session.inventory.wear_armor_by(wear, cause.kind) {
                 self.show_popup(&format!("{} broke", capitalize(item.name())));
                 self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
@@ -2098,6 +2089,8 @@ impl Game {
                     self.show_popup(dimension::NO_RESPAWN_BLOCK);
                 }
                 self.session.respawn(at, yaw, keep_inventory);
+                self.sync_listeners();
+                self.local_respawn_sound(&lan::PlayerRef::Host);
                 self.grab_after_respawn();
                 return;
             }
@@ -2675,12 +2668,7 @@ impl Game {
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
             }
-            // `LecternBlock.placeBook`: `BOOK_PUT`, `BLOCKS`, 1, 1 (R16).
-            Used::LecternBook { cell } => {
-                self.resolve_book_use(None, used);
-                let at = cell.as_dvec3() + DVec3::splat(0.5);
-                self.audio.play_event(voxelcraft::event_cues::Cue::BookPut, Some(at), None);
-            }
+            Used::LecternBook { .. } => self.resolve_book_use(None, used),
             Used::Utility { cell, effect } => self.present_utility(cell, effect),
             _ => {}
         }
@@ -2707,13 +2695,7 @@ impl Game {
 
     fn pick_block(&mut self) {
         if self.lan.client.is_some() {
-            // The client's selected slot is authoritative in every input update,
-            // so apply a hotbar pick here; the host still performs swaps and
-            // Creative stacks for "pick".
-            if let Some(i) = self.session.pick_hotbar_slot(&self.world) {
-                self.select(i);
-            }
-            self.lan_command("pick");
+            self.lan_pick_block();
             return;
         }
         use voxelcraft::session::interact::Pick;
@@ -3165,7 +3147,13 @@ impl Game {
         if self.lan.client.is_some() {
             self.body.left_held = pressed;
             self.lan_button_edge(true, pressed);
-            if pressed && !spectates {
+            // Keep sending edges for host authority, but don't predict
+            // a jab animation over the charge the host has shown us.
+            let charging = self
+                .session
+                .using(self.body.actions.selected)
+                .is_some_and(|u| u.animation == voxelcraft::content::item_use::UseAnimation::Spear);
+            if pressed && !spectates && !charging {
                 self.hand.swing();
             }
             return;
@@ -3206,11 +3194,16 @@ impl Game {
         if self.lan.client.is_some() {
             self.body.right_held = pressed;
             self.lan_button_edge(false, pressed);
-            // v1.14 Track 7: an item that is held up is used without a
-            // swing; the host's state shows it in use a moment later.
+            // A held or refused use swings no arm. The host's state
+            // shows what was used a moment later.
             let (slot, sneaking) = (self.body.actions.selected, self.sneak_building());
-            if pressed && !self.session.held_up_by_use(slot, &self.world, sneaking) {
-                self.hand.swing();
+            if pressed {
+                use voxelcraft::session::hands::Hand;
+                match self.session.use_swing_hand(slot, &self.world, sneaking) {
+                    Some(Hand::Main) => self.hand.swing(),
+                    Some(Hand::Off) => self.hand.swing_off(),
+                    None => {}
+                }
             }
             return;
         }
@@ -3270,7 +3263,7 @@ impl Game {
         let sprinting = self.sprinting_for_attack();
         let others = self.agents.positions();
         let cover = self.interaction_cover(&self.session, self.body.actions.selected);
-        let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
+        let (result, mut requests, spear) = self.mobs.entities.with_interaction_cover(cover, |entities| {
             let mut actor = hands::Actor {
                 session: &mut self.session,
                 body: &mut self.body,
@@ -3282,11 +3275,15 @@ impl Game {
                 sneaking,
                 sprinting,
                 others: &others,
+                spear: None,
                 requests: Vec::new(),
             };
             let result = f(&mut actor);
-            (result, actor.requests)
+            (result, actor.requests, actor.spear)
         });
+        if let Some(spear) = spear {
+            requests.extend(self.finish_spear(&lan::PlayerRef::Host, spear));
+        }
         if self.session.has_sign_click() {
             self.run_sign_click(None, false);
         }
@@ -3295,8 +3292,6 @@ impl Game {
                 // The host's sprint follows the held key, which Java's client also re-engages.
                 hands::Request::StopSprint => {}
                 hands::Request::Smash(smash) => self.smash_players(crate::entity::PlayerId::HOST, &smash),
-                hands::Request::Stab(reach) => self.stab_players(crate::entity::PlayerId::HOST, &reach),
-                hands::Request::Charge(reach) => self.charge_players(&lan::PlayerRef::Host, &reach),
                 hands::Request::Popup(text) | hands::Request::Overlay(text) => self.show_popup(&text),
                 hands::Request::ActionBar(text) => self.view.bar.show(voxelcraft::text::Text::plain(text)),
                 hands::Request::Open(used) => self.present_use(used),
@@ -3484,17 +3479,8 @@ impl Game {
         // v1.0 Track 9: `Camera.alignWithEntity`: the eased eye height and
         // the rider's camera distance.
         let eye = eye + glam::DVec3::Y * self.session.player.camera_eye_offset(alpha as f32);
-        let distance =
-            self.mobs.entities.camera_distance(self.session.player.vehicle, self.session.third_person_distance());
-        let (camera, forward) =
-            match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
-                // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.
-                Some((lift, forward)) => (eye + lift, forward),
-                None => {
-                    let look = self.capture_look(self.view_look(&self.session, alpha as f32), elapsed);
-                    self.camera.view_at(&self.world, eye, look, distance)
-                }
-            };
+        let look = self.capture_look(self.view_look(&self.session, alpha as f32), elapsed);
+        let (camera, forward) = self.camera_pose(&self.session, self.camera, eye, look);
         self.show_scripted();
         // v1.0 second gap round R5: the off-hand's stack and draw; v1.14
         // Track 7: whatever either hand uses.
@@ -3609,12 +3595,12 @@ impl Game {
         );
         let scoping = self.session.view_scoping(self.body.actions.selected);
         crate::entity::model::build_beacon_beams(&self.world, camera, scoping, scene.time, draw, verts);
-        crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
+        crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, frozen, draw, verts);
         // R15d (AUT-04c): `LecternRenderer`'s book.
         crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
         self.mobs.table_books.build(&self.world, camera, draw, frozen, verts);
         crate::entity::model::build_spawner_displays(&self.world, camera, frozen, draw, verts);
-        if let Some(age) = self.elder_curse {
+        if let Some(age) = self.view.elder_curse_age(self.client_ticks) {
             crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
         }
         // `extractVisibleEntities`: not while the view is another entity's.
@@ -3729,22 +3715,7 @@ impl Game {
             look: Default::default(),
             entity_shadows: self.settings.entity_shadows,
             time: scene.time,
-            // v1.1 Track 5: `GameRenderer.shouldRenderBlockOutline`: an
-            // Adventure player sees the outline only on a block the main
-            // hand may break or be used on.
-            highlight: self
-                .target()
-                .filter(|_| self.mob_target().is_none())
-                // v1.14 Track 9: a spectator only on one it can look into.
-                .filter(|_| self.session.mode != GameMode::Spectator || self.spectator_outline(&self.session, None))
-                .filter(|&(p, _)| {
-                    let hand = self.session.inventory.get(self.body.actions.selected);
-                    self.session.mode != GameMode::Adventure
-                        || (hand.is_some()
-                            && (self.session.may_break_block_at(&self.world, p, hand)
-                                || self.session.may_use_item_on_at(hand, &self.world, p)))
-                })
-                .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p)),
+            highlight: self.block_outline(None),
             cracks: self.cracks_seen_from(eye),
             block_models: {
                 let mut models = self.block_models(frozen, camera, dial, &draw, through);
@@ -3959,9 +3930,10 @@ impl Game {
         let packed = voxelcraft::resource_pack::models::installed().is_some_and(|p| !p.blocks.ids.is_empty());
         // v1.14 Track 1: without a pack it still marks a block of the world's,
         // which keeps its state where an item turns to its model's facing.
-        let loose = |seed: IVec3, at: DVec3| {
+        let loose = |seed: IVec3, at: DVec3, short_head| {
             Some(voxelcraft::resource_pack::models::Loose {
                 seed: seed.to_array(),
+                short_head,
                 biome: voxelcraft::world::biome_tint::TintKind::ALL.map(|k| {
                     let tint = || self.world.biome_tint(at.x.floor() as i32, at.z.floor() as i32, k);
                     packed.then(tint).flatten().unwrap_or(k.reference())
@@ -3978,7 +3950,7 @@ impl Game {
                     let (data, uuid) = f.look();
                     self.model_outline(data, uuid)
                 },
-                loose: loose(f.start_pos(), f.pos),
+                loose: loose(f.start_pos(), f.pos, false),
                 patterns: None,
                 lid: None,
                 swing: None,
@@ -4001,7 +3973,7 @@ impl Game {
                     let (overlay, s) = t.drawn(alpha as f32);
                     crate::render::BlockModel {
                         outline: self.model_outline(t.map_data, t.uuid),
-                        loose: loose(t.pos.floor().as_ivec3(), t.pos),
+                        loose: loose(t.pos.floor().as_ivec3(), t.pos, false),
                         patterns: None,
                         lid: None,
                         swing: None,
@@ -4022,17 +3994,17 @@ impl Game {
                     }
                 },
             ))
-            .chain(self.world.moving_piston_drawn(alpha).map(|(block, min, cell)| crate::render::BlockModel {
+            .chain(self.world.moving_piston_drawn(alpha).map(|part| crate::render::BlockModel {
                 outline: None,
-                loose: loose(cell, min),
+                loose: loose(part.cell, part.min, part.short_head),
                 patterns: None,
                 lid: None,
                 swing: None,
-                min,
+                min: part.min,
                 size: 1.0,
-                block,
-                sky_light: crate::entity::sky_light(&self.world, min + glam::DVec3::splat(0.5)),
-                block_light: self.torch_light(min + glam::DVec3::splat(0.5)),
+                block: part.block,
+                sky_light: crate::entity::sky_light(&self.world, part.min + glam::DVec3::splat(0.5)),
+                block_light: self.torch_light(part.min + glam::DVec3::splat(0.5)),
                 yaw: 0.0,
                 icon: None,
                 orient: None,

@@ -17,6 +17,7 @@ use crate::world::block::Block;
 use crate::world::terrain::{Dimension, Generator};
 
 mod operator;
+mod spears;
 mod travel;
 
 /// A desktop world with one controller player.
@@ -139,6 +140,37 @@ fn form() -> serde_json::Value {
 fn notice(id: &str) -> serde_json::Value {
     let action = json!({"label": "OK", "action": {"type": "custom", "id": id}});
     json!({"type": "minecraft:notice", "title": "News", "action": action})
+}
+
+#[test]
+fn controller_and_cli_players_sign_their_own_books() {
+    use crate::app::server::tests::cli_request;
+    use voxelcraft::content::books;
+    use voxelcraft::session::books::OFFHAND_SLOT;
+
+    let mut c = Couch::new("book-authors");
+    let quill = Stack::new(books::WRITABLE_BOOK, 1);
+    let full = format!("A {}", "é".repeat(19 * (books::PAGE_LINES - 1)));
+    c.session().inventory.offhand = books::edit(quill, std::slice::from_ref(&full));
+    c.pad_open_book(0, OFFHAND_SLOT);
+    for press in [Nav::A, Nav::Start, Nav::A, Nav::Start] {
+        c.press(press);
+    }
+    assert!(c.menu().is_none());
+    let pad_book = books::written(&c.session().inventory.offhand.unwrap()).unwrap();
+    assert_eq!(pad_book.author, c.name);
+    assert_eq!(pad_book.title, "1");
+    assert_eq!(pad_book.pages, [full], "a controller cannot type past the last line either");
+
+    c.find_agent("Agent").unwrap();
+    let agent = &mut c.agents.players.get_mut("Agent").unwrap().agent;
+    agent.session.inventory.slots[agent.selected] = Some(quill);
+    let reply = cli_request(&mut c, r#"book sign "Player2" ["雪"]"#);
+    assert_eq!(reply["ok"], true, "{reply}");
+    let agent = &c.agents.players["Agent"].agent;
+    let cli_book = books::written(&agent.session.inventory.get(agent.selected).unwrap()).unwrap();
+    assert_eq!((cli_book.author.as_str(), cli_book.title.as_str()), ("Agent", "Player2"));
+    assert_eq!(cli_book.pages, ["雪"]);
 }
 
 #[test]
@@ -345,6 +377,123 @@ fn stand_before(c: &mut Couch, dimension: Dimension, block: Block) {
 fn use_block(c: &mut Couch) {
     c.pads.seats[0].presses = vec![Press::UseDown, Press::UseUp];
     c.drive_pads(0.05);
+}
+
+#[test]
+fn the_host_and_seat_keep_using_the_offhand_when_a_meal_cooldown_ends() {
+    use voxelcraft::content::{bundle::BUNDLE, chorus::CHORUS_FRUIT};
+
+    let mut c = Couch::new("meal-cooldown");
+    stand_before(&mut c, Dimension::Overworld, Block::STONE);
+    // Both brushes need a target, each clear of the other player.
+    let offset = IVec3::X * 5;
+    c.world.set_block(CELL + offset, Block::STONE);
+    c.session.set_mode(GameMode::Survival);
+    c.session.player.pos = c.session().player.pos + offset.as_dvec3();
+    c.session.player.yaw = c.session().player.yaw;
+    c.session.player.pitch = c.session().player.pitch;
+    let step = |c: &mut Couch, edge: Option<bool>| {
+        if let Some(pressed) = edge {
+            c.use_button(pressed);
+            c.press_pad(false, pressed);
+        }
+        c.act(true, 0.05);
+        c.session.vitals.tick(0.05, &Default::default(), false);
+        c.drive_pads(0.05);
+        c.tick_agents();
+    };
+    for off in [Item::SHIELD, Item::SPYGLASS, Item::BRUSH, BUNDLE, Item::GOAT_HORN, Item::BOW] {
+        let equip = |s: &mut PlayerSession| {
+            s.inventory.slots[0] = Some(Stack::new(CHORUS_FRUIT, 1));
+            s.inventory.slots[1] = Some(Stack::new(Item::ARROW, 1));
+            s.inventory.offhand = Some(Stack::new(off, 1));
+            s.vitals.chorus_cooldown = 0.05;
+        };
+        equip(&mut c.session);
+        equip(c.session());
+        for tick in 1..=40 {
+            step(&mut c, (tick == 1).then_some(true));
+            for s in [&c.session, &c.agents.players[&c.name].agent.session] {
+                assert!(!s.consuming(), "{:?} started eating during {off:?} on tick {tick}", s.id);
+                assert_eq!(s.using(0).map(|u| (u.off, u.ticks)), Some((true, tick)), "{:?}, {off:?}", s.id);
+                assert_eq!(s.inventory.get(0), Some(Stack::new(CHORUS_FRUIT, 1)));
+            }
+        }
+        step(&mut c, Some(false));
+        assert!(!c.session.has_active_use() && !c.session().has_active_use());
+        step(&mut c, Some(true));
+        assert!(c.session.consuming() && c.session().consuming(), "{off:?}");
+        step(&mut c, Some(false));
+    }
+}
+
+#[test]
+fn a_seat_switches_to_offhand_food_immediately_and_keeps_that_bite() {
+    let mut c = Couch::new("meal-hotbar");
+    stand_before(&mut c, Dimension::Overworld, Block::STONE);
+    let s = c.session();
+    s.vitals.hunger.food = 10.;
+    s.inventory.slots[0] = Some(Stack::new(Item::BREAD, 1));
+    s.inventory.slots[1] = Some(Stack::new(Item::STICK, 1));
+    s.inventory.slots[2] = Some(Stack::new(Item::SHIELD, 1));
+    s.inventory.offhand = Some(Stack::new(Item::BREAD, 1));
+    c.press_pad(false, true);
+    for (slot, off, ticks) in [(0, false, 1), (1, true, 1), (2, true, 2)] {
+        if slot != 0 {
+            c.press_pad_hotbar(true);
+        }
+        c.drive_pads(0.05);
+        c.tick_agents();
+        let agent = &c.agents.players[&c.name].agent;
+        assert_eq!(agent.selected, slot);
+        assert_eq!(agent.session.using(slot).map(|u| (u.off, u.ticks)), Some((off, ticks)));
+        assert!(agent.session.using_item());
+        assert_eq!(c.pad_view(&c.name).unwrap().eating, ticks as f32 / 32.);
+    }
+}
+
+#[test]
+fn a_controller_throws_a_wind_charge_from_its_players_eye() {
+    use voxelcraft::entity::thrown::{Kind, SHOOT_NOISE};
+    use voxelcraft::world::trial::WIND_CHARGE;
+
+    let mut c = Couch::new("wind-charge");
+    stand_before(&mut c, Dimension::Overworld, Block::STONE);
+    let s = c.session();
+    s.inventory.slots[0] = Some(Stack::new(WIND_CHARGE, 2));
+    s.player.on_ground = false;
+    s.player.vel = glam::DVec3::new(1.0, 2.0, -3.0);
+    let (eye, aim, carry) = (s.player.eye(), s.player.forward().as_dvec3().normalize(), s.player.vel);
+    use_block(&mut c);
+    let shot = &c.mobs.entities.thrown[0];
+    assert_eq!((shot.kind, shot.owner, shot.pos), (Kind::WindCharge, Some(c.id), eye));
+    assert!(((shot.velocity() - carry) / 30.0 - aim).abs().max_element() <= SHOOT_NOISE);
+    assert_eq!(c.session().inventory.get(0), Some(Stack::new(WIND_CHARGE, 1)));
+}
+
+#[test]
+fn opening_either_half_of_a_double_chest_starts_on_the_seats_hotbar() {
+    use crate::world::block::Facing;
+    use crate::world::double_chest::{ChestState, ChestType, Kind, block, connected};
+
+    let mut c = Couch::new("double-chest-cursor");
+    let half = |ty| block(ChestState { kind: Kind::Plain, facing: Facing::North, ty, wet: false });
+    for ty in [ChestType::Left, ChestType::Right] {
+        stand_before(&mut c, Dimension::Overworld, half(ty));
+        let other = CELL + connected(Facing::North, ty).offset();
+        assert!(c.world.set_block(other, half(ty.opposite())));
+        assert_eq!(c.world.container_slots(CELL), 54);
+        let stack = Some(Stack::new(Item::DIAMOND, 3));
+        c.session().inventory.slots[0] = stack;
+        use_block(&mut c);
+        c.press(Nav::A);
+        assert_eq!(c.session().inventory.cursor, stack, "{ty:?}");
+        assert_eq!(c.session().inventory.slots[0], None);
+        c.press(Nav::Down);
+        c.press(Nav::A);
+        assert_eq!(c.world.chest_slot(CELL, 0), stack, "wrap to the first chest slot");
+        c.press(Nav::B);
+    }
 }
 
 /// The host's action bar, then the seat's, forgetting both.

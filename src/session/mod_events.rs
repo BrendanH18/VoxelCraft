@@ -97,7 +97,7 @@ impl PlayerSession {
     /// before `Vitals::hurt` hears of it. Costs one check without mods.
     #[inline]
     pub fn expect_hit(&mut self, cause: Cause) {
-        self.hands.hit_kind = Some(cause.kind);
+        self.hands.hit_cause = Some(cause);
         if self.mods.wants_hurt() {
             self.expect_hit_now(cause);
         } else if self.vitals.gate.is_some() {
@@ -152,14 +152,10 @@ impl PlayerSession {
         }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         let along = |(min, max): (DVec3, DVec3)| crate::physics::ray_aabb(eye, dir, min, max);
-        let block =
-            self.block_target_with(world, slot).and_then(|(b, _)| along((b.as_dvec3(), b.as_dvec3() + DVec3::ONE)));
-        let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
+        let reach = self.crosshair_with(world, slot).entity_reach;
         let mob = entities.raycast(eye, dir, reach).map(|(i, t)| (Key::Mob(i), t));
-        let cart_reach = crate::entity::minecart::interaction_reach(world, eye, dir, reach);
-        let cart = entities
-            .cart_ray(eye, dir, cart_reach)
-            .and_then(|i| Some((Key::Cart(i), along(entities.minecarts[i].aabb()).or(block)?)));
+        let cart =
+            entities.cart_ray(eye, dir, reach).and_then(|i| Some((Key::Cart(i), along(entities.minecarts[i].aabb())?)));
         let decor = entities.decor_ray(eye, dir, reach).map(|(i, t)| (Key::Decor(i), t));
         mob.into_iter().chain(cart).chain(decor).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(key, _)| key)
     }
@@ -428,11 +424,12 @@ impl PlayerSession {
 /// What a player's attack on something of the End fight hits.
 pub(super) fn struck_in_fight(entities: &Entities, hit: Hit, at: DVec3) -> Struck {
     match hit {
-        Hit::Dragon(_) => Struck::Entity(Key::Dragon),
+        Hit::Dragon(_) | Hit::Wild(..) => {
+            entities.dragon_parent(hit).map_or(Struck::Nameless("ender_dragon", at), |(key, _)| Struck::Entity(key))
+        }
         Hit::Crystal(id) => match entities.crystals.list.iter().position(|c| c.id == id) {
             Some(i) => Struck::Entity(Key::Crystal(i)),
             None => Struck::Nameless("end_crystal", at),
         },
-        Hit::Wild(..) => Struck::Nameless("ender_dragon", at),
     }
 }

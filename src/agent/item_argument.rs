@@ -9,8 +9,10 @@
 
 use serde_json::{Map, Number, Value};
 
+use crate::commands::stack_nbt;
 use crate::inventory::{Stack, StackName};
 use crate::item::Item;
+use crate::nbt::{self, Tag};
 
 /// Where an item argument ends in `text` (from its start): at the first
 /// whitespace outside brackets, braces and quotes.
@@ -56,54 +58,25 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
             crate::java_registry::item(id, english)
         })
         .ok_or_else(|| format!("unknown item: {id}"))?;
-    let mut stack = Stack::new(item, 1);
+    let stack = Stack::new(item, 1);
     let Some(body) = components else { return Ok(stack) };
     let mut p = Snbt { s: body.as_bytes(), i: 0, depth: 0 };
-    let mut extra = crate::inventory::extra::Extra::default();
-    let mut kept: Vec<(String, Value)> = Vec::new();
-    // v1.14 Track 6: `inventory::own`'s, `None` for one taken away.
-    let mut own: Vec<(&'static str, Option<Value>)> = Vec::new();
+    let mut patch = Patch::default();
     p.ws();
     while p.i < p.s.len() {
         if p.peek() == Some(b'!') {
             p.i += 1;
             let key = p.key(true)?;
-            let id = key.trim_start_matches("minecraft:");
-            match crate::inventory::own::kind(id) {
-                Some(id) => own.push((id, None)),
-                // The item has none of its own to lose.
-                None if crate::inventory::extra::MODELLED.contains(&id) || KEPT.contains(&id) => {}
-                None => return Err(format!("removing the {id} component isn't supported here")),
-            }
+            patch.remove(&key)?;
+        } else {
+            let key = p.key(true)?;
             p.ws();
-            match p.peek() {
-                Some(b',') => {
-                    p.i += 1;
-                    p.ws();
-                    continue;
-                }
-                None => break,
-                _ => return Err("expected , or ] between components".into()),
-            }
-        }
-        let key = p.key(true)?;
-        p.ws();
-        p.expect(b'=')?;
-        let value = p.value()?;
-        match key.trim_start_matches("minecraft:") {
-            // v1.8 Track 5: any text component, styles kept.
-            "custom_name" => {
-                let text = crate::text::from_json(&value).ok_or("custom_name isn't a text component")?;
-                stack.name = StackName::styled(&text).ok_or("custom_name is too long")?;
-            }
-            other if KEPT.contains(&other) => kept.push((other.to_string(), value)),
-            other => {
-                if let Some(id) = crate::inventory::own::kind(other) {
-                    own.push((id, Some(value)));
-                } else if !extra.set_json(other, &value)? {
-                    return Err(format!("the {other} component isn't supported here"));
-                }
-            }
+            p.expect(b'=')?;
+            // ItemParser.readComponent uses TagParser over NbtOps. A JSON
+            // intermediate would lose numeric widths and turn arrays into lists.
+            let (tag, used) = nbt::parse_prefix(&body[p.i..]).map_err(|e| format!("{key}: {}", e.message))?;
+            p.i += used;
+            patch.set(&key, Component::Nbt(tag))?;
         }
         p.ws();
         match p.peek() {
@@ -115,16 +88,100 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
             _ => return Err("expected , or ] between components".into()),
         }
     }
-    stack.extra = extra.intern();
-    if !kept.is_empty() {
-        stack = with_kept(stack, &kept)?;
+    patch.apply(stack)
+}
+
+/// Dialogs and show_item hovers supply JSON, including whole numbers
+/// outside the SNBT int range. Let the caller decide how to show errors.
+pub fn display_item(id: &str, components: Option<&Map<String, Value>>) -> Result<Stack, String> {
+    let plain = parse(id)?;
+    let Some(components) = components else { return Ok(plain) };
+    let mut patch = Patch::default();
+    for (key, value) in components {
+        if let Some(removed) = key.strip_prefix('!') {
+            if !value.as_object().is_some_and(Map::is_empty) {
+                return Err(format!("Expected an empty object for {key}"));
+            }
+            patch.remove(&crate::dialog::identifier(removed)?)?;
+        } else {
+            patch.set(&crate::dialog::identifier(key)?, Component::Json(value))?;
+        }
     }
-    for (id, value) in own {
-        stack = stack.with_own(id, value.as_ref())?;
+    patch.apply(plain)
+}
+
+enum Component<'a> {
+    Nbt(Tag),
+    Json(&'a Value),
+}
+
+#[derive(Default)]
+struct Patch {
+    name: StackName,
+    extra: crate::inventory::extra::Extra,
+    kept: Vec<(String, Tag)>,
+    // v1.14 Track 6: `inventory::own`'s, `None` for one taken away.
+    own: Vec<(&'static str, Option<Value>)>,
+}
+
+impl Patch {
+    fn remove(&mut self, key: &str) -> Result<(), String> {
+        let id = key.trim_start_matches("minecraft:");
+        match crate::inventory::own::kind(id) {
+            Some(id) => self.own.push((id, None)),
+            // The item has none of its own to lose.
+            None if crate::inventory::extra::MODELLED.contains(&id) || KEPT.contains(&id) => {}
+            None => return Err(format!("removing the {id} component isn't supported here")),
+        }
+        Ok(())
     }
-    // `ItemInput.createItemStack`.
-    stack.check_size().map_err(|e| format!("Malformed item: {e}"))?;
-    Ok(stack)
+
+    fn set(&mut self, key: &str, value: Component<'_>) -> Result<(), String> {
+        let id = key.trim_start_matches("minecraft:");
+        if id == "custom_name" {
+            let text = match value {
+                Component::Nbt(t) => crate::text::from_tag(&t),
+                Component::Json(v) => crate::text::from_json(v),
+            }
+            .ok_or("custom_name isn't a text component")?;
+            self.name = StackName::styled(&text).ok_or("custom_name is too long")?;
+        } else if KEPT.contains(&id) {
+            let tag = match value {
+                Component::Nbt(t) => t,
+                Component::Json(v) => stack_nbt::json_tag(v),
+            };
+            self.kept.push((id.to_string(), tag));
+        } else if let Some(id) = crate::inventory::own::kind(id) {
+            let json = match value {
+                Component::Nbt(t) => stack_nbt::own_json(id, &t),
+                Component::Json(v) => v.clone(),
+            };
+            self.own.push((id, Some(json)));
+        } else {
+            let handled = match value {
+                Component::Nbt(t) => stack_nbt::read_extra(&mut self.extra, id, &t)?,
+                Component::Json(v) => self.extra.set_json(id, v)?,
+            };
+            if !handled {
+                return Err(format!("the {id} component isn't supported here"));
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(self, mut stack: Stack) -> Result<Stack, String> {
+        stack.name = self.name;
+        stack.extra = self.extra.intern();
+        if !self.kept.is_empty() {
+            stack = with_kept(stack, self.kept)?;
+        }
+        for (id, value) in self.own {
+            stack = stack.with_own(id, value.as_ref())?;
+        }
+        // `ItemInput.createItemStack`.
+        stack.check_size().map_err(|e| format!("Malformed item: {e}"))?;
+        Ok(stack)
+    }
 }
 
 /// v1.10 Track 6: the components besides [`crate::inventory::extra`]'s and
@@ -155,23 +212,27 @@ const KEPT: [&str; 20] = [
 
 /// `stack` with `kept`'s components, each of which must come back from the
 /// stack's tag (one the game can't hold, or a second payload, is refused).
-fn with_kept(stack: Stack, kept: &[(String, Value)]) -> Result<Stack, String> {
-    use crate::nbt::Tag;
+fn with_kept(stack: Stack, kept: Vec<(String, Tag)>) -> Result<Stack, String> {
     let mut tag = crate::commands::entity_nbt::stack_tag(&stack);
     let mut components = tag.compound("components").cloned().unwrap_or_default();
+    let mut required = Vec::new();
     for (k, v) in kept {
-        components.put(format!("minecraft:{k}"), crate::commands::stack_nbt::json_tag(v));
+        // A component set to its default isn't in the tag.
+        let plain = match k.as_str() {
+            "damage" | "repair_cost" => v.as_f64() == Some(0.0),
+            "enchantments" | "stored_enchantments" => v.as_compound().is_some_and(nbt::Compound::is_empty),
+            _ => false,
+        };
+        components.put(format!("minecraft:{k}"), v);
+        if !plain {
+            required.push(k);
+        }
     }
     tag.put("components", Tag::Compound(components));
     let out = crate::commands::entity_nbt::stack_from_tag(&tag).ok_or("the components aren't valid")?;
     let back = crate::commands::entity_nbt::stack_tag(&out);
     let have = back.compound("components");
-    for (k, v) in kept {
-        // One set to what every item has isn't in the tag.
-        let plain = v.as_i64() == Some(0) || v.as_object().is_some_and(Map::is_empty);
-        if plain && matches!(k.as_str(), "damage" | "repair_cost" | "enchantments" | "stored_enchantments") {
-            continue;
-        }
+    for k in required {
         if !have.is_some_and(|c| c.get(&format!("minecraft:{k}")).is_some()) {
             return Err(format!("the {k} component isn't valid here"));
         }
@@ -187,8 +248,8 @@ pub fn snbt(text: &str) -> Result<(Value, usize), String> {
     Ok((value, p.i))
 }
 
-/// A small SNBT reader: compounds, lists, quoted and unquoted strings,
-/// numbers (suffixes dropped) and booleans, as JSON.
+/// A small reader for JSON-based command arguments. Item components use
+/// only its keys and separators, with [`nbt::parse_prefix`] for values.
 struct Snbt<'a> {
     s: &'a [u8],
     i: usize,

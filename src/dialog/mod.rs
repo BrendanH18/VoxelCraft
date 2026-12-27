@@ -248,17 +248,7 @@ pub fn number_text(v: f32) -> String {
     if int as f32 == v {
         return int.to_string();
     }
-    let abs = v.abs();
-    if (1e-3..1e7).contains(&abs) {
-        let s = format!("{v}");
-        if s.contains('.') { s } else { format!("{s}.0") }
-    } else {
-        // Java's computerized notation: `1.0E-4`.
-        let s = format!("{v:e}");
-        let (mantissa, exponent) = s.split_once('e').unwrap_or((&s, "0"));
-        let mantissa = if mantissa.contains('.') { mantissa.to_string() } else { format!("{mantissa}.0") };
-        format!("{mantissa}E{exponent}")
-    }
+    crate::nbt::java_float(v)
 }
 
 /// What a control gives the actions (`Action.ValueGetter`): the text a
@@ -602,7 +592,7 @@ pub fn parse_click(o: &Map<String, Json>, ty: &str, depth: usize) -> Result<Clic
         }
         "minecraft:run_command" => ClickEvent::RunCommand(chat_string(o, "command")?),
         "minecraft:suggest_command" => ClickEvent::SuggestCommand(chat_string(o, "command")?),
-        "minecraft:change_page" => ClickEvent::ChangePage(positive(o, "page", 0)? as i32),
+        "minecraft:change_page" => ClickEvent::ChangePage(crate::text::click_page(o)?),
         "minecraft:copy_to_clipboard" => ClickEvent::CopyToClipboard(string(o, "value")?),
         "minecraft:show_dialog" => {
             ClickEvent::ShowDialog(parse_ref(o.get("dialog").ok_or("No key dialog in MapLike")?, depth + 1)?)
@@ -687,14 +677,9 @@ fn parse_item(v: &Json) -> Result<crate::inventory::Stack> {
         Json::Object(o) => (string(o, "id")?, int_in(o, "count", 1, 1, 99)?, o.get("components")),
         other => return Err(format!("Not a string or a map: {other}")),
     };
-    let plain = crate::agent::item_argument::parse(&id).map_err(|e| format!("Unknown item {id}: {e}"))?;
-    let mut stack = match components.and_then(Json::as_object).filter(|c| !c.is_empty()) {
-        Some(c) => {
-            let list: Vec<String> = c.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            crate::agent::item_argument::parse(&format!("{id}[{}]", list.join(","))).unwrap_or(plain)
-        }
-        None => plain,
-    };
+    let components = components.map(|v| object(v, "item components")).transpose()?;
+    let mut stack = crate::agent::item_argument::display_item(&identifier(&id)?, components)
+        .map_err(|e| format!("Dialog item {id}: {e}"))?;
     stack.count = count.min(u32::from(stack.max().max(1))) as u8;
     Ok(stack)
 }

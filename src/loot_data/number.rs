@@ -9,6 +9,7 @@ mod builtin;
 
 use serde_json::Value;
 
+use super::condition::Input;
 use super::{Condition, Ctx, HolderSet, Who, field, full_id, string};
 
 thread_local! {
@@ -70,8 +71,6 @@ pub enum Int {
     Storage(String, String, Box<Int>),
     Uniform(Box<Int>, Box<Int>),
     Weighted(Vec<(Int, u32)>),
-    /// `environment_attribute`: the game has no environment attributes.
-    Environment(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,7 +103,7 @@ pub enum Float {
     Truncate(Box<Float>),
     Uniform(Box<Float>, Box<Float>),
     Weighted(Vec<(Float, u32)>),
-    Environment(String),
+    Environment(super::environment::Number),
 }
 
 /// `ScoreboardNameProvider`: a fixed name or a context entity.
@@ -162,8 +161,10 @@ fn weighted<T>(v: &Value, parse: impl Fn(&Value) -> Result<T, String>) -> Result
     Ok(entries)
 }
 
-fn cases<T>(v: &Value, parse: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<(Condition, T)>, String> {
-    list(v, "cases", |c| Ok((Condition::parse(field(c, "condition")?)?, parse(field(c, "value")?)?)))
+impl Input {
+    fn cases<T>(self, v: &Value, parse: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<(Condition, T)>, String> {
+        list(v, "cases", |c| Ok((self.condition(field(c, "condition")?)?, parse(field(c, "value")?)?)))
+    }
 }
 
 /// Picks from a weighted list as `WeightedList.getRandomOrThrow`.
@@ -186,8 +187,8 @@ fn checked(v: i64) -> IntResult {
     i32::try_from(v).map_err(|_| Overflow)
 }
 
-impl Int {
-    pub fn parse(v: &Value) -> Result<Self, String> {
+impl Input {
+    pub(crate) fn int(self, v: &Value) -> Result<Int, String> {
         match v {
             Value::Number(n) => {
                 // `Codec.INT` reads any number as `Number.intValue()`.
@@ -199,22 +200,22 @@ impl Int {
             Value::String(s) => return Ok(Int::Reference(full_id(s))),
             _ => {}
         }
-        let p = Int::parse;
+        let p = |v: &Value| self.int(v);
         Ok(match kind(v)? {
-            "constant" => Int::Constant(Int::parse(field(v, "value")?).and_then(|c| match c {
+            "constant" => Int::Constant(p(field(v, "value")?).and_then(|c| match c {
                 Int::Constant(c) => Ok(c),
                 _ => Err("Not an int".to_string()),
             })?),
             "abs" => Int::Abs(boxed(v, "input", p)?),
             "avg" => Int::Avg(HolderSet::parse(field(v, "inputs")?, p)?),
-            "binomial" => Int::Binomial(boxed(v, "n", p)?, boxed(v, "p", Float::parse)?),
+            "binomial" => Int::Binomial(boxed(v, "n", p)?, boxed(v, "p", |v| self.float(v))?),
             "conditional" => Int::Conditional(
-                boxed(v, "condition", Condition::parse)?,
+                boxed(v, "condition", |v| self.condition(v))?,
                 boxed(v, "on_true", p)?,
                 Box::new(v.get("on_false").map(p).transpose()?.unwrap_or(Int::Constant(0))),
             ),
             "sub" => Int::Sub(boxed(v, "left", p)?, boxed(v, "right", p)?),
-            "from_float" => Int::FromFloat(boxed(v, "input", Float::parse)?),
+            "from_float" => Int::FromFloat(boxed(v, "input", |v| self.float(v))?),
             "max" => Int::Max(HolderSet::parse(field(v, "inputs")?, p)?),
             "min" => Int::Min(HolderSet::parse(field(v, "inputs")?, p)?),
             "floor_mod" => Int::FloorMod(boxed(v, "left", p)?, boxed(v, "right", p)?),
@@ -223,7 +224,7 @@ impl Int {
             "div" => Int::Div(boxed(v, "left", p)?, boxed(v, "right", p)?),
             "negate" => Int::Negate(boxed(v, "input", p)?),
             "number_dispatcher" => Int::Dispatcher(
-                cases(v, p)?,
+                self.cases(v, p)?,
                 Box::new(v.get("default").map(p).transpose()?.unwrap_or(Int::Constant(0))),
             ),
             "pow" => Int::Pow(boxed(v, "base", p)?, boxed(v, "exponent", p)?),
@@ -241,9 +242,18 @@ impl Int {
             ),
             "uniform" => Int::Uniform(boxed(v, "min", p)?, boxed(v, "max", p)?),
             "weighted_list" => Int::Weighted(weighted(v, p)?),
-            "environment_attribute" => Int::Environment(full_id(string(v, "attribute")?)),
+            // None of 26.4.1's registered attributes have an integer codec.
+            "environment_attribute" => {
+                return Err(format!("{} cannot be converted to an integer", string(v, "attribute")?));
+            }
             k => return Err(format!("Unknown int provider type: {k}")),
         })
+    }
+}
+
+impl Int {
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        Input::Json.int(v)
     }
 
     /// `getInt`: an arithmetic failure gives 0.
@@ -277,7 +287,6 @@ impl Int {
                 }
                 _ => 0,
             },
-            Int::Environment(_) => 0,
             Int::Abs(i) => i.unsafe_get(ctx)?.checked_abs().ok_or(Overflow)?,
             Int::Avg(inputs) => {
                 let inputs = inputs.resolve(ctx.registries).ok_or(Overflow)?;
@@ -431,21 +440,21 @@ pub fn mth_cos(v: f32) -> f32 {
     sin_table(((v * 10430.378 + 16384.0) as i64 as i32 & 65535) as usize)
 }
 
-impl Float {
-    pub fn parse(v: &Value) -> Result<Self, String> {
+impl Input {
+    pub(crate) fn float(self, v: &Value) -> Result<Float, String> {
         match v {
             Value::Number(n) => return Ok(Float::Constant(n.as_f64().unwrap_or(0.0) as f32)),
             Value::String(s) => return Ok(Float::Reference(full_id(s))),
             _ => {}
         }
-        let p = Float::parse;
+        let p = |v: &Value| self.float(v);
         Ok(match kind(v)? {
             "constant" => Float::Constant(field(v, "value")?.as_f64().ok_or("Not a number")? as f32),
             "abs" => Float::Abs(boxed(v, "input", p)?),
             "avg" => Float::Avg(HolderSet::parse(field(v, "inputs")?, p)?),
             "ceil" => Float::Ceil(boxed(v, "input", p)?),
             "conditional" => Float::Conditional(
-                boxed(v, "condition", Condition::parse)?,
+                boxed(v, "condition", |v| self.condition(v))?,
                 boxed(v, "on_true", p)?,
                 Box::new(v.get("on_false").map(p).transpose()?.unwrap_or(Float::Constant(0.0))),
             ),
@@ -453,14 +462,14 @@ impl Float {
             "sub" => Float::Sub(boxed(v, "left", p)?, boxed(v, "right", p)?),
             "enchantment_level" => Float::EnchantmentLevel(Level::parse(field(v, "amount")?)?),
             "floor" => Float::Floor(boxed(v, "input", p)?),
-            "from_int" => Float::FromInt(boxed(v, "input", Int::parse)?),
+            "from_int" => Float::FromInt(boxed(v, "input", |v| self.int(v))?),
             "length" => Float::Length(HolderSet::parse(field(v, "inputs")?, p)?),
             "max" => Float::Max(HolderSet::parse(field(v, "inputs")?, p)?),
             "min" => Float::Min(HolderSet::parse(field(v, "inputs")?, p)?),
             "mod" => Float::Mod(boxed(v, "left", p)?, boxed(v, "right", p)?),
             "negate" => Float::Negate(boxed(v, "input", p)?),
             "number_dispatcher" => Float::Dispatcher(
-                cases(v, p)?,
+                self.cases(v, p)?,
                 Box::new(v.get("default").map(p).transpose()?.unwrap_or(Float::Constant(0.0))),
             ),
             "pow" => Float::Pow(boxed(v, "base", p)?, boxed(v, "exponent", p)?),
@@ -478,9 +487,15 @@ impl Float {
             "truncate" => Float::Truncate(boxed(v, "input", p)?),
             "uniform" => Float::Uniform(boxed(v, "min", p)?, boxed(v, "max", p)?),
             "weighted_list" => Float::Weighted(weighted(v, p)?),
-            "environment_attribute" => Float::Environment(full_id(string(v, "attribute")?)),
+            "environment_attribute" => Float::Environment(super::environment::Number::parse(string(v, "attribute")?)?),
             k => return Err(format!("Unknown float provider type: {k}")),
         })
+    }
+}
+
+impl Float {
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        Input::Json.float(v)
     }
 
     pub fn constant(&self) -> Option<f32> {
@@ -523,7 +538,7 @@ impl Float {
                 }
                 _ => 0.0,
             },
-            Float::Environment(_) => 0.0,
+            Float::Environment(attribute) => attribute.get(ctx),
             Float::Abs(i) => i.unsafe_get(ctx).abs(),
             Float::Avg(inputs) => {
                 let v = all(ctx, inputs);
@@ -678,13 +693,19 @@ pub enum IntRange {
     Bounds(Option<Int>, Option<Int>),
 }
 
-impl IntRange {
-    pub fn parse(v: &Value) -> Result<Self, String> {
+impl Input {
+    pub(super) fn int_range(self, v: &Value) -> Result<IntRange, String> {
         if v.is_object() && v.get("type").is_none() {
-            let end = |k: &str| v.get(k).map(Int::parse).transpose();
+            let end = |k: &str| v.get(k).map(|v| self.int(v)).transpose();
             return Ok(IntRange::Bounds(end("min")?, end("max")?));
         }
-        Int::parse(v).map(IntRange::Point)
+        self.int(v).map(IntRange::Point)
+    }
+}
+
+impl IntRange {
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        Input::Json.int_range(v)
     }
 
     pub fn test(&self, ctx: &mut Ctx, value: i32) -> bool {
@@ -704,13 +725,19 @@ pub enum FloatRange {
     Bounds(Option<Float>, Option<Float>),
 }
 
-impl FloatRange {
-    pub fn parse(v: &Value) -> Result<Self, String> {
+impl Input {
+    pub(super) fn float_range(self, v: &Value) -> Result<FloatRange, String> {
         if v.is_object() && v.get("type").is_none() {
-            let end = |k: &str| v.get(k).map(Float::parse).transpose();
+            let end = |k: &str| v.get(k).map(|v| self.float(v)).transpose();
             return Ok(FloatRange::Bounds(end("min")?, end("max")?));
         }
-        Float::parse(v).map(FloatRange::Point)
+        self.float(v).map(FloatRange::Point)
+    }
+}
+
+impl FloatRange {
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        Input::Json.float_range(v)
     }
 
     pub fn test(&self, ctx: &mut Ctx, value: f32) -> bool {
@@ -727,13 +754,20 @@ impl FloatRange {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct IntLimit(pub Option<Int>, pub Option<Int>);
 
-impl IntLimit {
-    pub fn parse(v: &Value) -> Result<Self, String> {
+impl Input {
+    pub(super) fn int_limit(self, v: &Value) -> Result<IntLimit, String> {
         if let Some(n) = v.as_i64() {
             let n = Int::Constant(n as i32);
             return Ok(IntLimit(Some(n.clone()), Some(n)));
         }
-        Ok(IntLimit(v.get("min").map(Int::parse).transpose()?, v.get("max").map(Int::parse).transpose()?))
+        let end = |k: &str| v.get(k).map(|v| self.int(v)).transpose();
+        Ok(IntLimit(end("min")?, end("max")?))
+    }
+}
+
+impl IntLimit {
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        Input::Json.int_limit(v)
     }
 
     pub fn apply(&self, ctx: &mut Ctx, value: i32) -> i32 {

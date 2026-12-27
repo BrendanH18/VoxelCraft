@@ -181,8 +181,6 @@ impl PlayerSession {
                 return Err("frogspawn needs water");
             }
             Some(crate::world::BlockHit { cell, normal, point: cell.as_dvec3() + DVec3::new(0.5, 1.0, 0.5) })
-        } else if held.item == Item::SCAFFOLDING {
-            world.raycast_scaffolding(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
         } else {
             self.block_hit_with(world, slot)
         }
@@ -219,19 +217,6 @@ impl PlayerSession {
         let mut ctx = self.place_context(target, clicked, held.item, at);
         if held.item == Item::SCAFFOLDING {
             let inside = self.player.eye().floor().as_ivec3() == hit;
-            // A ray beginning inside returns the face opposite its dominant look
-            // axis (`Direction.getApproximateNearest`: ties go to Y, then Z).
-            if ctx.face == IVec3::ZERO {
-                let look = self.player.forward();
-                let axis = if look.x.abs() > look.y.abs() && look.x.abs() > look.z.abs() {
-                    0
-                } else if look.y.abs() >= look.z.abs() {
-                    1
-                } else {
-                    2
-                };
-                ctx.face[axis] = if look[axis] > 0.0 { -1 } else { 1 };
-            }
             ctx.at = crate::world::scaffolding::placement_target(
                 |p| world.support_block(p),
                 &ctx,
@@ -621,12 +606,14 @@ impl PlayerSession {
         if self.mode.is_survival() {
             self.inventory.take_one(slot);
         }
-        // `BlockItem.place`: `block_place` names the placed state.
+        // BlockItem.place reads the state after onPlace. A pumpkin that
+        // built a golem may already have turned into air.
+        let affected = if crate::world::pumpkin_blocks::is_head(block) { world.get_block(cell) } else { Some(block) };
         world.emit_game_event(
             cell.as_dvec3() + glam::DVec3::splat(0.5),
             crate::world::vibration::GameEvent::BlockPlace,
             crate::world::vibration::EventSource::player(self.id, self.player.sneaking),
-            Some(block),
+            affected,
         );
         self.tell_placed(cell, block, held);
         Ok(Outcome::Placed { player: self.id, cell, block, kind })

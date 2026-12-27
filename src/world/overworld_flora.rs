@@ -20,20 +20,15 @@ pub(super) fn live_coral_plant(b: Block) -> bool {
 impl World {
     /// Re-checks the plants around a changed cell: hanging plants need what
     /// they hang from, wall plants their wall, double plants both halves.
-    /// Kelp and cave vines turn into their stem form under more of
-    /// themselves and back into a head at the end of the run.
+    /// Growing plants use their directional shape updates instead.
     pub(super) fn update_overworld_plants(&mut self, p: IVec3) {
         // Waterlogged plants follow their dry originals' rules; `edit` keeps
         // their water through these changes and leaves it when they go.
         for q in [p, p - IVec3::Y, p + IVec3::Y, p + IVec3::X, p - IVec3::X, p + IVec3::Z, p - IVec3::Z] {
             let Some(b) = self.get_block(q).map(Block::canonical) else { continue };
-            // v1.2 Track 8: vines follow `VineBlock.updateShape`
-            // (`World::update_vines`); aged kelp and cave vine heads the
-            // rules of their age-0 states.
-            if super::vines::is_vine(b) {
+            if super::vines::is_vine(b) || super::plant_ages::is_kelp(b) || super::plant_ages::is_cave_vines(b) {
                 continue;
             }
-            let b = super::plant_ages::plain(b);
             let b = if super::utilities::dripleaf_of(b).is_some() { ob::BIG_DRIPLEAF } else { b };
             // A turned stem or small dripleaf by the north one's (R6c).
             let b = super::model_states::dripleaf_original(b).unwrap_or(b);
@@ -60,10 +55,8 @@ impl World {
                 continue;
             }
             // Ceiling plants: the whole run below drops when unsupported.
-            if let Some(false) = self
-                .get_block(q + IVec3::Y)
-                .and_then(|above| ob::hangs_from(b, super::plant_ages::plain(above.canonical())))
-            {
+            let supported = self.get_block(q + IVec3::Y).and_then(|above| ob::hangs_from(b, above.canonical()));
+            if supported == Some(false) {
                 // Stalactites fall instead (`PointedDripstoneBlock.tick`).
                 // v0.16 Track D: sulfur spikes are `SpeleothemBlock`s too.
                 if matches!(ob::dripstone_of(b), Some((true, _)))
@@ -76,8 +69,8 @@ impl World {
                 let mut at = q;
                 while let Some(h) = self
                     .get_block(at)
-                    .map(|h| super::plant_ages::plain(h.canonical()))
-                    .filter(|h| ob::hangs_from(*h, Block::STONE).is_some())
+                    .map(Block::canonical)
+                    .filter(|h| !super::plant_ages::is_cave_vines(*h) && ob::hangs_from(*h, Block::STONE).is_some())
                 {
                     self.break_unsupported(at, h, Block::AIR);
                     at -= IVec3::Y;
@@ -131,41 +124,10 @@ impl World {
         }
     }
 
-    /// Kelp, cave vines, pale hanging moss and big dripleaf are a head with
-    /// stem parts behind it.
+    /// Pale hanging moss and big dripleaf have a head with stem parts behind it.
     fn fix_stem(&mut self, q: IVec3, b: Block) {
         if b == ob::BIG_DRIPLEAF || b == ob::BIG_DRIPLEAF_STEM {
             self.fix_dripleaf(q);
-            return;
-        }
-        // v1.2 Track 8: kelp and cave vines keep their heads' ages. A head
-        // with more of its plant ahead becomes the body
-        // (`GrowingPlantHeadBlock.updateShape`, cave vines keeping their
-        // berries); a body with none ahead becomes a head of a random age
-        // below 25 (`GrowingPlantBodyBlock.updateShape`'s
-        // `getStateForPlacement(RandomSource)`).
-        let kelp = super::plant_ages::is_kelp(b);
-        if kelp || super::plant_ages::is_cave_vines(b) {
-            use super::plant_ages::{Head, MAX_AGE, head, is_cave_vines, is_kelp};
-            let Some(raw) = self.get_block(q).map(Block::canonical) else { return };
-            let (same, grows): (fn(Block) -> bool, IVec3) =
-                if kelp { (is_kelp, IVec3::Y) } else { (is_cave_vines, IVec3::NEG_Y) };
-            let continues = self.get_block(q + grows).map(Block::canonical).is_some_and(same);
-            match head(raw) {
-                Some((kind, _)) if continues => {
-                    self.edit(q, kind.body(), true);
-                }
-                None if !continues => {
-                    let kind = if kelp {
-                        Head::Kelp
-                    } else {
-                        Head::CaveVines { berries: super::plant_ages::has_berries(raw) }
-                    };
-                    let age = (self.roll() % u64::from(MAX_AGE)) as u8;
-                    self.edit(q, kind.at(age), true);
-                }
-                _ => {}
-            }
             return;
         }
         let (head, stem, grows) = match b {
@@ -315,7 +277,7 @@ impl World {
             1903 | 31472 => self.tick_spreader(p, ob::MYCELIUM),
             // Three random-tick stages. The day timeline raises the hatch chance before dawn.
             1976..=1979 | 2150..=2157 => {
-                let sand = self.get_block(p - IVec3::Y).is_some_and(|b| b == Block::SAND || b == Block::RED_SAND);
+                let sand = self.get_block(p - IVec3::Y).is_some_and(ob::is_sand);
                 if sand && self.turtle_egg_progresses() {
                     let count = ob::egg_count(b).unwrap();
                     let stage = ob::egg_stage(b).unwrap();
@@ -599,7 +561,7 @@ impl World {
     /// Whether a block placed into `at` against `normal` stays: hanging
     /// plants need a ceiling, wall plants a wall, waterlogged plants water.
     pub fn overworld_placement_ok(&self, at: IVec3, block: Block) -> Option<bool> {
-        let block = block.canonical();
+        let block = super::plant_ages::plain(block.canonical());
         // v1.2 Track 8: `VineBlock.canSurvive`, a face keeping its support.
         if let Some(mask) = super::vines::faces(block) {
             return Some(super::vines::survives(mask, &|o| self.block_with_piston_base(at + o)));
@@ -609,10 +571,16 @@ impl World {
         if !(ob::FIRST..=ob::LAST).contains(&block.0) && ob::bud_facing(block).is_none() {
             return None;
         }
-        // Kelp and seagrass need a water source (`KelpBlock`/`SeagrassBlock`
-        // `getStateForPlacement`); sea pickles and coral may stand dry.
-        if ob::waterlogged(block.0) && self.get_block(at) != Some(Block::WATER) {
+        // KelpBlock and SeagrassBlock require full water (amount 8),
+        // including falling water. Tall seagrass needs it in both cells.
+        let full_water = |b| super::waterlog::holds_source(b) || b == Block::FALLING_WATER;
+        if ob::waterlogged(block.0) && !self.get_block(at).is_some_and(full_water) {
             return Some(false);
+        }
+        // Cave vines check the support shape, including an open shulker
+        // box's lid. Placement requires a loaded ceiling.
+        if super::plant_ages::is_cave_vines(block) {
+            return Some(self.support_block(at + IVec3::Y).is_some_and(super::plant_soils::supports_cave_vines));
         }
         if let Some(above) = self.get_block(at + IVec3::Y)
             && let Some(ok) = ob::hangs_from(block, above)
@@ -626,7 +594,9 @@ impl World {
         // too): room for the upper half.
         if matches!(ob::double_of(block), Some((_, false))) || block == ob::TALL_SEAGRASS || block == ob::SMALL_DRIPLEAF
         {
-            let room = self.get_block(at + IVec3::Y).is_some_and(|b| b.is_replaceable() && b != Block::LAVA);
+            let room = self.get_block(at + IVec3::Y).is_some_and(|b| {
+                b.is_replaceable() && b != Block::LAVA && (block != ob::TALL_SEAGRASS || full_water(b))
+            });
             if !room {
                 return Some(false);
             }
@@ -670,16 +640,82 @@ mod tests {
     }
 
     #[test]
-    fn hanging_plants_drop_with_their_ceiling() {
+    fn cave_vines_drop_one_segment_per_tick_after_losing_the_ceiling() {
         let mut w = world();
         let top = IVec3::new(5, 100, 5);
         w.set_block(top, Block::STONE);
         w.set_block(top - IVec3::Y, ob::CAVE_VINES_PLANT);
         w.set_block(top - IVec3::Y * 2, ob::CAVE_VINES_LIT);
         w.set_block(top, Block::AIR);
+        assert_eq!(w.get_block(top - IVec3::Y), Some(ob::CAVE_VINES_PLANT));
+        w.tick_block_ticks();
         assert_eq!(w.get_block(top - IVec3::Y), Some(Block::AIR));
+        assert_eq!(w.get_block(top - IVec3::Y * 2), Some(ob::CAVE_VINES_LIT));
+        assert!(w.drops.is_empty());
+        w.tick_block_ticks();
         assert_eq!(w.get_block(top - IVec3::Y * 2), Some(Block::AIR));
         assert!(w.drops.iter().any(|(_, s)| s.item == Item::GLOW_BERRIES));
+    }
+
+    #[test]
+    fn underwater_placement_needs_full_water_at_both_halves_of_tall_seagrass() {
+        let mut w = world();
+        let at = IVec3::new(3, 63, 3);
+        w.set_block(at - IVec3::Y, Block::STONE);
+        for (water, full) in
+            [(Block::AIR, false), (Block::flowing_water(6), false), (Block::WATER, true), (Block::FALLING_WATER, true)]
+        {
+            w.set_block(at, water);
+            for plant in [ob::KELP, ob::SEAGRASS] {
+                assert_eq!(w.overworld_placement_ok(at, plant), (!full).then_some(false));
+            }
+            w.set_block(at, Block::WATER);
+            w.set_block(at + IVec3::Y, water);
+            assert_eq!(w.overworld_placement_ok(at, ob::TALL_SEAGRASS), (!full).then_some(false));
+        }
+    }
+
+    #[test]
+    fn changing_the_top_or_ground_of_tall_seagrass_clears_only_the_unsupported_cells() {
+        let mut w = world();
+        let at = IVec3::new(3, 63, 3);
+        let above = at + IVec3::Y;
+        let below = at - IVec3::Y;
+        w.set_block(below, Block::STONE);
+        for replaced in [above, below] {
+            w.before_overworld_place(at, ob::TALL_SEAGRASS);
+            w.set_block(at, ob::TALL_SEAGRASS);
+            assert_eq!(w.get_block(above), Some(ob::TALL_SEAGRASS_TOP));
+            let replacement = if replaced == above { Block::STONE } else { Block::MAGMA };
+            w.set_block_by_command(replaced, replacement);
+            assert_eq!(w.get_block(replaced), Some(replacement));
+            assert_eq!(w.get_block(at), Some(Block::WATER));
+            if replaced == below {
+                assert_eq!(w.get_block(above), Some(Block::WATER));
+            }
+            assert!(w.drops.is_empty());
+        }
+    }
+
+    #[test]
+    fn tall_seagrass_uses_the_queued_partner_and_respects_the_update_limit() {
+        use crate::world::redstone_order::flags;
+        let mut w = world();
+        let at = IVec3::new(3, 63, 3);
+        let above = at + IVec3::Y;
+        let below = at - IVec3::Y;
+        w.set_block(below, Block::STONE);
+        w.set_block(at, ob::TALL_SEAGRASS);
+        w.set_block(above, ob::TALL_SEAGRASS_TOP);
+        // A change from the ground reaches the lower half, then stops.
+        w.set_block_limited(below, Block::MAGMA, flags::UPDATE_CLIENTS, 1);
+        assert_eq!(w.get_block(at), Some(Block::WATER));
+        assert_eq!(w.get_block(above), Some(ob::TALL_SEAGRASS_TOP));
+        // The next shape arrives after another change to that cell.
+        w.neighbor_shape_changed(above, IVec3::NEG_Y, ob::TALL_SEAGRASS);
+        assert_eq!(w.get_block(above), Some(ob::TALL_SEAGRASS_TOP));
+        w.neighbor_shape_changed(above, IVec3::NEG_Y, Block::WATER);
+        assert_eq!(w.get_block(above), Some(Block::WATER));
     }
 
     #[test]
@@ -852,6 +888,30 @@ mod tests {
         w.set_block(roof, Block::AIR);
         assert_eq!(w.get_block(vine), Some(Block::AIR));
     }
+
+    #[test]
+    fn turtle_eggs_stay_on_changing_ground_but_only_hatch_on_sand() {
+        use crate::world::archaeology::state;
+        let mut w = world();
+        let p = IVec3::new(6, 80, 6);
+        w.set_block(p - IVec3::Y * 2, Block::STONE);
+        w.set_redstone_daylight(0.92, 11, 0.0);
+        for dust in 0..=3 {
+            w.set_block(p - IVec3::Y, state(true, dust));
+            w.set_block(p, ob::TURTLE_EGG);
+            w.random_tick(p);
+            assert_eq!(w.get_block(p), Some(ob::TURTLE_EGG));
+            w.set_block(p - IVec3::Y, state(false, dust));
+            w.random_tick(p);
+            assert_eq!(w.get_block(p), Some(ob::turtle_eggs_stage(1, 1)));
+            w.set_block(p - IVec3::Y, Block::RED_SAND);
+            w.random_tick(p);
+            w.random_tick(p);
+            assert_eq!(w.get_block(p), Some(Block::AIR));
+            assert_eq!(w.hatched_turtles.pop(), Some((p, 1)));
+        }
+    }
+
     #[test]
     fn turtle_eggs_crack_twice_then_hatch_all_babies_before_dawn() {
         let mut w = world();

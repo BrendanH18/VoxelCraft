@@ -195,6 +195,45 @@ fn team_decorations_and_score_formats_are_captured_by_both_item_paths() {
 }
 
 #[test]
+fn nbt_keeps_the_same_number_colours_in_mod_text_books_and_lore() {
+    use voxelcraft::commands::players::TextLimits;
+    play(|s| {
+        run(s, "data modify storage demo:story count set value 12");
+        let lines = json!([
+            {"nbt":"count","storage":"demo:story","color":"red","italic":false,"extra":[" left"]},
+            {"nbt":"count","storage":"demo:story","color":"red","italic":false,"plain":true}
+        ]);
+        run(s, &format!(r#"give Bo written_book[written_book_content={{title:"Stock",author:"Ada",pages:{lines}}}]"#));
+        use_hand(s, 1, PermissionLevel::Gamemasters);
+        run(s, "give Ada compass");
+        run(
+            s,
+            &format!(
+                r#"item modify entity Ada weapon.mainhand {{type:"set_lore",mode:"append",entity:"this",lore:{lines}}}"#
+            ),
+        );
+        let book = books::written(&reload(held(s, 1))).unwrap();
+        let lore = lore_lines(&reload(held(s, 0)));
+        let limits = TextLimits { tests: 100, reads: 1, bytes: 10 };
+        for (i, component) in lines.as_array().unwrap().iter().enumerate() {
+            let message = s.mod_text(component).unwrap();
+            let (resolved, work) = s.resolve_mod_text(&message, Some(1), STAND, &limits);
+            let shown = resolved.unwrap();
+            assert_eq!(work.reads, 1);
+            assert_eq!(shown, page(book, i));
+            assert_eq!(shown, lore[i]);
+            let short = TextLimits { bytes: shown.len() - 1, ..limits };
+            assert!(s.resolve_mod_text(&message, Some(1), STAND, &short).0.is_err());
+        }
+        assert_eq!(lore[0].as_str(), "12 left");
+        assert_eq!(lore[0].style_at(0).color, Some(text::GOLD));
+        assert_eq!(lore[0].style_at(2).color, Some(text::RED));
+        assert_eq!(lore[1].as_str(), "12");
+        assert_eq!(lore[1].style_at(0).color, Some(text::RED));
+    });
+}
+
+#[test]
 fn selector_permission_failures_are_per_page_and_cannot_be_retried_as_op() {
     play(|s| {
         scores(s);
@@ -616,7 +655,11 @@ fn a_fishing_table_uses_the_hook_and_its_level_for_world_limited_selectors() {
         "reel",
         &[(
             "data/minecraft/loot_table/gameplay/fishing.json",
-            r#"{"type":"minecraft:fishing","pools":[{"rolls":1,"entries":[{"type":"item","name":"cod"}]}],
+            r#"{"type":"minecraft:fishing","pools":[
+                {"rolls":1,"entries":[{"type":"item","name":"cod"}]},
+                {"rolls":1,"condition":{"type":"location_check","predicate":{"dimension":"minecraft:the_end"}},
+                 "entries":[{"type":"item","name":"salmon"}]}
+            ],
             "modifier":{"type":"set_lore","entity":"this","mode":"append","lore":[
                 {"selector":"@s"},{"selector":"@p[distance=..8]"},
                 {"score":{"name":"@p[distance=..8]","objective":"count"}},{"selector":"@a"}
@@ -647,6 +690,16 @@ fn a_fishing_table_uses_the_hook_and_its_level_for_world_limited_selectors() {
     assert_eq!(entities.reel(PlayerId(1), ADA, 0, &world, &mut LootRandom::new(1)), Some(1));
     let drop = entities.items.iter().find(|e| e.stack.item == Item::COD).expect("fishing drop").stack;
     assert_eq!(lore(reload(drop)), ["Fishing Bobber", "Bo", "7", "Ada, Bo"]);
+    assert!(!entities.items.iter().any(|e| e.stack.item == Item::SALMON));
+    // A real End level supplies both the location predicate and the hook's
+    // selectors. Ada is closer, but in another level.
+    let end = World::new_remote(Arc::new(world.generator.sibling(Dimension::End)), 2);
+    entities.items.clear();
+    entities.cast_bobber(PlayerId(1), ADA, DVec3::X, 0, 0);
+    entities.bobbers[0].biting = true;
+    assert_eq!(entities.reel(PlayerId(1), ADA, 0, &end, &mut LootRandom::new(1)), Some(1));
+    let salmon = entities.items.iter().find(|e| e.stack.item == Item::SALMON).expect("End catch").stack;
+    assert_eq!(lore(reload(salmon)), ["Fishing Bobber", "Bo", "7", "Ada, Bo"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

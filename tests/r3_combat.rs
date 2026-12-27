@@ -171,13 +171,9 @@ fn a_sweep_wobbles_an_armor_stand_beside_the_target() {
 
 // --- PLY-05b: shields --------------------------------------------------------------------
 
-fn raised_shield(s: &mut PlayerSession) {
+fn raised_shield(s: &mut PlayerSession, w: &World) {
     s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
-    s.inventory.slots[0] = None;
-    assert!(s.start_blocking(0));
-    for _ in 0..6 {
-        s.tick_blocking(0, true);
-    }
+    raised_shield_keeping(s, w);
     assert!(s.blocking());
 }
 
@@ -186,7 +182,7 @@ fn raised_shield(s: &mut PlayerSession) {
 /// hit is stopped by; a sword, an arrow and a mob without an axe don't.
 #[test]
 fn axe_wielding_mobs_disable_shields() {
-    let (_, mut s, mut e) = scene();
+    let (w, mut s, mut e) = scene();
     let vindicator = spawn(&mut e, MobKind::Vindicator, 6.5, 4.5);
     e.mobs[vindicator]
         .equipment
@@ -196,7 +192,7 @@ fn axe_wielding_mobs_disable_shields() {
     assert_eq!(e.hit_disables_shield(by(vindicator)), 5.0);
     assert_eq!(e.hit_disables_shield(by(zombie)), 0.0);
     assert_eq!(e.hit_disables_shield(Cause::mob("was slain by")), 0.0, "no attacker named");
-    raised_shield(&mut s);
+    raised_shield(&mut s, &w);
     let hit = s.shield_intercept_by(0, 5.0, DVec3::X, e.hit_disables_shield(by(vindicator)));
     assert!(hit.blocked && hit.disabled, "{hit:?}");
     assert!(!s.shield_raised());
@@ -216,8 +212,8 @@ fn a_piglin_brutes_axe_disables_shields_too() {
 /// `DamageReduction.resolve` blocks up to and including 90 degrees off the view.
 #[test]
 fn a_shield_blocks_a_hit_from_exactly_its_side() {
-    let (_, mut s, _) = scene();
-    raised_shield(&mut s);
+    let (w, mut s, _) = scene();
+    raised_shield(&mut s, &w);
     let side = DVec3::new(0.0, 0.0, 1.0);
     assert!(s.shield_intercept(0, 1.0, side).blocked);
     assert!(!s.shield_intercept(0, 1.0, DVec3::new(-0.01, 0.0, 1.0)).blocked);
@@ -236,8 +232,8 @@ fn a_shield_stops_a_snowball_from_in_front() {
         hands::ShieldHit,
         stats::{Custom, Type, registry},
     };
-    let (_, mut s, mut e) = scene();
-    raised_shield(&mut s);
+    let (w, mut s, mut e) = scene();
+    raised_shield(&mut s, &w);
     // Thrown from +X (the view) toward -X.
     let snowball = Cause::PLAYER_THROWN;
     let pushes = [Some(Push::projectile(DVec3::new(-1.5, 0.0, 0.0))), None];
@@ -254,7 +250,7 @@ fn a_shield_stops_a_snowball_from_in_front() {
     assert_eq!(sounds(&e), vec![Cue::ShieldBlock]);
     assert_eq!(s.zero_hit(snowball, pushes, &mut jitter), ZeroHit::Refused, "inside the hurt cooldown");
     let (_, mut back, _) = scene();
-    raised_shield(&mut back);
+    raised_shield(&mut back, &w);
     let behind = [Some(Push::projectile(DVec3::new(1.5, 0.0, 0.0))), None];
     assert_eq!(back.zero_hit(snowball, behind, &mut jitter), ZeroHit::Landed);
     assert!(back.player.vel.x > 0.0, "pushed on along the snowball's flight: {:?}", back.player.vel);
@@ -380,7 +376,7 @@ fn fire_spares_netherite_and_hits_never_wear_the_elytra() {
 /// the same protection, and the reload plays no equip sound (`firstTick`).
 #[test]
 fn armor_and_the_offhand_shield_survive_a_save_and_reload() {
-    let (_, mut s, mut e) = scene();
+    let (w, mut s, mut e) = scene();
     let cap = voxelcraft::inventory::components::with_dyed_color(
         Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Leather), 1),
         Some([200, 30, 40]),
@@ -405,15 +401,15 @@ fn armor_and_the_offhand_shield_survive_a_save_and_reload() {
     back.equip_sounds(&mut e);
     assert!(sounds(&e).is_empty(), "nothing plays as a world loads");
     // The reloaded shield still blocks and wears.
-    raised_shield_keeping(&mut back);
+    raised_shield_keeping(&mut back, &w);
     let hit = back.shield_intercept(0, 4.0, DVec3::X);
     assert!(hit.blocked);
     assert!(back.inventory.offhand.unwrap().damage > 120);
 }
 
-fn raised_shield_keeping(s: &mut PlayerSession) {
+fn raised_shield_keeping(s: &mut PlayerSession, w: &World) {
     s.inventory.slots[0] = None;
-    assert!(s.start_blocking(0));
+    assert!(s.start_blocking(0, w));
     for _ in 0..6 {
         s.tick_blocking(0, true);
     }

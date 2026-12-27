@@ -159,21 +159,9 @@ pub fn placed(raw: Block, at: &PlaceContext) -> Option<Block> {
         define::FacingMode::Axis if at.face.z != 0 => ("axis", "z"),
         define::FacingMode::Axis => ("axis", "y"),
         define::FacingMode::Horizontal => ("facing", name(at.facing.opposite().offset())),
-        define::FacingMode::All => ("facing", name(towards(at.look))),
+        define::FacingMode::All => ("facing", name(-crate::world::crafter::nearest_looking(at.look))),
     };
     Some(with_property(raw, property, value).unwrap_or(raw))
-}
-
-/// The direction back from where `look` mostly points.
-fn towards(look: glam::Vec3) -> glam::IVec3 {
-    let size = look.abs();
-    if size.y >= size.x && size.y >= size.z {
-        glam::IVec3::new(0, if look.y > 0.0 { -1 } else { 1 }, 0)
-    } else if size.x >= size.z {
-        glam::IVec3::new(if look.x > 0.0 { -1 } else { 1 }, 0, 0)
-    } else {
-        glam::IVec3::new(0, 0, if look.z > 0.0 { -1 } else { 1 })
-    }
 }
 
 /// A random tick reached a mod's block that asked for them. The block does

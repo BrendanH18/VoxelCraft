@@ -4,7 +4,7 @@
 //! `work_choice`. Every input path (desktop, controller seat, LAN peer)
 //! goes through the shared [`Screen`] transactions here.
 
-use crate::inventory::{HOTBAR_SLOTS, SLOTS, Stack, move_into};
+use crate::inventory::{Stack, move_into};
 use crate::item::Item;
 use crate::render::ui::Ui;
 use crate::world::World;
@@ -14,6 +14,7 @@ use voxelcraft::crafting::stonecutting;
 use voxelcraft::env_cues::Cue;
 use voxelcraft::inventory::components::BannerPattern;
 use voxelcraft::session::PlayerSession;
+use voxelcraft::session::storage::TO_PLAYER;
 
 use super::gui::style;
 use super::hud::SlotRef;
@@ -429,10 +430,6 @@ pub(super) fn accepts(slot: SlotRef, stack: &Stack) -> bool {
     }
 }
 
-fn to_player_order() -> Vec<usize> {
-    (0..HOTBAR_SLOTS).rev().chain((HOTBAR_SLOTS..SLOTS).rev()).collect()
-}
-
 impl Screen<'_> {
     /// The result the open workstation would give now.
     fn workstation_result(&self) -> Option<Stack> {
@@ -544,16 +541,19 @@ impl Screen<'_> {
         if !is_workstation_slot(slot) || !is_workstation(*self.container) {
             return false;
         }
-        if let Some(i) = work_index(slot) {
-            if let Some(stack) = self.session.work[i].take() {
-                self.session.work[i] = self.move_to_player(stack);
+        // `BeaconMenu` returns its payment backwards like a result.
+        // The stonecutter, loom and map table return inputs forwards.
+        if slot == SlotRef::BeaconPayment {
+            if let Some(stack) = self.session.work[0] {
+                self.session.work[0] = self.move_to_player(stack);
             }
+        } else if let Some(i) = work_index(slot) {
+            self.session.return_work_input(i);
         } else if matches!(slot, SlotRef::CutResult | SlotRef::LoomResult | SlotRef::MapResult) {
-            let order = to_player_order();
             for _ in 0..64 * 9 {
                 let Some(result) = self.workstation_result() else { break };
                 let mut slots = self.session.inventory.slots;
-                let left = move_into(result, &mut slots, &order);
+                let left = move_into(result, &mut slots, &TO_PLAYER);
                 if left == Some(result) {
                     break;
                 }
@@ -563,7 +563,7 @@ impl Screen<'_> {
                     self.session.inventory.slots = slots;
                     left
                 } else {
-                    move_into(made, &mut self.session.inventory.slots, &order)
+                    move_into(made, &mut self.session.inventory.slots, &TO_PLAYER)
                 };
                 if let Some(rest) = left {
                     self.entities.throw(rest, self.session.player.eye(), self.session.player.forward().as_dvec3());

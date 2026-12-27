@@ -87,7 +87,7 @@ fn joinery_rebuilds_fences_walls_and_panes_from_their_neighbours() {
 
     // Falling and piston-moved blocks take the same models.
     let _held = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
-    let loose = Loose { seed: [3, 70, -4], biome: [0x91_BD59, 0x77_AB2F, 0xA0_A0A0, 0x3F_76E4] };
+    let loose = Loose { seed: [3, 70, -4], biome: [0x91_BD59, 0x77_AB2F, 0xA0_A0A0, 0x3F_76E4], short_head: false };
     assert!(models::loose_quads(fence, &loose).is_none(), "nothing installed");
     models::install(Some(Arc::new(baked)));
     let quads = models::loose_quads(fence, &loose).expect("the fence's model");
@@ -109,7 +109,7 @@ fn moving_faces_keep_the_packs_shade_direction_separate_from_their_normal() {
     }
     let _held = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
     models::install(Some(Arc::new(baked)));
-    let loose = Loose { seed: [0; 3], biome: [0; 4] };
+    let loose = Loose { seed: [0; 3], biome: [0; 4], short_head: false };
     let mut sides = 0;
     models::visit_loose_quads(Block::OAK_FENCE, &loose, |q, face| {
         assert_eq!(face, 3);

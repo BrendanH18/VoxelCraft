@@ -59,6 +59,12 @@ pub fn own(event: &str) -> Option<Sound> {
                 out.entry(event).or_insert(sound);
             }
         }
+        // LivingEntity and Player use different event names for small and
+        // big falls. Give both our synthesized landings, letting a pack
+        // replace each event independently.
+        out.entry("entity.generic.big_fall".into()).or_insert(Sound::Land);
+        out.entry("entity.generic.small_fall".into())
+            .or_insert(Sound::Event(voxelcraft::event_cues::Cue::PlayerSmallFall));
         out
     });
     let java = event.strip_prefix("minecraft:")?;
@@ -77,10 +83,42 @@ pub enum Choice {
     Stream(PackSound),
 }
 
+/// `AbstractSoundInstance.getVolume` then `Sound.getAttenuationDistance`.
+/// The mixer clamps the gain only after the full volume has set the range.
+pub(super) fn level(volume: f32, scale: f32, distance: f32) -> (f32, f32) {
+    let loudness = volume * scale;
+    (loudness, loudness.max(1.0) * distance)
+}
+
+impl Choice {
+    /// The built-in entry's modifiers, separate from the instance pitch
+    /// sent to guests. A replacement file supplies its own instead.
+    pub(super) fn own(sound: Sound, volume: f32, pitch: f32, rng: &mut Rng) -> Self {
+        use crate::weapons::Cue as Weapon;
+        use voxelcraft::event_cues::Cue;
+        let (sound, scale, rate) = match sound {
+            Sound::Weapon(Weapon::TridentReturn) => (sound, 0.8, [0.8, 1.0, 1.2][rng.next_u32() as usize % 3]),
+            Sound::Weapon(Weapon::TridentHitGround) => (sound, 0.9, 1.0),
+            Sound::Weapon(Weapon::WindBurst) => (sound, 1.0, 1.25),
+            Sound::Event(Cue::BubbleColumnUpwardsAmbient | Cue::BubbleColumnWhirlpoolAmbient) => (sound, 0.6, 1.0),
+            _ => super::pet_sounds::imitation_source(sound).unwrap_or((sound, 1.0, 1.0)),
+        };
+        Self::Own { sound, volume: volume * scale, pitch: pitch * rate }
+    }
+
+    pub(super) fn level(&self, instance: f32) -> (f32, f32) {
+        match self {
+            Self::Own { sound, volume, .. } => level(instance, *volume, sound.attenuation_distance()),
+            Self::File { volume, attenuation, .. } => level(instance, *volume, *attenuation),
+            Self::Stream(file) => level(instance, file.volume, file.attenuation as f32),
+        }
+    }
+}
+
 impl PackSounds {
     /// The sounds `registry` changes, with every file they name decoded
     /// from `stack`.
-    pub fn new(stack: &Stack, registry: Registry, generation: u32) -> Self {
+    pub fn new(stack: &Stack, mut registry: Registry, generation: u32) -> Self {
         let mut by_sound = vec![None; Sound::COUNT];
         let mut changed = 0;
         for sound in Sound::all() {
@@ -90,6 +128,23 @@ impl PackSounds {
             // and their own decoders ([`super::record`]), not from here.
             if streamed(&event) {
                 continue;
+            }
+            // The fixture folds each event's built-in entries into one
+            // weight. Restore these references when the source changes so
+            // even a pack appending to either event gets the new weights.
+            if let Some((source, volume, pitch)) = super::pet_sounds::imitation_source(sound)
+                && let Some(name) = source.java_event()
+                && registry
+                    .events
+                    .get(&format!("minecraft:{name}"))
+                    .is_some_and(|r| !matches!(r.entries.as_slice(), [Entry::Vanilla { .. }]))
+                && let Some(r) = registry.events.get_mut(&event)
+            {
+                for entry in &mut r.entries {
+                    if matches!(entry, Entry::Vanilla { .. }) {
+                        *entry = Entry::Event(PackSound { volume, pitch, ..PackSound::new(name.clone()) });
+                    }
+                }
             }
             let Some(r) = registry.events.get(&event) else { continue };
             let own_only = r.entries.len() == 1 && matches!(r.entries[0], Entry::Vanilla { .. });
@@ -177,7 +232,7 @@ impl PackSounds {
         Some(match pick {
             // v1.13 Track 4: an entry naming another event plays that one's.
             Pick::Vanilla { event: from, volume, pitch } => match if from == event { sound } else { own(&from) } {
-                Some(sound) => Choice::Own { sound, volume, pitch },
+                Some(sound) => Choice::own(sound, volume, pitch, rng),
                 None => SILENT,
             },
             Pick::File(s) => match self.files.get(&s.name) {

@@ -835,7 +835,7 @@ impl Particle {
     /// (`DripParticle.isGlowing`), whichever drip it is part of.
     pub fn block_light(&self, t: f32) -> f32 {
         match self.style {
-            Kind::LavaDrip if !self.honey && !self.nectar => 1.0,
+            Kind::LavaDrip if !self.honey => 1.0,
             style => style.block_light(t),
         }
     }

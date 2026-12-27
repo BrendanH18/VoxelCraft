@@ -1279,8 +1279,7 @@ impl Mob {
             return false;
         }
         let speed = self.goal_speed(melee_traits(self.kind).0);
-        self.walk_to(world, v.pos.floor().as_ivec3(), 0, speed, true)
-            || crate::entity::endermite::within_melee(self.pos, self.shape(), v.pos, v.shape)
+        self.walk_to(world, v.pos.floor().as_ivec3(), 0, speed, true) || self.in_melee_reach(v.pos, v.shape)
     }
 
     /// `MeleeAttackGoal.canContinueToUse`; the spider's `SpiderAttackGoal`
@@ -1341,8 +1340,7 @@ impl Mob {
         let wish = self.pursue(world, v.pos, speed, sees || unseen, true, rng);
         let h = self.hostile_goals_mut();
         h.next_attack = (h.next_attack - 1).max(0);
-        if h.next_attack <= 0 && crate::entity::endermite::within_melee(self.pos, self.shape(), v.pos, v.shape) && sees
-        {
+        if h.next_attack <= 0 && sees && self.in_melee_reach(v.pos, v.shape) {
             self.hostile_goals_mut().next_attack = melee_interval(self.kind);
             self.attack_cooldown = 1.0;
             // v1.2 Track 2: `IronGolem.doHurtTarget`.
@@ -2083,14 +2081,11 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
                     && self.cands.iter().any(|c| {
                         c.uid == uid
                             && c.view.alive
-                            // v1.2 Track 1: `AbstractIllager.canAttack` refuses
-                            // baby villagers; `Mob.canAttack` refuses ghasts.
+                            && c.kind.can_be_mob_target()
+                            // `AbstractIllager.canAttack` refuses baby villagers.
                             && !(crate::entity::illager::is_illager(self.m.kind) && c.baby && drowned::villager(c.kind))
-                            && !(raider_kind(self.m.kind) && c.kind == MobKind::Ghast)
                             // v1.2 Track 2: `IronGolem.canAttack`: no creeper.
                             && !(golem && c.kind == MobKind::Creeper)
-                            // v1.2 Track 2b: `Mob.canAttack` refuses ghasts.
-                            && !(track_2b(self.m.kind) && c.kind == MobKind::Ghast)
                     })
             }
         }
@@ -2312,11 +2307,6 @@ fn shulker_defense_reach(m: &Mob, range: f64) -> DVec3 {
     reach
 }
 
-/// v1.2 Track 2b: the kinds this track moved onto these tables.
-fn track_2b(kind: MobKind) -> bool {
-    matches!(kind, MobKind::Guardian | MobKind::ElderGuardian | MobKind::Vex | MobKind::Shulker | MobKind::Wither)
-}
-
 /// v1.2 Track 1: what a Johnny vindicator may pick among mobs
 /// (`LivingEntity.attackable`, never an ally: `#illager_friends`; never a
 /// ghast, `Mob.canAttack`). Armor stands aren't mobs here.
@@ -2422,7 +2412,8 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
             T::VexOwner => {
                 let pick = self.owner_target.filter(|&foe| match foe {
                     Foe::Player(id) => self.ctx.players.iter().any(|t| t.id == id && t.alive && !t.spectator),
-                    Foe::Mob(uid) => uid != self.m.uid && self.cands.iter().any(|c| c.uid == uid && c.view.alive),
+                    // Even a non-combat search goes through Mob.setTarget.
+                    Foe::Mob(_) => self.can_attack(foe),
                 });
                 self.m.hostile_goals_mut().found = pick;
                 pick.is_some()

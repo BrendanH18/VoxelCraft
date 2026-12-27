@@ -2,7 +2,9 @@
 //! `PackCompatibility` and `OverlayMetadataSection` for resource packs
 //! (`PackType.CLIENT_RESOURCES`).
 
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+use crate::commands::reader::{Position, Reader};
 
 /// `PackFormat`: a major and minor version; `minor` [`PackFormat::ANY`]
 /// stands for every minor of its major (`"104.*"`).
@@ -227,12 +229,187 @@ impl Intermediary {
     }
 }
 
-/// `ComponentSerialization.CODEC` as plain text: a string, a list of
-/// components, or an object's `text` (or `translate` key, looked up in
-/// the active language) followed by its `extra`. `None` when it isn't a
-/// component.
+/// `ComponentSerialization.createLegacyComponentMatcher`: an explicit
+/// discriminator selects one codec. Without it, take the first form that
+/// decodes successfully, even if an earlier one has a malformed field.
+fn component_kind<T>(
+    o: &Map<String, Value>,
+    field: &str,
+    kinds: &[&str],
+    mut parse: impl FnMut(&str) -> Option<T>,
+) -> Option<T> {
+    match o.get(field) {
+        Some(kind) => parse(kind.as_str()?),
+        None => kinds.iter().copied().find_map(parse),
+    }
+}
+
+/// Parse selectors without evaluating them against a world.
+fn selector(text: &str) -> Option<&str> {
+    use crate::commands::selector::{ENTITIES, Selector};
+
+    let mut reader = Reader::quiet(text);
+    Selector::parse(&mut reader, ENTITIES).ok()?;
+    reader.done().then_some(text)
+}
+
+/// `NbtContents` needs both a path and a data source, even when nothing
+/// resolves the component. Its two display modes are mutually exclusive.
+fn nbt_component(o: &Map<String, Value>) -> Option<()> {
+    let mut path = Reader::quiet(o.get("nbt")?.as_str()?);
+    crate::commands::nbt_path::NbtPath::parse(&mut path).ok()?;
+    let flag = |key: &str| o.get(key).and_then(Value::as_bool).unwrap_or(false);
+    if !path.done() || flag("interpret") && flag("plain") {
+        return None;
+    }
+    component_kind(o, "source", &["entity", "block", "storage"], |source| {
+        let target = o.get(source)?.as_str()?;
+        match source {
+            "entity" => selector(target).map(|_| ()),
+            "storage" => crate::commands::function::identifier(target).map(|_| ()),
+            "block" => {
+                let mut pos = Reader::quiet(target);
+                Position::parse(&mut pos, false, true).ok()?;
+                pos.done().then_some(())
+            }
+            _ => None,
+        }
+    })
+}
+
+/// `ResolvableProfile` can omit the name. Check its other fields before
+/// treating it as an unnamed head, without fetching a profile or skin.
+fn check_profile(profile: &Map<String, Value>) -> Option<()> {
+    if let Some(id) = profile.get("id") {
+        let words = id.as_array()?;
+        if words.len() != 4 || !words.iter().all(Value::is_number) {
+            return None;
+        }
+    }
+    if let Some(properties) = profile.get("properties") {
+        // ExtraCodecs.PROPERTY_MAP accepts either the old multimap or
+        // up to 16 property records. String limits count UTF-16 units.
+        match properties {
+            Value::Object(map) if map.len() <= 16 => {
+                for values in map.values() {
+                    if !values.as_array()?.iter().all(Value::is_string) {
+                        return None;
+                    }
+                }
+            }
+            Value::Array(list) if list.len() <= 16 => {
+                for entry in list {
+                    let name = entry.get("name")?.as_str()?;
+                    let value = entry.get("value")?.as_str()?;
+                    if name.encode_utf16().count() > 64 || value.encode_utf16().count() > 32_767 {
+                        return None;
+                    }
+                    if let Some(signature) = entry.get("signature")
+                        && signature.as_str()?.encode_utf16().count() > 1024
+                    {
+                        return None;
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    for field in ["texture", "cape", "elytra"] {
+        if let Some(id) = profile.get(field) {
+            crate::commands::function::identifier(id.as_str()?)?;
+        }
+    }
+    if let Some(model) = profile.get("model")
+        && !matches!(model.as_str()?, "wide" | "slim")
+    {
+        return None;
+    }
+    Some(())
+}
+
+/// Java 26.4.1 `AtlasSprite` and `PlayerSprite` default plain-text
+/// fallbacks. The `object` discriminator may be omitted.
+fn object_label(o: &Map<String, Value>) -> Option<String> {
+    fn short(id: &str) -> Option<&str> {
+        crate::commands::function::identifier(id)?;
+        Some(id.strip_prefix("minecraft:").or_else(|| id.strip_prefix(':')).unwrap_or(id))
+    }
+    component_kind(o, "object", &["atlas", "player"], |kind| match kind {
+        "atlas" => {
+            let sprite = short(o.get("sprite")?.as_str()?)?;
+            let atlas = match o.get("atlas") {
+                Some(a) => short(a.as_str()?)?,
+                None => "blocks",
+            };
+            Some(if atlas == "blocks" { format!("[{sprite}]") } else { format!("[{sprite}@{atlas}]") })
+        }
+        "player" => {
+            if let Some(hat) = o.get("hat") {
+                hat.as_bool()?;
+            }
+            let name = match o.get("player")? {
+                Value::String(name) => name,
+                Value::Object(profile) => {
+                    check_profile(profile)?;
+                    let Some(name) = profile.get("name") else { return Some("[unknown player head]".into()) };
+                    name.as_str()?
+                }
+                _ => return None,
+            };
+            (name.len() <= 16 && name.bytes().all(|c| c.is_ascii_graphic())).then(|| format!("[{name} head]"))
+        }
+        _ => None,
+    })
+}
+
+/// `ComponentSerialization.CODEC` as plain text, with translations from
+/// the active language. As in `Component.getString`, a selector shows its
+/// source, unresolved scores and NBT contribute nothing, and an object
+/// shows its fallback. All of them keep their `extra` siblings.
 pub fn component_text(v: &Value) -> Option<String> {
-    let mut out = String::new();
+    // The separator and fallback codecs require components, even though
+    // older pack descriptions here also accept bare numbers and booleans.
+    fn nested(v: &Value, out: &mut String) -> Option<()> {
+        match v {
+            Value::Number(_) | Value::Bool(_) => None,
+            _ => walk(v, out),
+        }
+    }
+
+    fn contents(kind: &str, o: &Map<String, Value>, out: &mut String) -> Option<()> {
+        match kind {
+            "text" => out.push_str(o.get("text")?.as_str()?),
+            "translatable" => {
+                let key = o.get("translate")?.as_str()?;
+                let fallback = o.get("fallback").and_then(Value::as_str).unwrap_or(key);
+                out.push_str(&super::lang::text(key, fallback));
+            }
+            "keybind" => out.push_str(o.get("keybind")?.as_str()?),
+            "selector" => {
+                let source = selector(o.get("selector")?.as_str()?)?;
+                if let Some(separator) = o.get("separator") {
+                    nested(separator, &mut String::new())?;
+                }
+                out.push_str(source);
+            }
+            "score" => {
+                let score = o.get("score")?;
+                score.get("name")?.as_str()?;
+                score.get("objective")?.as_str()?;
+            }
+            "nbt" => nbt_component(o)?,
+            "object" => {
+                let label = object_label(o)?;
+                match o.get("fallback") {
+                    Some(fallback) => nested(fallback, out)?,
+                    None => out.push_str(&label),
+                }
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
     fn walk(v: &Value, out: &mut String) -> Option<()> {
         match v {
             Value::String(s) => out.push_str(s),
@@ -244,14 +421,8 @@ pub fn component_text(v: &Value) -> Option<String> {
                 }
             }
             Value::Object(o) => {
-                if let Some(t) = o.get("text") {
-                    out.push_str(t.as_str()?);
-                } else if let Some(key) = o.get("translate").and_then(Value::as_str) {
-                    let fallback = o.get("fallback").and_then(Value::as_str).unwrap_or(key);
-                    out.push_str(&super::lang::text(key, fallback));
-                } else {
-                    out.push_str(o.get("keybind").and_then(Value::as_str)?);
-                }
+                const KINDS: &[&str] = &["text", "translatable", "keybind", "score", "selector", "nbt", "object"];
+                component_kind(o, "type", KINDS, |kind| contents(kind, o, out))?;
                 if let Some(extra) = o.get("extra") {
                     walk(extra, out)?;
                 }
@@ -260,6 +431,7 @@ pub fn component_text(v: &Value) -> Option<String> {
         }
         Some(())
     }
+    let mut out = String::new();
     walk(v, &mut out)?;
     Some(strip_formatting(&out))
 }
@@ -414,6 +586,65 @@ mod tests {
         )
         .unwrap();
         assert_eq!(m.description, "Gold pack!");
+    }
+
+    #[test]
+    fn rich_descriptions_read_as_unresolved_plain_text() {
+        use serde_json::json;
+
+        // Java 26.4.1 ComponentSerialization.CODEC and Component.getString().
+        for (component, expected) in [
+            (json!({"selector":"@p"}), "@p"),
+            (json!({"type":"selector","text":"ignored","selector":"@a"}), "@a"),
+            (json!({"score":{},"selector":"@a"}), "@a"),
+            (json!({"score":{"name":"*","objective":"points"}}), ""),
+            (json!({"nbt":"Name","storage":"demo:pack"}), ""),
+            (json!({"nbt":"Health","entity":"@s","extra":["HP"]}), "HP"),
+            (json!({"nbt":"Name","entity":false,"storage":"demo:pack"}), ""),
+            (json!({"object":"atlas","sprite":"minecraft:block/stone"}), "[block/stone]"),
+            (json!({"sprite":"demo:logo","atlas":"minecraft:gui"}), "[demo:logo@gui]"),
+            (json!({"type":"object","player":"Mira"}), "[Mira head]"),
+            (json!({"sprite":false,"player":"Mira"}), "[Mira head]"),
+            (json!({"object":"player","player":{}}), "[unknown player head]"),
+            (json!({"player":{"id":[0,1,2,3],"properties":{"textures":["a"]}}}), "[unknown player head]"),
+            (json!({"player":{"name":"Mira","properties":[{"name":"textures","value":"a"}]}}), "[Mira head]"),
+            (json!({"player":{"name":"Mira"},"fallback":{"text":"M","extra":["!"]}}), "M!"),
+            (json!({"player":"Mira","fallback":{"selector":"@e[type=pig]"}}), "@e[type=pig]"),
+        ] {
+            assert_eq!(component_text(&component).as_deref(), Some(expected), "{component}");
+        }
+    }
+
+    #[test]
+    fn malformed_rich_descriptions_are_still_rejected() {
+        use serde_json::json;
+
+        for component in [
+            json!({}),
+            json!({"type":"unknown","text":"ignored"}),
+            json!({"selector":"@bad"}),
+            json!({"selector":"@p","separator":{}}),
+            json!({"selector":"@p","separator":false}),
+            json!({"score":{"name":"*"}}),
+            json!({"score":{"name":1,"objective":"x"}}),
+            json!({"type":"score","score":{},"selector":"@p"}),
+            json!({"nbt":"Name"}),
+            json!({"nbt":"Name","source":"entity","block":"~ ~ ~"}),
+            json!({"nbt":"Health","entity":"@s","plain":true,"interpret":true}),
+            json!({"object":"atlas","fallback":"no sprite"}),
+            json!({"sprite":"demo:badge","fallback":0}),
+            json!({"object":"atlas","sprite":false,"player":"Mira"}),
+            json!({"object":"player","player":false}),
+            json!({"player":{"id":"bad"}}),
+            json!({"player":{"name":"Mira","properties":[{"name":"textures"}]}}),
+            json!({"player":{"name":"Mira","model":"default"}}),
+            json!({"player":{"name":"Mira","texture":"Invalid!"}}),
+            json!({"object":"unknown","sprite":"demo:badge"}),
+            json!({"text":"pack","extra":[{"player":"Mira","fallback":{}}]}),
+        ] {
+            let value = json!({"pack":{"description":component,"min_format":104,"max_format":104}});
+            assert!(read(value.to_string().as_bytes()).is_err(), "{value}");
+        }
     }
 
     #[test]

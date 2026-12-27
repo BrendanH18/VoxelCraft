@@ -1,10 +1,13 @@
 //! Device-free structure terrain timing; fresh generators, all vertical rows.
 use glam::{IVec2, IVec3};
 use std::{hint::black_box, time::Instant};
-use voxelcraft::world::terrain::{Dimension, Generator};
+use voxelcraft::world::terrain::{Dimension, Generation, Generator};
 fn main() {
     if std::env::args().any(|a| a == "--probe-village") {
-        probe_village();
+        // Exercise both catalogues and the current placement rules.
+        for generation in [Generation::V3, Generation::V6, Generation::LATEST] {
+            probe_village(generation);
+        }
         return;
     }
     if std::env::args().any(|a| a == "--locations") {
@@ -54,10 +57,10 @@ fn main() {
     }
 }
 
-/// A block-based regression probe usable on the parent generator too. Seed 42's
-/// nearest plains village has wood roofs, so the natural-ground predicate does
-/// not mistake sandstone/terracotta buildings for terrain.
-fn probe_village() {
+/// Compare the terrain around rigid pieces with each piece's origin.
+/// An uphill neighbour contributes just as much as a drop of the same
+/// height. The origin need not be the doorway or the support plane.
+fn probe_village(generation: Generation) {
     use voxelcraft::world::{
         block::Block,
         chunk::CHUNK_SIZE_I,
@@ -65,14 +68,15 @@ fn probe_village() {
         village::SPACING,
     };
     for seed in [42, 12345, 2024] {
-        let g = Generator::new(seed);
+        let g = Generator::with_generation(seed, Dimension::Overworld, generation);
         let at = g.villages.nearest(&g, IVec3::ZERO).unwrap();
         let r = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16 * SPACING));
         let village = g.villages.get(&g, r).unwrap();
+        let templates = &village.library().templates;
         let mut chunks = std::collections::HashMap::new();
         let mut building = std::collections::HashSet::new();
         for p in &village.placed {
-            let t = &jigsaw::villages().templates[p.template as usize];
+            let t = &templates[p.template as usize];
             if t.projection != Projection::Rigid {
                 continue;
             }
@@ -98,7 +102,7 @@ fn probe_village() {
         let mut worst = (0, 0, 0, 0);
         let mut checked = 0;
         for p in &village.placed {
-            if jigsaw::villages().templates[p.template as usize].projection != Projection::Rigid {
+            if templates[p.template as usize].projection != Projection::Rigid {
                 continue;
             }
             let b = p.bounds;
@@ -133,12 +137,13 @@ fn probe_village() {
                                     | Block::WET_FARMLAND
                                     | Block::RED_SAND
                                     | Block::SANDSTONE
+                                    | Block::TERRACOTTA
                                     | Block::SNOW
                             ) || b.terracotta_colour().is_some()
                                 || b == voxelcraft::world::overworld_blocks::PODZOL
                                 || b == voxelcraft::world::overworld_blocks::COARSE_DIRT
                         })
-                        .unwrap();
+                        .unwrap_or_else(|| panic!("{generation:?} seed {seed}: no terrain at ({x}, {z})"));
                     if (h - p.origin.y).abs() > ring {
                         ring = (h - p.origin.y).abs();
                         worst = (x, z, h, p.origin.y);
@@ -148,10 +153,15 @@ fn probe_village() {
             }
         }
         println!(
-            "seed {seed} village {at}: {} pieces, {checked} generated first-ring columns, max floor error {ring}",
+            "{generation:?} seed {seed} village {at}: {} pieces, {checked} first-ring samples, max absolute height difference from piece origin {ring}",
             village.placed.len()
         );
-        println!("worst ring (x,z,height,floor) {worst:?}");
-        assert!(checked > 0 && ring <= 3, "generated village ring error {ring}");
+        println!("largest difference (x,z,terrain_y,origin_y) {worst:?}");
+        assert!(checked > 0, "no rigid village pieces");
+        // Only the older generators reject pieces outside a terrain envelope.
+        // From generation 7, assemble_adapted allows overhangs on steep ground.
+        if generation < Generation::V7 {
+            assert!(ring <= 3, "generated village ring error {ring}");
+        }
     }
 }

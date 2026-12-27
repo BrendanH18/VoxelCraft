@@ -69,8 +69,8 @@ pub fn pick(month: u32, day: u32, player: Option<&str>, mut roll: impl FnMut(usi
     Some(splashes[roll(splashes.len()) % splashes.len()].clone())
 }
 
-/// The month (1..=12) and day of `unix_seconds`, in UTC (Java reads the
-/// local calendar; the game has no time zone data).
+/// UTC fallback for [`crate::special_dates::today`] when the system's
+/// local calendar is unavailable. Returns the month (1..=12) and day.
 pub fn utc_date(unix_seconds: u64) -> (u32, u32) {
     // Howard Hinnant's `civil_from_days`.
     let z = (unix_seconds / 86_400) as i64 + 719_468;

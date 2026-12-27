@@ -188,15 +188,10 @@ impl Entities {
     }
     pub(super) fn breed_villagers<W: MobWorld + ?Sized>(&mut self, world: &W) {
         self.mob_index.rebuild(&self.mobs);
-        self.claimed_beds.clear();
-        for m in &self.mobs {
-            if m.alive()
-                && m.kind == MobKind::Villager
-                && let Some(home) = m.villager.as_ref().and_then(|v| v.home)
-            {
-                self.claimed_beds.insert(home);
-            }
-        }
+        // New residents may have acquired homes since the POI pass.
+        // VillagerMakeLove.takeVacantBed checks this level's HOME tickets,
+        // including those still held by villagers in other dimensions.
+        self.rebuild_poi_claims();
         // `VillagerMakeLove` runs only in the idle activity (`getIdlePackage`).
         let tick = (self.village_time.rem_euclid(1.0) * 24000.0) as u32;
         let idle = self.dimension.villager_activity(tick, false) == super::villager::Activity::Idle;
@@ -244,8 +239,7 @@ impl Entities {
             world.village_pois(&mut |p, b| {
                 let d = p.as_dvec3().distance_squared(pos);
                 if b.is_bed_head()
-                    && !self.claimed_beds.contains(&p)
-                    && !self.storage.claims_bed(p)
+                    && !self.bed_claimed(p)
                     && d < distance
                     && [p + IVec3::Y, p + IVec3::Y * 2]
                         .into_iter()

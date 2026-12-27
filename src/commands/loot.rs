@@ -12,6 +12,7 @@ use super::{Server, Source, Target};
 use crate::entity::equipment::Slot;
 use crate::entity::targets::Key;
 use crate::inventory::Stack;
+use crate::loot_data::condition::Input;
 use crate::loot_data::table::Table;
 use crate::loot_data::{full_id, slot};
 
@@ -96,14 +97,14 @@ pub fn parse(r: &mut Reader) -> Parse<LootCmd> {
     let source = match r.literal(&["fish", "kill", "loot", "mine"])? {
         "fish" => {
             r.space()?;
-            let table = resource_or_id(r, Table::parse)?;
+            let table = resource_or_id(r, |v| Input::Nbt.table(v))?;
             r.space()?;
             let pos = Position::parse(r, false, true)?;
             LootSource::Fish(table, pos, tool(r)?)
         }
         "loot" => {
             r.space()?;
-            LootSource::Loot(resource_or_id(r, Table::parse)?)
+            LootSource::Loot(resource_or_id(r, |v| Input::Nbt.table(v))?)
         }
         "kill" => {
             r.space()?;
@@ -286,7 +287,7 @@ impl Server<'_> {
                 // player with infinite materials (creative), who loses the
                 // rest.
                 if over == 0 || session.mode.is_creative() {
-                    self.reward_pickup_sound(player);
+                    self.reward_pickup_sound(player, source.dimension);
                     continue;
                 }
                 let (id, eye, dir) = (session.id, session.player.eye(), session.player.forward().as_dvec3());
@@ -304,12 +305,12 @@ impl Server<'_> {
     /// player (`level.playSound(null, ..)`: players source, volume 0.2,
     /// pitch `((r - r) * 0.7 + 1) * 2`), for every player in the 16 blocks
     /// such a quiet sound reaches.
-    fn reward_pickup_sound(&mut self, player: usize) {
+    fn reward_pickup_sound(&mut self, player: usize, dimension: crate::world::terrain::Dimension) {
         let pos = self.players[player].session.player.pos;
         let pitch = ((self.rng.next_f32() - self.rng.next_f32()) * 0.7 + 1.0) * 2.0;
         let played = super::PlayedSound { sound: "entity.item.pickup".into(), source: 7, pos, volume: 0.2, pitch };
-        for p in &self.players {
-            if p.session.player.pos.distance_squared(pos) < 16.0 * 16.0 {
+        for (i, p) in self.players.iter().enumerate() {
+            if self.in_level(Target::Player(i), dimension) && p.session.player.pos.distance_squared(pos) < 16.0 * 16.0 {
                 self.outputs.push(super::Output::Sound(p.session.id, played.clone()));
             }
         }
@@ -330,25 +331,29 @@ impl Server<'_> {
             return Ok(self.roll_pack_table(source, &t, &roll));
         }
         let active = self.sequence_level()?;
-        if id == FISHING {
-            let level = self.level_of(source.dimension).unwrap_or(active);
-            let p = roll.origin.floor().as_ivec3();
-            let jungle = self.levels[level].world.generator.shape == crate::world::terrain::Dimension::Overworld
-                && self.levels[level].world.biome_at(p).is_jungle();
-            let world = &mut *self.levels[active].world;
-            let seed = world.generator.seed;
-            let mut rng = *world.loot_sequences.get(seed, FISHING);
-            // No hook: `fishing_hook{in_open_water}` fails, so no treasure.
-            let ctx = crate::entity::CatchContext { open_water: false, jungle };
-            let caught = crate::entity::roll_catch(&mut rng, 0, ctx);
-            *world.loot_sequences.get(seed, FISHING) = rng;
-            return Ok(caught.into_iter().collect());
-        }
         if let Some(key) = crate::world::loot::builtin_table_key(id) {
-            return Ok(self.levels[active].world.loot_stacks(&key, roll.origin.floor().as_ivec3()));
+            // The server keeps the sequence and map numbers on its active
+            // world. Explorer searches and conditions use the source level.
+            let level = self.level_of(source.dimension).unwrap_or(active);
+            let seed = self.levels[active].world.generator.seed;
+            let mut rng = *self.levels[active].world.loot_sequences.get(seed, id);
+            let mut maps = std::mem::take(&mut self.levels[active].world.maps);
+            let packs = crate::datapack::active::active();
+            let items = self.with_roll_context(source, &roll, &mut rng, |ctx| {
+                let generator = &self.levels[level].world.generator;
+                let at = roll.origin.floor().as_ivec3();
+                crate::world::loot::roll_items_in(&key, ctx, packs.as_deref(), &mut |s| {
+                    maps.explorer_stack(generator, at, s, 50)
+                })
+            });
+            self.levels[active].world.maps = maps;
+            *self.levels[active].world.loot_sequences.get(seed, id) = rng;
+            return Ok(items);
         }
-        // v1.8 Track 1: Java's other built-in tables (blocks, mobs,
-        // gameplay), rolled as data with the command's context.
+        // Like Java's NestedLootTable, roll built-ins such as gameplay/fishing
+        // as data so pack children inherit the command or reward context
+        // and the parent's random sequence. Only a real hook can pass its
+        // open-water treasure condition.
         match crate::loot_data::builtin::referenced(id) {
             Some(t) => Ok(self.roll_pack_table(source, t, &roll)),
             None => Err(format!("Can't find element '{id}' in registry 'minecraft:loot_table'")),
@@ -465,8 +470,6 @@ impl Server<'_> {
         Ok((level, p))
     }
 }
-
-const FISHING: &str = "minecraft:gameplay/fishing";
 
 /// `getRandomItems`: stacks split to their size.
 fn split(drops: Vec<Stack>) -> Vec<Stack> {

@@ -23,8 +23,6 @@
 # nothing else running; the builds and the runs take a while (about 1 h 10 min with the
 # defaults: 2 builds, then 2 x 3 x 3 x 3 runs of 60 s plus loading).
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
-root=$(pwd)
 base=v0.17 head=HEAD rds="8 16 24" scenes=survival,streaming,entities repeats=3 seconds=60
 out="" table_only=""
 while [ $# -gt 0 ]; do
@@ -37,11 +35,13 @@ while [ $# -gt 0 ]; do
         --seconds) seconds=$2; shift ;;
         --out) out=$2; shift ;;
         --table) table_only=$2; shift ;;
-        -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '1d; /^#/!q; s/^# \{0,1\}//p' "$0"; exit 0 ;;
         *) echo "compare-render-distance: unknown option $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
 done
+cd "$(git rev-parse --show-toplevel)"
+root=$(pwd)
 
 table() {
     python3 - "$1" <<'PY'

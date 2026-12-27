@@ -10,7 +10,7 @@ use voxelcraft::{
     enchant::{Enchantment, Enchants},
     entity::Entities,
     inventory::{
-        Inventory, Lodestone, Stack, click_slot,
+        Inventory, Lodestone, SLOTS, STACK_NAME_MAX, Stack, StackName, click_slot,
         components::{
             self as c, BannerLayer, BannerPattern, BannerPatterns, Payload, Trim, TrimMaterial, TrimPattern,
             WrittenBook,
@@ -18,6 +18,7 @@ use voxelcraft::{
         move_into, stack_from_str, stack_to_string,
     },
     item::{ArmorMaterial, ArmorPiece, Item, Tier, ToolKind},
+    text::{self, Text},
     world::{
         World,
         block::Block,
@@ -101,6 +102,11 @@ fn samples() -> Vec<Stack> {
         Stack::new(Block::LIGHT, 1)
             .with_own("block_state", Some(&serde_json::json!({"level":"4", "waterlogged":"true"})))
             .unwrap(),
+        Stack::new(Item::BOOK, 1).with_name("\u{1}Journal").unwrap(),
+        Stack {
+            name: StackName::styled(&Text::colored("\u{1}Key", text::GOLD)).unwrap(),
+            ..Stack::new(Item::STICK, 1)
+        },
     ]
 }
 
@@ -376,6 +382,86 @@ fn stack_strings_round_trip_every_component() {
     // A saved payload past Java's limits is rejected.
     let json = serde_json::to_vec(&serde_json::json!({"writable_book": vec!["p"; 101]})).unwrap();
     assert_eq!(c::Payload::from_field(&base64(&json)), None);
+}
+
+#[test]
+fn plain_names_starting_with_the_style_marker_survive_inventory_saves() {
+    let mut inv = Inventory::default();
+    let longest = "\u{1}".repeat(STACK_NAME_MAX);
+    for (i, name) in [
+        "\u{1}",
+        "\u{1}\u{1}book:|,#~\n🦊",
+        "\u{1}\"quoted\"",
+        "\u{1}\"\\u0001nested\"",
+        "\u{1}{\"text\":\"literal\",\"bold\":true}",
+        "\u{1}[\"literal\"]",
+        "\u{1}§aGreen",
+        "§r\u{1}after reset", // Only the displayed text starts with the marker.
+        &longest,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        inv.slots[i] = Some(Stack::new(Item::BOOK, 1).with_name(name).unwrap());
+    }
+    inv.slots[SLOTS - 1] = Some(Stack::new(Item::DIAMOND, 5));
+    let saved = inv.serialize();
+    assert_eq!(Inventory::deserialize(&saved).as_ref(), Some(&inv));
+    assert_eq!(Inventory::from_profile(&saved).as_ref(), Some(&inv));
+    assert!(StackName::new(&format!("{longest}x")).is_none());
+}
+
+#[test]
+fn plain_names_cannot_alias_interned_styles_in_either_order() {
+    for (words, plain_first) in [("First", true), ("Second", false)] {
+        let rich = Text::colored(words, text::RED);
+        let literal = format!("\u{1}{}", text::encode(&rich));
+        let plain = || Stack::new(Item::BOOK, 1).with_name(&literal).unwrap();
+        let styled = || Stack { name: StackName::styled(&rich).unwrap(), ..Stack::new(Item::BOOK, 1) };
+        let (a, b) = if plain_first { (plain(), styled()) } else { (styled(), plain()) };
+        assert!(!a.stacks_with(&b));
+        let mut inv = Inventory::default();
+        inv.add_stack(a);
+        inv.add_stack(b);
+        let back = Inventory::deserialize(&inv.serialize()).unwrap();
+        let plain_slot = usize::from(!plain_first);
+        let name = back.get(plain_slot).unwrap().name;
+        assert_eq!(name.as_str(), Some(literal.as_str()));
+        assert_eq!(name.styled_json(), None);
+        assert_eq!(back.get(1 - plain_slot).unwrap().name.text(), Some(rich));
+        assert_eq!(back, inv);
+    }
+}
+
+#[test]
+fn legacy_unescaped_marker_names_load_with_the_rest_of_the_inventory() {
+    let mut slots = ["-"; SLOTS];
+    slots[0] = "304:1:0::0:01:0";
+    slots[1] = "304:1:0::0:0101626f6f6b:0";
+    slots[2] = "304:1:0::0:017b:0";
+    slots[3] = "304:1:0::0:410142:0";
+    slots[4] = "304:1:0::0:01225222:0";
+    // A red R saved as U+0001 followed by {"extra":[{"color":"red","text":"R"}],"text":""}.
+    slots[5] = concat!(
+        "304:1:0::0:017b226578747261223a5b7b22636f6c6f72223a22726564222c",
+        "2274657874223a2252227d5d2c2274657874223a22227d:0"
+    );
+    slots[6] = "304:12";
+    let inv = Inventory::from_profile(&slots.join(",")).unwrap();
+    for (i, name) in ["\u{1}", "\u{1}\u{1}book", "\u{1}{", "A\u{1}B", "\u{1}\"R\""].into_iter().enumerate() {
+        assert_eq!(inv.get(i).unwrap().name.as_str(), Some(name));
+    }
+    assert_eq!(inv.get(5).unwrap().name.text(), Some(Text::colored("R", text::RED)));
+    assert_eq!(inv.get(6), Some(Stack::new(Item::BOOK, 12)));
+    // Older component readers understand a marked JSON string with the literal name.
+    assert_eq!(stack_to_string(inv.get(0)), "304:1:0::0:01225c753030303122:0");
+    assert_eq!(stack_to_string(inv.get(3)), slots[3]);
+    assert_eq!(stack_to_string(inv.get(5)), slots[5]);
+    assert_eq!(Inventory::deserialize(&inv.serialize()), Some(inv));
+    let full = "78".repeat(STACK_NAME_MAX);
+    for bad in ["01f", "01zz", "01ff", &format!("01{full}"), &format!("01225c7530303031{full}22")] {
+        assert_eq!(stack_from_str(&format!("304:1:0::0:{bad}:0")), None);
+    }
 }
 
 /// Standard unpadded base64, written independently of the game's encoder.

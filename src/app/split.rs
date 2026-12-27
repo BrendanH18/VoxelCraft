@@ -802,11 +802,8 @@ impl Game {
         let feet = self.view_feet(a, scene.alpha);
         let eye =
             feet + (a.player.eye() - a.player.pos) + glam::DVec3::Y * a.player.camera_eye_offset(scene.alpha as f32);
-        let distance = self.mobs.entities.camera_distance(a.player.vehicle, a.session.third_person_distance());
-        let (camera, forward) = match voxelcraft::camera::sleeping_view(&a.player, bot.camera.first_person()) {
-            Some((lift, forward)) => (eye + lift, forward),
-            None => bot.camera.view_at(&self.world, eye, self.view_look(&a.session, scene.alpha as f32), distance),
-        };
+        let look = self.view_look(&a.session, scene.alpha as f32);
+        let (camera, forward) = self.camera_pose(&a.session, bot.camera, eye, look);
         let atmosphere = self.atmosphere(scene, &bot.view, camera, forward, &a.session);
         let fog_end = atmosphere.end();
         let draw =
@@ -816,10 +813,7 @@ impl Game {
         let frozen = self.frozen_alpha(scene.alpha);
         let models = self.block_models(frozen, camera, dial, &draw, through);
         let spectates = a.session.mode == super::GameMode::Spectator;
-        let highlight = a
-            .target(&self.world)
-            .filter(|_| !spectates || self.spectator_outline(&a.session, Some(name)))
-            .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p));
+        let highlight = self.block_outline(Some(name));
         let cracks = self.cracks_seen_from(eye);
         let alpha = scene.alpha as f32;
         let (fov, hud_fov) = self.view_fov(&bot.view, &a.vitals, atmosphere.medium, alpha);
@@ -880,10 +874,13 @@ impl Game {
         );
         let scoping = a.session.view_scoping(bot.agent.selected);
         crate::entity::model::build_beacon_beams(&self.world, camera, scoping, scene.time, draw, verts);
-        crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
+        crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, frozen, draw, verts);
         crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
         self.mobs.table_books.build(&self.world, camera, draw, frozen, verts);
         crate::entity::model::build_spawner_displays(&self.world, camera, frozen, draw, verts);
+        if let Some(age) = bot.view.elder_curse_age(self.client_ticks) {
+            crate::entity::model::build_elder_curse(age as f32 + alpha, forward, verts);
+        }
         if !bot.camera.first_person() && a.session.camera.is_none() {
             let look = crate::entity::model::PlayerAppearance {
                 view: forward,
@@ -1110,7 +1107,7 @@ impl Game {
             // Controller players have no options of their own.
             left_handed: false,
             // v1.8 Track 7: the seat's own waypoints.
-            locator: self.seat_bar_view(name, &a.session),
+            locator: self.seat_bar_view(name, bot),
             // v1.14 Track 9: a seat's spectator menu; a followed agent has none.
             spectator: (a.session.mode == super::GameMode::Spectator)
                 .then(|| self.pads.spectator_bar(name).unwrap_or(&NO_MENU)),

@@ -17,6 +17,7 @@ use crate::item::Item;
 use crate::simulation::damage::{Cause, DamageType};
 use crate::simulation::difficulty::Difficulty;
 use crate::world::block::Block;
+use crate::world::vibration::{EntityRef, EventSource};
 
 mod goals;
 pub(crate) use goals::{DO_NOTHING_GOAL, FLY_GOAL, RANGED_GOAL};
@@ -56,6 +57,16 @@ pub const BOSS_BAR_RANGE: f64 = 160.0;
 
 pub const SKULL_CAUSE: Cause = Cause::new(DamageType::WitherSkull, "was shot by a skull from Wither");
 pub const BLAST_CAUSE: Cause = Cause::new(DamageType::PlayerExplosion, "was blown up by Wither");
+
+/// Java 26.4.1 ServerExplosion posts EXPLODE from the direct entity.
+/// Damage events use DamageSource.getEntity, which resolves a skull's
+/// owner at impact. Keep the existing ignition credit separate.
+#[derive(Clone, Copy, Default)]
+pub struct BlastSource {
+    pub direct: EventSource,
+    damage: EventSource,
+    owner: Option<u32>,
+}
 
 /// The Wither's level events, played to everyone (`globalLevelEvent` 1023)
 /// or where they happen (1022, 1024).
@@ -809,9 +820,35 @@ impl Entities {
         breaks_blocks: bool,
         events: &mut Vec<EntityEvent>,
     ) {
-        self.blast_drops(world, center, power, breaks_blocks);
-        self.blast_carts(world, center, power);
-        self.blast_decor(center, power);
+        self.wither_blast_mobs_by(world, center, power, breaks_blocks, BlastSource::default(), events);
+    }
+
+    /// A charged Wither is itself the source. A skull can outlive its owner.
+    pub fn wither_blast_source(&self, power: f32, owner: Option<u32>) -> BlastSource {
+        let spawn = power == SPAWN_POWER;
+        let resolved = owner.filter(|&uid| spawn || self.mobs.iter().any(|m| m.uid == uid));
+        let damage = resolved.map_or(EventSource::NONE, EventSource::mob);
+        let direct = if spawn { damage } else { EventSource::projectile(resolved.map(EntityRef::Mob)) };
+        BlastSource { direct, damage, owner }
+    }
+
+    /// Preserve the Wither behind a charge or skull that ignites a TNT cart.
+    pub fn wither_blast_mobs_by<W: crate::physics::BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        center: DVec3,
+        power: f32,
+        breaks_blocks: bool,
+        source: BlastSource,
+        events: &mut Vec<EntityEvent>,
+    ) {
+        self.blast_drops(world, center, power, breaks_blocks, source.damage);
+        // A Wither's blast leaves vehicles alone without mob griefing.
+        if breaks_blocks {
+            let by = source.owner.map(super::trident::Owner::Mob);
+            self.blast_carts(world, center, power, BLAST_CAUSE.by(by), by, source.damage);
+        }
+        self.blast_decor(world, center, power, breaks_blocks, source.damage);
         if let Some(fight) = &mut self.fight {
             fight.explode(world, center, power);
         }

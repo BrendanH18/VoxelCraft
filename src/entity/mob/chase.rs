@@ -34,11 +34,12 @@
 //!   players and mobs along the mob's look ([`super::spear`]): the base
 //!   attack damage plus `floor(relative speed × multiplier)`, with the 0.2
 //!   mob factor on every speed threshold.
-use glam::{DVec3, IVec3};
+use glam::{DVec2, DVec3, IVec3, Vec3Swizzles};
 
 use super::selector;
 use super::{Ai, Mob, MobWorld, Rng, line_of_sight};
 use crate::entity::{Ctx, EntityEvent, MobKind, Target};
+use crate::physics::Shape;
 use crate::weapons::spear;
 
 pub(crate) mod zombie;
@@ -71,6 +72,8 @@ pub(crate) struct Melee {
     pub last_check: Option<u32>,
     /// `ticksUntilNextAttack`.
     pub wait: i32,
+    /// The direct vehicle's id and XZ bounds from the passenger sense pass.
+    pub(super) vehicle: Option<(u32, DVec2, DVec2)>,
 }
 
 /// `SpearUseGoal.SpearUseState` (never saved).
@@ -252,10 +255,19 @@ impl Mob {
         self.spear_use = None;
     }
 
-    /// `isWithinMeleeAttackRange`: the attack box (with a vehicle's box
-    /// when riding) meets the target's.
-    pub(super) fn in_melee_reach(&self, t: &Target) -> bool {
-        crate::entity::endermite::within_melee(self.pos, self.shape(), t.pos, t.shape)
+    /// Java 26.4.1 `Mob.getAttackBoundingBox`: span both boxes in XZ
+    /// before expanding, even for an off-centre seat. Keep the rider's Y.
+    pub(in crate::entity) fn in_melee_reach(&self, pos: DVec3, shape: Shape) -> bool {
+        use crate::entity::endermite::{ATTACK_REACH, within_melee};
+        let Some((_, min, max)) = self.melee.vehicle.filter(|&(id, ..)| self.riding == Some(id)) else {
+            return within_melee(self.pos, self.shape(), pos, shape);
+        };
+        let (lo, hi) = self.aabb();
+        let (a, b) = shape.aabb(pos);
+        lo.y < b.y
+            && hi.y > a.y
+            && (lo.xz().min(min) - ATTACK_REACH).cmplt(b.xz()).all()
+            && (hi.xz().max(max) + ATTACK_REACH).cmpgt(a.xz()).all()
     }
 
     /// `MeleeAttackGoal.canUse`.
@@ -273,7 +285,7 @@ impl Mob {
         }
         // `createPath(target, 0)`; `start` then walks it.
         self.stop_navigation();
-        self.walk_to(world, t.pos.floor().as_ivec3(), 0, speed, true) || self.in_melee_reach(t)
+        self.walk_to(world, t.pos.floor().as_ivec3(), 0, speed, true) || self.in_melee_reach(t.pos, t.shape)
     }
 
     /// `MeleeAttackGoal.canContinueToUse`. A rider's navigation is its
@@ -307,7 +319,7 @@ impl Mob {
         let sees = self.sees(world, t);
         let wish = if hdist <= 0.8 { None } else { self.pursue(world, t.pos, speed, sees, true, rng) };
         self.melee.wait = (self.melee.wait - 1).max(0);
-        if self.in_melee_reach(t) && self.melee.wait <= 0 && sees {
+        if self.melee.wait <= 0 && sees && self.in_melee_reach(t.pos, t.shape) {
             self.melee.wait = ATTACK_INTERVAL;
             self.attack_cooldown = ATTACK_INTERVAL as f32 / 20.0;
             self.hostile_melee_hit(t, dir, rng, events);

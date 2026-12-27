@@ -977,8 +977,13 @@ impl PlayerSession {
     /// `PLAYER_SHEARED_EQUIPMENT` and a boost's `ITEM_DURABILITY_CHANGED`.
     pub(super) fn report_use(&mut self, before: &BeforeUse, used: Used, world: &World, entities: &Entities) {
         let on = match used {
-            Used::Placed(Outcome::Placed { cell, .. }) => {
+            Used::Placed(Outcome::Placed { cell, block, .. }) => {
                 let at = world.get_block(cell).map(|b| (cell, b));
+                // BlockItem.place skips PLACED_BLOCK when onPlace already
+                // consumed the head. The golem reports SUMMONED_ENTITY.
+                if crate::world::pumpkin_blocks::is_head(block) && at.is_none_or(|(_, b)| b.base() != block.base()) {
+                    return;
+                }
                 self.record(Fact { at, item: before.stack, ..Trigger::PlacedBlock.fact() });
                 return;
             }
@@ -1096,7 +1101,7 @@ impl PlayerSession {
         for id in self.advancements.take_rewards() {
             let rewards = &tree[id.0 as usize].rewards;
             if rewards.needs_server() {
-                self.advancements.defer(id);
+                self.advancements.defer_in(tree, id);
             }
             if !rewards.recipes.is_empty() {
                 self.recipe_book.unlock_names(&rewards.recipes);
@@ -1201,7 +1206,11 @@ impl PlayerSession {
         match self.watch.fall {
             None if falling => {
                 self.watch.fall = Some(pos);
-                if let Some((impact, cause)) = self.watch.explosion.take_if(|(impact, _)| impact.y <= pos.y) {
+                // Only the first fall after an impact can qualify, even
+                // when it begins below the impact (ServerPlayer).
+                if let Some((impact, cause)) = self.watch.explosion.take()
+                    && impact.y <= pos.y
+                {
                     let cause = Subject::new(cause, impact);
                     self.record(Fact { from: Some(impact), ..Trigger::FallAfterExplosion.entity(cause) });
                 }

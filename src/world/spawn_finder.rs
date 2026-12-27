@@ -143,7 +143,7 @@ impl World {
             .chain(initial_columns(chunk))
             .find_map(|(x, z)| {
                 self.load_column_now(IVec3::new(x, 0, z));
-                let top = self.surface_height(x, z)?;
+                let top = self.weather_surface(x, z)?;
                 column_spawn(self, x, z, top, min_y)
             })
             .unwrap_or(place)
@@ -161,7 +161,7 @@ impl World {
         let bounds = (self.min_y(), self.max_y());
         let column = |world: &mut World, x, z| {
             world.load_column_now(IVec3::new(x, 0, z));
-            world.surface_height(x, z)
+            world.weather_surface(x, z)
         };
         find_spawn(self, suggestion, radius, offset.unwrap_or(middle(radius)), adventure, column, bounds)
     }

@@ -170,9 +170,6 @@ pub struct Particle {
     pub dripstone: bool,
     /// R16b: a beehive's honey drop, which lands with its own sound.
     pub honey: bool,
-    /// R11d: a bee's falling nectar (`DripParticle.FallingParticle`), gone
-    /// where it lands.
-    pub nectar: bool,
     /// R16b: `SingleQuadParticle.roll` (radians), last tick's, and
     /// `FallingParticle`'s `rotSpeed` and `spinAcceleration`.
     pub roll: f32,
@@ -229,7 +226,6 @@ impl Particle {
             spark: None,
             dripstone: false,
             honey: false,
-            nectar: false,
             roll: 0.0,
             roll_o: 0.0,
             spin: 0.0,
@@ -387,9 +383,6 @@ impl Particle {
                 }
                 // The falling drop gives way to `LANDING_LAVA` where it
                 // lands; a dripstone's also sounds (`landed`).
-                if self.nectar {
-                    return false;
-                }
                 if self.style == Kind::LavaDrip && self.motion == Motion::Normal {
                     self.motion = Motion::Stationary;
                     self.texture = Texture::Cell(sheet::Set::Drip, 2);

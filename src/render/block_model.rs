@@ -172,6 +172,7 @@ pub fn placed_model(b: &crate::entity::model::PlacedBlock) -> BlockModel {
         loose: Some(voxelcraft::resource_pack::models::Loose {
             seed: [0; 3],
             biome: TintKind::ALL.map(TintKind::reference),
+            short_head: false,
         }),
     }
 }
@@ -540,10 +541,11 @@ fn model_vertices(
         // v1.14: so do a sign, which the terrain leaves to `signs`, and a
         // hopper and the others it draws from the jar's layout.
         let sign = m.loose.and_then(|_| crate::world::wood::signs::sign(m.block)).map(super::signs::faces);
+        let short_head = m.loose.is_some_and(|loose| loose.short_head);
         let layout = || m.loose.and_then(|_| crate::mesh::java_layout_faces(m.block));
         if m.lid.is_none()
             && m.swing.is_none()
-            && let Some(faces) = sign.or_else(|| crate::mesh::java_block_faces(m.block)).or_else(layout)
+            && let Some(faces) = sign.or_else(|| crate::mesh::java_block_faces(m.block, short_head)).or_else(layout)
         {
             drop(quad);
             for f in faces {
@@ -1281,6 +1283,29 @@ mod tests {
         assert!(bell.iter().any(|v| (1..=6).contains(&(v.layer >> 16))), "stationary support");
     }
 
+    #[test]
+    fn moving_piston_heads_draw_the_short_or_full_arm_in_each_direction() {
+        use crate::world::redstone_blocks as r;
+        let mut masks = super::super::hand::SpriteMasks::default();
+        for facing in 0..6 {
+            let axis = r::direction(facing).as_vec3();
+            for sticky in [false, true] {
+                let head = r::piston_head(facing, sticky);
+                let mut m = placed(head, glam::Mat4::IDENTITY, Default::default());
+                m.transform = None;
+                for short in [false, true] {
+                    m.loose.as_mut().unwrap().short_head = short;
+                    let v = vertices(&[m], DVec3::ZERO, 0.0, &mut masks);
+                    let along = |v: &BlockVertex| (Vec3::from(v.pos) - Vec3::splat(0.5)).dot(axis) + 0.5;
+                    let back = v.opaque.iter().map(along).fold(1.0, f32::min);
+                    assert_eq!(back, if short { 0.0 } else { -0.25 }, "{head:?}, short={short}");
+                    let front = v.opaque.iter().find(|v| along(v) == 1.0 && v.layer as u16 == 1132);
+                    assert_eq!(front.is_some(), sticky);
+                }
+            }
+        }
+    }
+
     /// v1.14 Track 1 (`PistonHeadRenderer.createMovingBlock`): a block a
     /// piston moves, or that falls, is drawn as the state it is, where an
     /// item of it turns its front north.
@@ -1290,7 +1315,11 @@ mod tests {
         use voxelcraft::world::{slab_stair_states as ss, turned_blocks};
         let model = |block, moving: bool| BlockModel {
             outline: None,
-            loose: moving.then_some(voxelcraft::resource_pack::models::Loose { seed: [0; 3], biome: [0xFF_FFFF; 4] }),
+            loose: moving.then_some(voxelcraft::resource_pack::models::Loose {
+                seed: [0; 3],
+                biome: [0xFF_FFFF; 4],
+                short_head: false,
+            }),
             patterns: None,
             lid: None,
             swing: None,

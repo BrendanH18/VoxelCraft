@@ -1,5 +1,6 @@
 //! Observer pulses, hoppers, dispensers and droppers. Pistons live in
 //! `world::piston`; this module routes their neighbour updates and saves.
+use crate::entity::minecart::insert_slots;
 use crate::inventory::Stack;
 use crate::item::Item;
 use glam::{DVec3, IVec3};
@@ -578,11 +579,12 @@ impl World {
             false
         } else if self.container_kind(front).is_some() {
             self.transfer_one(p, front, d, -d)
+        } else if let Some(i) = pick_container_cart(entities, front, || self.roll()) {
+            let cart = &mut entities.minecarts[i];
+            let n = cart.slot_count();
+            self.transfer_into_cart(p, &mut cart.slots[..n], d)
         } else {
-            match pick_container_cart(entities, front, || self.roll()) {
-                Some(i) => self.eject_into_cart(p, entities, i),
-                None => false,
-            }
+            false
         };
         let pulled = !self.hopper_full(p) && self.suck_in(p, entities);
         if pushed || pulled {
@@ -635,27 +637,43 @@ impl World {
     /// the next is tried. Items are found through a cell index built once
     /// per hopper phase, not by walking every item for every hopper.
     fn collect_items(&mut self, p: IVec3, entities: &mut crate::entity::Entities) -> bool {
-        if entities.items.is_empty() {
+        let min = p.as_dvec3() + DVec3::Y * SUCK_MIN_Y;
+        let max = p.as_dvec3() + DVec3::new(1.0, 2.0, 1.0);
+        self.collect_items_in(&mut entities.items, min, max, |world, stack| {
+            world.insert_container_from(p, stack, None, None)
+        })
+    }
+
+    /// Mobile and fixed hoppers visit items in entity order. Finish only
+    /// when a whole stack went in, and never visit a discarded item.
+    fn collect_items_in(
+        &mut self,
+        items: &mut [crate::entity::ItemEntity],
+        min: DVec3,
+        max: DVec3,
+        mut insert: impl FnMut(&mut Self, Stack) -> Option<Stack>,
+    ) -> bool {
+        if items.is_empty() {
             return false;
         }
         if !self.automation.item_index {
             self.automation.item_index = true;
             let cells = &mut self.automation.item_cells;
             cells.clear();
-            cells.extend(
-                entities.items.iter().enumerate().map(|(i, e)| (e.pos.floor().as_ivec3().to_array(), i as u32)),
-            );
+            cells.extend(items.iter().enumerate().map(|(i, e)| (e.pos.floor().as_ivec3().to_array(), i as u32)));
             cells.sort_unstable();
         }
-        let (min, max) = (p.as_dvec3() + DVec3::new(0.0, SUCK_MIN_Y, 0.0), p.as_dvec3() + DVec3::new(1.0, 2.0, 1.0));
         // An item's feet lie in its own cell; its 0.25-wide, 0.25-tall box
         // reaches the box from the cells around it.
+        let (item_min, item_max) = crate::entity::item::SHAPE.aabb(DVec3::ZERO);
+        let lo = (min - item_max).floor().as_ivec3();
+        let hi = (max - item_min).ceil().as_ivec3();
         let mut found = std::mem::take(&mut self.automation.item_found);
         found.clear();
         let cells = &self.automation.item_cells;
-        for x in p.x - 1..=p.x + 1 {
-            for z in p.z - 1..=p.z + 1 {
-                for y in p.y..=p.y + 1 {
+        for x in lo.x..hi.x {
+            for z in lo.z..hi.z {
+                for y in lo.y..hi.y {
                     let key = [x, y, z];
                     let at = cells.partition_point(|c| c.0 < key);
                     found.extend(cells[at..].iter().take_while(|c| c.0 == key).map(|c| c.1));
@@ -665,12 +683,12 @@ impl World {
         found.sort_unstable();
         let mut took = false;
         for &i in &found {
-            let Some(entity) = entities.items.get_mut(i as usize) else { continue };
+            let Some(entity) = items.get_mut(i as usize) else { continue };
             let (lo, hi) = entity.aabb();
             if entity.stack.count == 0 || !(lo.cmplt(max).all() && hi.cmpgt(min).all()) {
                 continue;
             }
-            let left = self.insert_container_from(p, entity.stack, None, None);
+            let left = insert(self, entity.stack);
             entity.stack.count = left.map_or(0, |s| s.count);
             if left.is_none() {
                 took = true;
@@ -999,7 +1017,7 @@ impl World {
     /// with no behaviour left the dispenser plays 1001 and its smoke
     /// (`DispenseBehavior.dispense`).
     /// v1.3 Track 4 (AUT-03): level event 2000 (`PARTICLES_SHOOT_SMOKE`),
-    /// ten smoke puffs out of the dispenser's nozzle on a successful dispense.
+    /// ten smoke puffs out of the nozzle even when an item action fails.
     pub(super) fn dispense_smoke(&mut self, p: IVec3, facing: u8) {
         use crate::particles::{Event, Request, side_data};
         self.particles.push(Request::event(p, Event::Dispense, side_data(r::direction(facing))));
@@ -1227,51 +1245,14 @@ impl World {
         self.flush_redstone_changes();
     }
 
-    /// `ejectItems` into minecart `i`: the first hopper slot whose one item
-    /// fits goes in, at the cart's first empty or matching slot
-    /// (`addItem`, `tryMoveInItem`).
-    fn eject_into_cart(&mut self, hopper: IVec3, entities: &mut crate::entity::Entities, i: usize) -> bool {
-        let count = self.container_count(hopper);
-        let cart = &mut entities.minecarts[i];
-        let n = cart.slot_count();
-        for slot in 0..count {
-            let Some(stack) = self.container_stack(hopper, slot) else { continue };
-            let target = cart.slots[..n].iter().position(|s| match s {
-                None => true,
-                Some(have) => have.stacks_with(&stack) && have.count < have.max(),
-            });
-            let Some(target) = target else { continue };
-            match &mut cart.slots[target] {
-                Some(have) => have.count += 1,
-                empty => *empty = Some(Stack { count: 1, ..stack }),
-            }
-            self.set_container_stack(
-                hopper,
-                slot,
-                (stack.count > 1).then_some(Stack { count: stack.count - 1, ..stack }),
-            );
-            return true;
-        }
-        false
-    }
-
     /// `suckInItems` from minecart `i` above `hopper`: the cart's slots in
     /// order, the first item the hopper takes (`tryTakeInItemFromSlot`).
     fn suck_from_cart(&mut self, hopper: IVec3, entities: &mut crate::entity::Entities, i: usize) -> bool {
-        let cart = &mut entities.minecarts[i];
-        let n = cart.slot_count();
-        for slot in &mut cart.slots[..n] {
-            let Some(stack) = *slot else { continue };
-            if self.insert_container(hopper, Stack { count: 1, ..stack }, IVec3::Y).is_none() {
-                *slot = (stack.count > 1).then_some(Stack { count: stack.count - 1, ..stack });
-                return true;
-            }
-        }
-        false
+        take_from_cart(&mut entities.minecarts[i], |one| self.insert_container(hopper, one, IVec3::Y))
     }
 
     fn exchange_minecarts(&mut self, entities: &mut crate::entity::Entities) {
-        use crate::entity::minecart::{CartKind, insert_slots};
+        use crate::entity::minecart::CartKind;
         // Hoppers above, below and beside container carts move items in
         // their own block-entity ticks (`try_move_items`); this
         // pass records where the carts are for them, and runs the hopper
@@ -1289,33 +1270,72 @@ impl World {
             }
         }
         let n = entities.minecarts.len();
+        self.automation.item_index = false;
         for i in 0..n {
             let cell = entities.minecarts[i].pos.floor().as_ivec3();
             if !self.is_entity_ticking(cell) {
                 continue;
             }
             let kind = entities.minecarts[i].kind;
-            let slots = entities.minecarts[i].slot_count();
             if kind == CartKind::Hopper && !entities.minecarts[i].disabled {
-                let above = cell + IVec3::Y;
-                let pulled = self.container_kind(above).is_some()
-                    && self.pull_into_cart(above, &mut entities.minecarts[i].slots[..slots]);
-                if !pulled && let Some(item) = item_above_cart(cell, entities) {
-                    let stack = entities.items[item].stack;
-                    let left = insert_slots(&mut entities.minecarts[i].slots[..slots], stack);
-                    entities.items[item].stack.count = left.map_or(0, |s| s.count);
-                }
+                self.hopper_cart_pickup(entities, i);
             }
         }
         entities.items.retain(|e| e.stack.count > 0);
+        // Retaining the survivors can change their indices before the
+        // block hoppers run.
+        self.automation.item_index = false;
     }
 
-    fn transfer_into_cart(&mut self, hopper: IVec3, slots: &mut [Option<Stack>], side: IVec3) -> bool {
-        use crate::entity::minecart::insert_slots;
-        let Some(kind) = self.container_kind(hopper) else { return false };
+    /// `MinecartHopper.suckInItems` tries the hopper above, then a
+    /// separate pickup box around the cart itself. An empty container
+    /// precludes only the upper search.
+    fn hopper_cart_pickup(&mut self, entities: &mut crate::entity::Entities, i: usize) {
+        let cart = &entities.minecarts[i];
+        let slots = cart.slot_count();
+        let (lo, hi) = cart.aabb();
+        let pos = cart.pos;
+        let above = (pos + DVec3::Y * 1.5).floor().as_ivec3();
+        let min = pos + DVec3::new(-0.5, 1.0, -0.5);
+        let pulled = if self.container_kind(above).is_some() {
+            self.transfer_into_cart(above, &mut entities.minecarts[i].slots[..slots], IVec3::NEG_Y)
+        } else if let Some(source) = self.cart_above(entities, min) {
+            // The source box starts one full block above the cart's feet.
+            let [from, to] = entities.minecarts.get_disjoint_mut([source, i]).unwrap();
+            take_from_cart(from, |one| insert_slots(&mut to.slots[..slots], one))
+        } else {
+            // Unlike a grid-aligned hopper, a cart can pull through solid blocks.
+            let to = &mut entities.minecarts[i].slots[..slots];
+            self.collect_items_in(
+                &mut entities.items,
+                min - DVec3::Y * (1.0 - SUCK_MIN_Y),
+                min + DVec3::ONE,
+                |_, stack| insert_slots(to, stack),
+            )
+        };
+        if !pulled {
+            let margin = DVec3::new(0.25, 0.0, 0.25);
+            let to = &mut entities.minecarts[i].slots[..slots];
+            self.collect_items_in(&mut entities.items, lo - margin, hi + margin, |_, stack| insert_slots(to, stack));
+        }
+    }
+
+    fn cart_above(&mut self, entities: &crate::entity::Entities, min: DVec3) -> Option<usize> {
+        if entities.minecarts.len() < 2
+            || !super::hazards::cells(min, min + DVec3::ONE).any(|p| self.automation.cart_cells.contains(&p))
+        {
+            return None;
+        }
+        pick_cart_in_box(entities, min, || self.roll())
+    }
+
+    /// A hopper pushing into a cart or a hopper cart pulling from above
+    /// takes one from the first accessible source slot whose item fits.
+    fn transfer_into_cart(&mut self, from: IVec3, slots: &mut [Option<Stack>], side: IVec3) -> bool {
+        let Some(kind) = self.container_kind(from) else { return false };
         for &slot in sides::slots_for_face(kind, side) {
             let slot = slot as usize;
-            let Some(stack) = self.container_stack(hopper, slot) else { continue };
+            let Some(stack) = self.container_stack(from, slot) else { continue };
             if !sides::can_take(kind, slot, stack.item, side) {
                 continue;
             }
@@ -1323,47 +1343,12 @@ impl World {
             if insert_slots(slots, one).is_some() {
                 continue;
             }
-            self.set_container_stack(
-                hopper,
-                slot,
-                (stack.count > 1).then_some(Stack { count: stack.count - 1, ..stack }),
-            );
+            self.set_container_stack(from, slot, stack.with_count(stack.count - 1));
             return true;
         }
         false
     }
 
-    fn pull_into_cart(&mut self, from: IVec3, slots: &mut [Option<Stack>]) -> bool {
-        self.transfer_into_cart(from, slots, IVec3::NEG_Y)
-    }
-}
-
-/// `HopperBlockEntity.addItem` into a container entity's `slots`, in slot
-/// order (`tryMoveInItem`: an empty slot takes the stack, a matching one
-/// what fits). Returns what's left.
-fn add_to_cart(slots: &mut [Option<Stack>], mut stack: Stack) -> Option<Stack> {
-    for cell in slots.iter_mut() {
-        match cell {
-            None => {
-                let n = stack.count.min(stack.max());
-                *cell = Some(Stack { count: n, ..stack });
-                stack.count -= n;
-            }
-            Some(have) if have.stacks_with(&stack) => {
-                let n = have.max().saturating_sub(have.count).min(stack.count);
-                have.count += n;
-                stack.count -= n;
-            }
-            Some(_) => {}
-        }
-        if stack.count == 0 {
-            return None;
-        }
-    }
-    Some(stack)
-}
-
-impl World {
     /// v1.0 R15b (AUT-03): `DropperBlock.dispenseFrom` and
     /// `CrafterBlock.dispenseItem` when `getContainerAt` in front finds a
     /// container entity (one picked at random among several): a dropper
@@ -1385,7 +1370,7 @@ impl World {
             match pick_container_cart(entities, front, || self.roll()) {
                 Some(i) => {
                     let n = entities.minecarts[i].slot_count();
-                    if add_to_cart(&mut entities.minecarts[i].slots[..n], one).is_none() {
+                    if insert_slots(&mut entities.minecarts[i].slots[..n], one).is_none() {
                         self.set_container_stack(p, slot, rest);
                     }
                 }
@@ -1399,7 +1384,7 @@ impl World {
             let mut rest = Some(stack);
             if let Some(i) = pick_container_cart(entities, p + front, || self.roll()) {
                 let n = entities.minecarts[i].slot_count();
-                rest = add_to_cart(&mut entities.minecarts[i].slots[..n], stack);
+                rest = insert_slots(&mut entities.minecarts[i].slots[..n], stack);
             }
             if let Some(rest) = rest {
                 self.crafter_spit(p, front, rest);
@@ -1412,7 +1397,11 @@ impl World {
 /// and hopper minecarts, chest boats) whose boxes meet `cell`, one picked
 /// at random (`roll`) when there are several.
 fn pick_container_cart(entities: &crate::entity::Entities, cell: IVec3, roll: impl FnOnce() -> u64) -> Option<usize> {
-    let (min, max) = (cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE);
+    pick_cart_in_box(entities, cell.as_dvec3(), roll)
+}
+
+fn pick_cart_in_box(entities: &crate::entity::Entities, min: DVec3, roll: impl FnOnce() -> u64) -> Option<usize> {
+    let max = min + DVec3::ONE;
     let meets = |c: &crate::entity::minecart::Minecart| {
         let (lo, hi) = c.aabb();
         c.slot_count() > 0 && lo.cmplt(max).all() && hi.cmpgt(min).all()
@@ -1425,18 +1414,19 @@ fn pick_container_cart(entities: &crate::entity::Entities, cell: IVec3, roll: im
     entities.minecarts.iter().enumerate().filter(|(_, c)| meets(c)).nth(k).map(|(i, _)| i)
 }
 
-fn item_above_cart(cell: IVec3, entities: &crate::entity::Entities) -> Option<usize> {
-    let min = cell.as_dvec3();
-    let max = min + DVec3::ONE;
-    entities.items.iter().position(|entity| {
-        entity.stack.count > 0
-            && entity.pos.x + 0.125 >= min.x
-            && entity.pos.x - 0.125 <= max.x
-            && entity.pos.z + 0.125 >= min.z
-            && entity.pos.z - 0.125 <= max.z
-            && entity.pos.y >= min.y
-            && entity.pos.y <= max.y + 0.5
-    })
+fn take_from_cart(
+    cart: &mut crate::entity::minecart::Minecart,
+    mut insert: impl FnMut(Stack) -> Option<Stack>,
+) -> bool {
+    let n = cart.slot_count();
+    for slot in &mut cart.slots[..n] {
+        let Some(stack) = *slot else { continue };
+        if insert(Stack { count: 1, ..stack }).is_none() {
+            *slot = stack.with_count(stack.count - 1);
+            return true;
+        }
+    }
+    false
 }
 
 /// v1.0 Track 3: entry counts for the long-session soak (`crate::soak`).

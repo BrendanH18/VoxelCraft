@@ -22,7 +22,7 @@ rm -rf "$out"; mkdir -p "$out"
 cd "$wt"
 # A throwaway example that prints the ids this build gives each name, or `-`.
 mkdir -p examples && cp "$here/probe.rs" examples/fixture_probe.rs
-cargo +1.100.0 build --profile ci --locked --example fixture_probe >"$out/probe-build.log" 2>&1
+cargo +1.100.0 build --offline --profile ci --locked --example fixture_probe >"$out/probe-build.log" 2>&1
 built=$?
 rm -f examples/fixture_probe.rs
 [ $built = 0 ] || { echo "probe build failed"; tail -20 "$out/probe-build.log"; exit 1; }
@@ -78,6 +78,26 @@ sleep 1
 export DISPLAY=:$dnum TZ=UTC RUST_LOG=info
 agent() { "$bin/voxelcraft-agent" --connect 127.0.0.1:$port --player keeper "$@"; }
 
+# The port can answer before the first frame finishes. A timed-out wait may
+# still be running when the first look arrives. Retry only absolute settings
+# that are safe to repeat, never wait, give, clear or chest transfers.
+set_fixture_player() {
+  local reply deadline=$((SECONDS + 120))
+  while true; do
+    if reply=$(agent "$@"); then
+      echo "$reply"
+      return 0
+    fi
+    echo "$reply"
+    case "$reply" in
+      *"host did not answer"*|*"player has a timed action in progress"*) ;;
+      *) return 1 ;;
+    esac
+    [ "$SECONDS" -lt "$deadline" ] && kill -0 "$pid" 2>/dev/null || return 1
+    sleep 1
+  done
+}
+
 close_game() {  # $1 pid
   local wins
   wins=$(xdotool search --name '' 2>/dev/null | while read -r w; do
@@ -99,12 +119,12 @@ wait_agent || { kill -9 $pid; exit 1; }
 sleep 8
 {
   agent respawn
-  agent gamemode creative
-  agent tp 1.5 150 0.5
+  set_fixture_player gamemode creative
+  set_fixture_player tp 1.5 150 0.5
   agent wait 40
   ok=0
   for yaw in 90 0 180 270; do
-    agent look $yaw -30
+    set_fixture_player look "$yaw" -30 || continue
     agent give diamond 7 && agent chest put 0 && { ok=1; echo "chest reached at yaw $yaw"; break; }
     agent clear
   done

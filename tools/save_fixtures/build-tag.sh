@@ -12,5 +12,7 @@ if ! grep -q 'profile.ci' Cargo.toml; then
   printf '\n[profile.ci]\ninherits = "release"\nlto = false\ncodegen-units = 16\n' >> Cargo.toml
 fi
 export CARGO_TARGET_DIR=~/tgt/$tag
-cargo +1.100.0 build --profile ci --locked --bin voxelcraft --bin voxelcraft-agent 2>&1 | tail -5
+export RUSTUP_TOOLCHAIN=1.100.0
+sfw cargo fetch --locked --target x86_64-unknown-linux-gnu
+cargo build --offline --profile ci --locked --bin voxelcraft --bin voxelcraft-agent 2>&1 | tail -5
 ls -la $CARGO_TARGET_DIR/ci/voxelcraft $CARGO_TARGET_DIR/ci/voxelcraft-agent

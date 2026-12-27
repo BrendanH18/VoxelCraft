@@ -94,11 +94,7 @@ impl Mob {
                 // `getPitch`: `(r - r) × 0.2 + 1`.
                 let spread = self.sound_roll(1000) as i32 - self.sound_roll(1000) as i32;
                 let pitch = (1000 + spread / 5) as u16;
-                return Some(match pick {
-                    Some(cue) => MobSound::EventWith(cue, 1000, pitch),
-                    // The happy ghast's is empty: a call of silence.
-                    None => MobSound::EventWith(Cue::ParrotImitateZombie, 0, pitch),
-                });
+                return Some(MobSound::EventWith(pick, 1000, pitch));
             }
             _ => return None,
         };
@@ -408,23 +404,55 @@ impl Entities {
         let pos = m.pos + DVec3::Y * (m.shape().height * 0.8);
         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos });
     }
+
+    /// 26.4.1 `Parrot.imitateNearbyMobs`, for birds both on and off a
+    /// shoulder. Each mob whose box overlaps the caller's expanded box
+    /// gets one chance. Dragons live outside the ordinary mob list.
+    pub(super) fn nearby_imitations(&self, (lo, hi): (DVec3, DVec3)) -> Vec<Cue> {
+        let (lo, hi) = (lo - DVec3::splat(20.0), hi + DVec3::splat(20.0));
+        let overlaps = |(a, b): (DVec3, DVec3)| a.cmplt(hi).all() && lo.cmplt(b).all();
+        let mobs = self
+            .mobs
+            .iter()
+            .filter(|m| m.alive() && !m.silent() && overlaps(m.shape().aabb(m.pos)))
+            .filter_map(|m| imitation(m.kind));
+        let dragons = self
+            .fight
+            .as_ref()
+            .and_then(|f| f.dragon.as_ref())
+            .into_iter()
+            .chain(self.wild_dragons.dragons.iter().map(|w| &w.dragon))
+            .filter(|d| {
+                d.health > 0.0
+                    && !d.map_data.has(super::flags::Flag::Silent)
+                    && overlaps(super::dragon::WILD_SHAPE.aabb(d.pos))
+            })
+            .map(|_| Cue::ParrotImitateEnderDragon);
+        mobs.chain(dragons).collect()
+    }
 }
 
-/// R16b: `Parrot.MOB_SOUND_MAP`: the mobs a parrot imitates, and the
-/// event it imitates each with (`None` for the happy ghast's empty one).
-pub fn imitation(kind: MobKind) -> Option<Option<Cue>> {
-    let name = match kind {
-        MobKind::CaveSpider => "spider",
-        MobKind::HappyGhast => return Some(None),
-        k => k.name(),
-    };
-    Cue::from_event(&format!("entity.parrot.imitate.{name}")).map(Some)
+/// 26.4.1 `Parrot.MOB_SOUND_MAP` has no happy ghast entry. Both spiders
+/// use the same imitation.
+pub fn imitation(kind: MobKind) -> Option<Cue> {
+    // Resolve Java ids once. Some display names contain spaces (e.g.
+    // "elder guardian"), and a parrot can check many neighbours per call.
+    static MAP: std::sync::OnceLock<[Option<Cue>; MobKind::ALL.len()]> = std::sync::OnceLock::new();
+    let map = MAP.get_or_init(|| {
+        let mut map = [None; MobKind::ALL.len()];
+        for k in MobKind::ALL {
+            let id = super::draw_distance::java_name(k);
+            map[k as usize] = Cue::from_event(&format!("entity.parrot.imitate.{id}"));
+        }
+        map[MobKind::CaveSpider as usize] = Some(Cue::ParrotImitateSpider);
+        map
+    });
+    map[kind as usize]
 }
 
-/// R16b: every event a parrot imitates with, in `MOB_SOUND_MAP`'s order
-/// of the mobs here (for `getAmbient`'s rare random imitation).
-pub fn imitations() -> impl Iterator<Item = Option<Cue>> {
-    MobKind::ALL.into_iter().filter_map(imitation)
+/// `Parrot.getAmbient` chooses among all entries, even without a mob nearby.
+pub fn imitations() -> impl Iterator<Item = Cue> {
+    MobKind::ALL.into_iter().filter_map(imitation).chain([Cue::ParrotImitateEnderDragon])
 }
 
 /// R16b: the event a mob's `playEatingSound` plays, if any.

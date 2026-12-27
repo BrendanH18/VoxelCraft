@@ -80,7 +80,10 @@ impl Game {
         }
         // R16b: the other block events (beehives, eyeblossoms, dried ghasts).
         for (at, cue) in self.world.take_cue_sounds() {
-            self.audio.play_event(cue, Some(at), None);
+            // Beehives and dispensers fill bottles in BLOCKS. Filling
+            // from water with the item itself uses its usual NEUTRAL.
+            let source = (cue == voxelcraft::event_cues::Cue::BottleFill).then_some(crate::audio::SoundSource::Blocks);
+            self.audio.play_event(cue, Some(at), source);
         }
         // R16c: a lever's and comparator's clicks at their own pitch.
         for (at, cue, pitch) in self.world.take_pitched_cue_sounds() {

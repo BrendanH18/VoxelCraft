@@ -880,6 +880,38 @@ fn patrols_spawn_by_day_after_five_days_away_from_villages() {
 }
 
 #[test]
+fn patrol_spawns_check_the_no_leaves_heightmap_for_each_member() {
+    let mut c = ctx(vec![player_at(DVec3::new(0.5, f64::from(FLOOR), 0.5))]);
+    c.spawning = true;
+    let patrol = |seed, w: &Grid| {
+        let mut e = Entities::new(seed);
+        e.monster_spawning = true;
+        e.clock_time = PATROL_START_TICKS;
+        e.difficulty = Difficulty::Normal;
+        e.patrol_tick(w, &c);
+        e.mobs
+    };
+    let mut w = Grid::flat(FLOOR);
+    // Replay one successful roll with different roofs over the same columns.
+    let (seed, group) = (0..100)
+        .map(|seed| (seed, patrol(seed, &w)))
+        .find(|(_, group)| group.len() >= 2 && group[0].pos != group[1].pos)
+        .expect("a patrol with its first two members in separate columns");
+    let leader = group[0].pos.floor().as_ivec3();
+    let member = group[1].pos.floor().as_ivec3();
+    w.set(member + IVec3::Y * 6, Block::STONE);
+    let roof = leader + IVec3::Y * 6;
+    w.set(roof, Block::LEAVES);
+    let under_leaves = patrol(seed, &w);
+    assert_eq!(under_leaves[0].pos, leader.as_dvec3());
+    assert_eq!(under_leaves[1].pos, (member + IVec3::Y * 7).as_dvec3());
+    for b in [Block::GLASS, Block::LEAVES.with_water(true), Block::WATER] {
+        w.set(roof, b);
+        assert!(patrol(seed, &w).is_empty(), "no valid floor for the captain on {b:?}");
+    }
+}
+
+#[test]
 fn patrol_members_follow_their_leader_and_reload_their_target() {
     let mut e = Entities::new(81);
     e.raids_event_spawn = true;
@@ -1185,6 +1217,27 @@ fn villagers_sweat_through_a_raid() {
     e.create_or_extend_raid(&w, PlayerId::HOST, IVec3::new(0, FLOOR, 0), 1, true).unwrap();
     let drops = sweat(&mut e);
     assert!((1..=villagers * 6).contains(&drops), "{drops} from {villagers} in 200 ticks");
+}
+
+#[test]
+fn victory_checks_the_motion_blocking_heightmap_even_in_full_skylight() {
+    let pos = IVec3::new(5, FLOOR, 2);
+    let mut w = Grid::flat(FLOOR);
+    for (roof, celebrates) in [
+        (Block::AIR, true),
+        (Block::GLASS, false),
+        (Block::LEAVES, false),
+        (Block::LEAVES.with_water(true), false),
+        (Block::TORCH, true),
+    ] {
+        w.set(pos + IVec3::Y * 5, roof);
+        // Grid supplies full skylight even below the roof.
+        assert_eq!(w.sky_light_level(pos), Some(15));
+        let mut e = Entities::new(4);
+        e.spawn(MobKind::Villager, pos.as_dvec3());
+        e.celebrate_victory(0, &w, false, &mut Vec::new());
+        assert_eq!(e.mobs[0].villager.as_ref().unwrap().celebrate > 0, celebrates, "{roof:?}");
+    }
 }
 
 /// `CelebrateVillagersSurvivedRaid`: after a won raid villagers under open

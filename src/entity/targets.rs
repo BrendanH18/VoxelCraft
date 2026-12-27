@@ -75,19 +75,25 @@ pub fn title_case(id: &str) -> String {
     out
 }
 
-/// v1.14 Track 19: a cart's or a boat's name (`entity.minecraft.*`), which
-/// ends in what it carries: "Minecart with Chest", "Oak Boat with Chest".
-fn vehicle_name(id: &str) -> String {
-    if id == "spawner_minecart" {
-        return "Minecart with Monster Spawner".into();
+/// English `entity.minecraft.*` for a built-in type's path, shared by
+/// command targets and the type line in `HoverEvent.EntityTooltipInfo`.
+pub fn type_name(id: &str) -> String {
+    if let Some(carried) = id.strip_suffix("_minecart") {
+        let cargo = match carried {
+            "spawner" => "Monster Spawner".into(),
+            "tnt" => "TNT".into(),
+            _ => title_case(carried),
+        };
+        return format!("Minecart with {cargo}");
     }
-    if id == "tnt_minecart" {
-        return "Minecart with TNT".into();
-    }
-    match (id.strip_suffix("_minecart"), id.contains("_chest_")) {
-        (Some(carried), _) => format!("Minecart with {}", title_case(carried)),
-        (None, true) => format!("{} with Chest", title_case(&id.replace("_chest", ""))),
-        (None, false) => title_case(id),
+    match id {
+        "tnt" => "Primed TNT".into(),
+        "ender_pearl" => "Thrown Ender Pearl".into(),
+        "egg" => "Thrown Egg".into(),
+        "experience_bottle" => "Thrown Bottle o' Enchanting".into(),
+        "breeze_wind_charge" => "Wind Charge".into(),
+        _ if id.contains("_chest_") => format!("{} with Chest", title_case(&id.replace("_chest", ""))),
+        _ => title_case(id),
     }
 }
 
@@ -318,23 +324,12 @@ impl Entities {
                 m.shown_name()
             }
             Key::Item(i) => self.items.get(i).map(|e| title_case(e.stack.display_name())).unwrap_or_default(),
-            Key::Tnt(_) => "Primed TNT".into(),
-            Key::Orb(_) => "Experience Orb".into(),
-            Key::Passing(Passing::Eye(_)) => "Eye of Ender".into(),
-            Key::Passing(Passing::Pearl(_)) => "Thrown Ender Pearl".into(),
-            Key::Passing(Passing::Thrown(i)) => match self.thrown.get(i).map(|t| t.kind) {
-                Some(k) if k.egg_variant().is_some() => "Thrown Egg".into(),
-                Some(super::thrown::Kind::ExperienceBottle) => "Thrown Bottle o' Enchanting".into(),
-                Some(super::thrown::Kind::BreezeWindCharge) => "Wind Charge".into(),
-                _ => title_case(&self.target_type(key)),
-            },
-            Key::Cart(_) => vehicle_name(&self.target_type(key)),
             Key::Display(i) => self
                 .displays
                 .get(i)
                 .and_then(|e| e.name.as_ref())
-                .map_or_else(|| title_case(&self.target_type(key)), |t| t.as_str().to_owned()),
-            _ => title_case(&self.target_type(key)),
+                .map_or_else(|| type_name(&self.target_type(key)), |t| t.as_str().to_owned()),
+            _ => type_name(&self.target_type(key)),
         }
     }
 
@@ -601,6 +596,9 @@ impl Entities {
                 Key::Item(i) if i < self.items.len() => drop(self.items.remove(i)),
                 Key::Orb(i) if i < self.orbs.len() => drop(self.orbs.remove(i)),
                 Key::Cart(i) if i < self.minecarts.len() => {
+                    // /kill goes straight to AbstractBoat.remove without
+                    // the vehicle damage path that releases its lead.
+                    self.release_boat_leash(i);
                     let (cart, drops) = (self.minecarts.remove(i), self.entity_drops);
                     for stack in cart.slots.into_iter().flatten().filter(|_| drops) {
                         self.scatter(stack, cart.pos);

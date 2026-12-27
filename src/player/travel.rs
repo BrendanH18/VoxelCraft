@@ -163,6 +163,7 @@ impl Player {
         self.honey_landed = false;
         self.kinetic_damage = 0.0;
         self.glider_used = false;
+        self.swept_blocks.clear();
         if world.block(self.pos.floor().as_ivec3()).is_none() {
             return;
         }
@@ -173,7 +174,6 @@ impl Player {
         let before = self.pos;
         self.motion.tick_start = Some(before);
         self.motion.moves.clear();
-        self.swept_blocks.clear();
         self.jumped = false;
         let mut dm = self.vel / TICK_RATE;
         // A player standing still carries gravity's resting fall each tick,
@@ -1441,7 +1441,11 @@ impl Player {
                     let Some(block) = world.block(cell).filter(|&b| b != Block::AIR) else { continue };
                     if !visited.contains(&cell) {
                         visited.push(cell);
-                        self.swept_blocks.push(block);
+                        // A move can cross the air above a shallow flow.
+                        // Only an actual fluid hit invokes LavaFluid.entityInside.
+                        if !block.is_lava() || fluid::hits_lava(world, cell, block, min, max, b - a) {
+                            self.swept_blocks.push(block);
+                        }
                         self.block_inside(world, cell, block, dm);
                     }
                 }

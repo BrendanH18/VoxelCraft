@@ -229,13 +229,13 @@ fn vibration_delay_radius_wool_and_redstone_playback_share_the_hook() {
     assert!(e.mobs[0].allay.as_ref().unwrap().note.is_none());
     ticks(&mut e, &w, &ctx(), 2);
     assert_eq!(e.mobs[0].allay.as_ref().unwrap().note, Some(p));
-    assert!(!occluded(&w, p, e.mobs[0].pos));
+    assert!(!w.vibration_occluded(block_center(p), e.mobs[0].pos));
     for y in 9..=12 {
         for z in 6..=10 {
             w.set_block(IVec3::new(10, y, z), Block::WOOL);
         }
     }
-    assert!(occluded(&w, p, e.mobs[0].pos));
+    assert!(w.vibration_occluded(block_center(p), e.mobs[0].pos));
     e.mobs[0].allay.as_mut().unwrap().note = None;
     w.strike_note(p);
     e.hear_allay_notes(&mut w);

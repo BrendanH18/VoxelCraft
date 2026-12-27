@@ -3,6 +3,7 @@
 use super::{Container, Game, GameMode, gamepad::Body, hud::SlotRef};
 use crate::crafting::Grid;
 use crate::inventory::{Stack, components::Payload, stack_from_str, stack_to_string};
+use crate::item::Item;
 use crate::knockback;
 use crate::world::{
     World,
@@ -19,13 +20,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
-use voxelcraft::content::item_use::Using;
+use voxelcraft::content::item_use::{UseAnimation, Using};
 use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::entity::player_skin::{ArmModel, PlayerSkin};
 use voxelcraft::entity::{MobKind, motion};
 use voxelcraft::interned;
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
+use voxelcraft::session::hands::{Hand, PredictedUse};
 use voxelcraft::session::stats::Custom;
+use voxelcraft::simulation::damage::{Cause, DamageTag};
 
 #[cfg(test)]
 mod appearance_tests;
@@ -55,10 +58,42 @@ use voxelcraft::lan::maps;
 struct LanUse {
     eating: bool,
     drawing: bool,
+    hold: Option<LanHold>,
     /// v1.0 gap track 6: a bundle being emptied by holding use.
     bundle: bool,
     /// v1.0 final Track F4: a blown goat horn held up.
     horn: bool,
+}
+
+/// An ongoing use without its own guest clock. A spyglass occupies a hand
+/// just as a shield does, even though only the shield slows movement.
+#[derive(Clone, Copy, Debug)]
+struct LanHold {
+    selected: usize,
+    hand: Hand,
+    animation: UseAnimation,
+}
+
+impl LanHold {
+    fn new(selected: usize, hand: Hand, animation: UseAnimation) -> Option<Self> {
+        use UseAnimation::*;
+        let tracked = match animation {
+            Block | Brush | Spyglass | Spear => true,
+            Bow | Crossbow | TootHorn => hand == Hand::Off,
+            _ => false,
+        };
+        tracked.then_some(Self { selected, hand, animation })
+    }
+
+    fn continues(self, selected: usize) -> bool {
+        // The host checks the stack in the used hand. Brushing also
+        // remembers the selected slot, even for an off-hand brush.
+        self.selected == selected || self.hand == Hand::Off && self.animation != UseAnimation::Brush
+    }
+
+    fn slows(self) -> bool {
+        !matches!(self.animation, UseAnimation::Spyglass | UseAnimation::Spear)
+    }
 }
 
 /// Largest view distance (in 32-block chunks) a LAN host streams to clients.
@@ -142,6 +177,9 @@ pub(super) struct Peer {
     /// v1.2 Track 5 (BLD-05a): an overlay message for the next snapshot
     /// (Java's `sendOverlayMessage`, the "… is locked!" of a lock).
     overlay: Option<String>,
+    /// One GUARDIAN_ELDER_EFFECT, with the level and whether to play
+    /// its sound. Kept until a snapshot fits.
+    pub(super) elder_curse: Option<(Dimension, bool)>,
     /// v1.4 Track 5: titles, sounds and turns from commands for this player
     /// alone, for the next snapshot.
     shown: Vec<Value>,
@@ -296,6 +334,19 @@ impl Peer {
         self.show(json!(["look", yaw, pitch]));
     }
 
+    fn apply_aim(&mut self, agent: &mut Agent, input: Input) {
+        let player = &mut agent.session.player;
+        // Keep the respawn angle until the client has seen it, including
+        // when a pick arrives before the first tick after an instant respawn.
+        let respawns = agent.session.respawns;
+        if self.respawns.is_some_and(|seen| seen != respawns) {
+            self.look_override = Some((player.yaw, player.pitch, Instant::now()));
+        }
+        self.respawns = Some(respawns);
+        (player.yaw, player.pitch) = peer_look(&mut self.look_override, &input);
+        agent.selected = usize::from(input.selected);
+    }
+
     fn can_edit_book(&self, agent: &Agent, offhand: bool) -> bool {
         let slot = if offhand { voxelcraft::session::books::OFFHAND_SLOT } else { agent.selected };
         self.inventory.held_matches(slot, &agent.session.inventory)
@@ -363,6 +414,7 @@ impl Peer {
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
             overlay: None,
+            elder_curse: None,
             shown: Vec::new(),
             pots_sent: None,
             fires_sent: None,
@@ -468,13 +520,14 @@ pub(super) struct Lan {
     /// was doing when sampled (a replay must not re-predict item use from a
     /// draw that has since ended).
     predictions: VecDeque<(Input, LanUse)>,
-    /// The hotbar slot whose bow or crossbow this client predicts is being
-    /// drawn: started when use could start a draw, kept while use stays held
-    /// on it (the host's `tick_draw` doesn't recheck what is targeted).
+    /// The slot whose bow, crossbow or trident the client predicts is
+    /// being drawn. The host keeps it until release or a slot change.
     predicted_draw: Option<usize>,
-    /// Ongoing consumption predicted for the selected slot, reconciled with
-    /// host snapshots even after every queued input has been acknowledged.
-    predicted_eating: Option<usize>,
+    /// The selected slot and the hand taking the current bite.
+    predicted_eating: Option<(usize, Hand)>,
+    predicted_hold: Option<LanHold>,
+    /// Mirrors `Body::main_used` for this press, even if the item was spent.
+    predicted_main_used: bool,
     /// v1.0 gap track 6: a bundle in use predicted for the selected slot,
     /// and the use ticks it has run (`BundleItem.getUseDuration` ends it).
     predicted_bundle: Option<(usize, u32)>,
@@ -483,11 +536,8 @@ pub(super) struct Lan {
     /// client predicts it (`InstrumentItem.use`).
     predicted_horn: Option<(usize, u32)>,
     horn_cooldown: u32,
-    /// Whether the use button was held on the last client tick.
+    /// Whether the last button edge or sampled movement held use.
     use_was_held: bool,
-    /// Use was pressed since the last client tick (it may also have been
-    /// released and pressed again in between).
-    use_pressed: bool,
     /// The input sequence of the latest use press or release: a snapshot
     /// acknowledging it settles predicted item use.
     use_edge_sequence: u32,
@@ -551,9 +601,65 @@ impl Lan {
         }
     }
 
-    /// What the use button was doing when `input` was sampled: eating or
-    /// drinking (as `Hands::eat`), or drawing. Statue use blocks a new bite,
-    /// while a bite already in progress continues until the host ends it.
+    /// Resolve a new bite against this input's view, or check the hand
+    /// already eating. This part of use prediction runs during replay too.
+    fn sample_eating(
+        &mut self,
+        session: &voxelcraft::session::PlayerSession,
+        world: &World,
+        input: &Input,
+        pressed: bool,
+        other_use: bool,
+    ) -> bool {
+        let held = input.buttons & 16 != 0;
+        if pressed || !held {
+            self.predicted_main_used = false;
+        }
+        let slot = usize::from(input.selected).min(8);
+        self.predicted_hold = self.predicted_hold.filter(|h| held && !pressed && h.continues(slot));
+        // An active draw lasts even when it could no longer start (a
+        // Riptide trident leaving rain). Replay supplies the sampled timers.
+        if !held || other_use || self.predicted_hold.is_some() {
+            self.predicted_eating = None;
+            return false;
+        }
+        let sneaking = input.buttons & 2 != 0;
+        let continuing = self
+            .predicted_eating
+            .filter(|&(s, hand)| !pressed && (hand == Hand::Off || s == slot))
+            .map(|(_, hand)| hand);
+        self.predicted_eating = match session.predict_use(slot, world, sneaking, continuing) {
+            PredictedUse::Hold { hand, animation } if pressed => {
+                let off = hand == Hand::Off;
+                if !matches!(animation, UseAnimation::Bow | UseAnimation::Crossbow)
+                    || off && session.can_draw(voxelcraft::inventory::OFFHAND, world)
+                {
+                    self.predicted_hold = LanHold::new(slot, hand, animation);
+                }
+                None
+            }
+            PredictedUse::Swing(Hand::Main) => {
+                self.predicted_main_used = true;
+                None
+            }
+            PredictedUse::Eat { hand: Hand::Off, .. } if self.predicted_main_used && continuing.is_none() => None,
+            PredictedUse::Eat { hand, drink } => {
+                let composting = !drink
+                    && !sneaking
+                    && session
+                        .block_target_with(world, slot)
+                        .and_then(|(pos, _)| world.get_block(pos))
+                        .and_then(voxelcraft::world::composter::level)
+                        .is_some();
+                (!composting).then_some((slot, hand))
+            }
+            _ => None,
+        };
+        self.predicted_eating.is_some()
+    }
+
+    /// Start or end use on a button edge. Only the following movement
+    /// ticks advance a held bundle or horn, and replay never ticks them.
     fn sample_use(
         &mut self,
         session: &voxelcraft::session::PlayerSession,
@@ -561,31 +667,29 @@ impl Lan {
         input: &Input,
         pressed: bool,
     ) -> LanUse {
+        use voxelcraft::content::{bundle::is_bundle, goat_horn};
         let slot = usize::from(input.selected).min(8);
-        let meal = session.inventory.get(slot).and_then(|s| voxelcraft::content::consumption::meal(&s));
-        let drink = meal.is_some_and(|m| m.drink);
-        let targeted = session.block_target(world).and_then(|(pos, _)| world.get_block(pos));
-        let composting =
-            input.buttons & 2 == 0 && targeted.is_some_and(|b| voxelcraft::world::composter::level(b).is_some());
-        let continuing = !pressed && self.predicted_eating == Some(slot);
-        let statue_use = !continuing
-            && session.player.vehicle.is_none()
-            && input.buttons & 2 == 0
-            && targeted.and_then(voxelcraft::world::copper_golem_statue::decode).is_some();
-        let eating = input.buttons & 16 != 0
-            && session.consumption_duration(slot).is_ok()
-            && !statue_use
-            && (drink || !composting);
-        self.predicted_eating = eating.then_some(slot);
-        // v1.0 gap track 6: `BundleItem.use` in the main hand, or in the
-        // off hand behind an empty one; it runs while use stays held.
-        use voxelcraft::content::bundle::is_bundle;
         let main = session.inventory.get(slot);
-        let holds_bundle = main.is_some_and(|s| is_bundle(s.item))
-            || main.is_none() && session.inventory.offhand.is_some_and(|s| is_bundle(s.item));
+        let held = input.buttons & 16 != 0;
+        let drawable =
+            main.is_some_and(|s| matches!(s.item, Item::BOW | Item::CROSSBOW | voxelcraft::weapons::TRIDENT));
+        self.predicted_draw = match self.predicted_draw {
+            Some(drawn) if held && !pressed && drawn == slot && drawable => Some(drawn),
+            _ if held && pressed && drawable && session.can_draw(slot, world) => Some(slot),
+            _ => None,
+        };
         let sneaking = input.buttons & 2 != 0;
+        // Only a new press chooses a hand. A main-hand cooldown ending
+        // doesn't interrupt the off-hand bundle already being emptied.
+        let holds_bundle = if pressed {
+            session.bundle_hand(slot, world).is_some_and(|(hand, _)| {
+                hand == Hand::Main || session.use_swing_hand(slot, world, sneaking) == Some(Hand::Off)
+            })
+        } else {
+            [main, session.inventory.offhand].into_iter().flatten().any(|s| is_bundle(s.item))
+        };
         self.predicted_bundle = match self.predicted_bundle {
-            _ if input.buttons & 16 == 0 || !holds_bundle => None,
+            _ if !held || !holds_bundle => None,
             Some((s, ticks)) if !pressed && s == slot => {
                 (ticks + 1 < voxelcraft::session::bundles::USE_TICKS).then_some((slot, ticks + 1))
             }
@@ -595,22 +699,26 @@ impl Lan {
         let bundle = self.predicted_bundle.is_some();
         // v1.0 final Track F4: `InstrumentItem.use` holds the horn up for
         // its 140-tick use, and the press starts the item's cooldown.
-        use voxelcraft::content::goat_horn;
-        self.horn_cooldown = self.horn_cooldown.saturating_sub(1);
         let holds_horn = main.is_some_and(|s| goat_horn::instrument(s.item).is_some());
         self.predicted_horn = match self.predicted_horn {
-            _ if input.buttons & 16 == 0 || !holds_horn => None,
+            _ if !held || !holds_horn => None,
             Some((s, ticks)) if !pressed && s == slot => {
                 (ticks + 1 < goat_horn::USE_TICKS).then_some((slot, ticks + 1))
             }
-            _ if pressed && self.horn_cooldown == 0 && !session.block_takes_use(slot, world, sneaking) => {
+            _ if pressed
+                && self.horn_cooldown == 0
+                && !session.item_cooling_down(slot)
+                && !session.block_takes_use(slot, world, sneaking) =>
+            {
                 self.horn_cooldown = goat_horn::USE_TICKS;
                 Some((slot, 0))
             }
             _ => None,
         };
         let horn = self.predicted_horn.is_some();
-        LanUse { eating, drawing: self.predicted_draw == Some(slot), bundle, horn }
+        let drawing = self.predicted_draw == Some(slot);
+        let eating = self.sample_eating(session, world, input, pressed, drawing || bundle || horn);
+        LanUse { eating, drawing, hold: self.predicted_hold, bundle, horn }
     }
 
     /// The world's remembered session rules, `cheats,pvp` as `0` or `1`.
@@ -707,7 +815,8 @@ impl Drop for Lan {
         }
     }
 }
-/// The desktop host's refusal once eight guests play.
+/// One place in the LAN advertisement belongs to the desktop host.
+const LAN_GUESTS: usize = voxelcraft::lan::MAX_PLAYERS - 1;
 const LAN_FULL: &str = "LAN server is full (8 clients)";
 /// v1.11 Track 3: connections beyond the eight guests, for status pings.
 const STATUS_ROOM: usize = 4;
@@ -936,13 +1045,19 @@ fn peer_look(look_override: &mut Option<(f32, f32, Instant)>, input: &Input) -> 
 }
 
 fn state(agent: &Agent, name: &str) -> Value {
+    // A charged trident slows movement even if rain stops. Spear charges
+    // keep full speed (PlayerSession::using_item).
+    let drawing = agent
+        .session
+        .drawing_slot()
+        .or_else(|| (agent.session.charging_weapon() && !agent.session.charging_spear()).then_some(agent.selected));
     json!({"id":agent.session.id.0,"name":name,"pos":agent.session.player.pos.to_array(),"vel":agent.session.player.vel.to_array(),
         "yaw":agent.session.player.yaw,"pitch":agent.session.player.pitch,"ground":agent.session.player.on_ground,"flying":agent.session.player.flying,
         "sprint":agent.session.player.sprinting,"motion":agent.session.player.carried_motion(),"stuck":agent.session.player.carried_stuck().to_array(),"mode":agent.session.mode.name(),"selected":agent.selected,
         "time_since_rest":agent.session.vitals.time_since_rest,"ticks_frozen":agent.session.vitals.ticks_frozen,"health":agent.session.vitals.health,"air":agent.session.vitals.air,
         "food":agent.session.vitals.hunger.food,"saturation":agent.session.vitals.hunger.saturation,"exhaustion":agent.session.vitals.hunger.exhaustion,
         "death":agent.session.vitals.death,"xp":agent.session.vitals.xp.serialize(),"effects":agent.session.vitals.effects.serialize(),"sleep":agent.session.sleeping,"vehicle":agent.session.player.vehicle,
-        "respawns":agent.session.respawns,"drawing":agent.session.drawing_slot(),"consuming":agent.session.consuming(),
+        "respawns":agent.session.respawns,"drawing":drawing,"consuming":agent.session.consuming(),
         // v1.14 Track 7: what the guest's own hands hold up, and how many
         // totems have saved them (one more spins up over their view).
         "use":agent.session.using(agent.selected).map(Using::to_json),"totems":agent.session.vitals.totems_used,
@@ -1488,7 +1603,7 @@ impl Game {
                 Some(server) => {
                     ((server.config.max_players as usize).saturating_add(8).min(1024), "The server is full!")
                 }
-                None => (8, "LAN server is full (8 clients)"),
+                None => (LAN_GUESTS, LAN_FULL),
             };
             for _ in 0..8 {
                 match host.accept() {
@@ -1619,7 +1734,7 @@ impl Game {
                     let result = voxelcraft::lan::handshake(&packet).map(str::to_owned).and_then(|name| {
                         // A dedicated server's `max-players` is checked in
                         // `admit_guest` (v1.11 Track 2).
-                        if self.server.is_none() && joined >= 8 {
+                        if self.server.is_none() && joined >= LAN_GUESTS {
                             return Err(LAN_FULL.into());
                         }
                         self.admit_guest(&name, address)?;
@@ -2087,6 +2202,11 @@ impl Game {
         if let Some(bot) = self.agents.players.get(name) {
             let player = &bot.agent.session.player;
             peer.turn(player.yaw, player.pitch);
+            // `drive_lan` holds the peers outside the level while it runs.
+            // Address this connection directly, including on a delayed arrival.
+            if let Some(sound) = self.anchor_respawn_sound(&bot.agent.session) {
+                peer.show(super::server_commands::sound_to_json(&sound));
+            }
         }
         peer.body = Body::default();
         peer.forget_menu();
@@ -2168,15 +2288,21 @@ impl Game {
                 });
             }
             "pick" => {
-                let name = peer.profile.clone().unwrap_or_default();
-                if let Some(bot) = self.agents.players.get_mut(&name) {
+                if !peer.open
+                    && let Some(bot) = peer.profile.as_ref().and_then(|name| self.agents.players.get_mut(name))
+                {
                     use voxelcraft::session::interact::Pick;
+                    // A turn or hotbar key just before the click may not have
+                    // reached drive_lan yet. Movement still waits for the tick.
+                    if peer.input.sequence > peer.applied {
+                        peer.apply_aim(&mut bot.agent, peer.input);
+                    }
                     match bot.agent.session.pick_block(bot.agent.selected, &self.world) {
                         Some(Pick::Select(i)) => {
                             bot.agent.selected = i;
-                            if peer.body.actions.select(i) {
-                                bot.agent.session.cancel_consumption();
-                            }
+                            // Don't let that pre-click input undo the pick.
+                            peer.input.selected = i as u8;
+                            Self::select_hotbar(&mut peer.body.actions, &mut bot.agent.session, i);
                         }
                         Some(Pick::Replaced) => peer.body.actions.reset(),
                         None => {}
@@ -2317,11 +2443,10 @@ impl Game {
                     || voxelcraft::commands::turns(command, &players)
                 {
                     let reply = self.run_server_command(Some(&name), level, command);
-                    let told = self.gamerules.bool("send_command_feedback");
                     // v1.8 Track 5: errors styled, as the host's own are.
                     let errors = reply.error_texts();
                     // v1.12 Track 6: with Java's styles.
-                    let feedback = reply.feedback_texts().into_iter().filter(|_| told);
+                    let feedback = reply.feedback_texts().into_iter();
                     for line in feedback.chain(errors) {
                         peer.command_feedback(&line);
                     }
@@ -2594,18 +2719,7 @@ impl Game {
             } else {
                 Input { sequence: peer.input.sequence, ..Default::default() }
             };
-            // Every respawn path (the respawn command, `doImmediateRespawn`)
-            // counts on the session; hold the angle it chose.
-            let respawns = bot.agent.session.respawns;
-            if peer.respawns.is_some_and(|seen| seen != respawns) {
-                let player = &bot.agent.session.player;
-                peer.look_override = Some((player.yaw, player.pitch, Instant::now()));
-            }
-            peer.respawns = Some(respawns);
-            let (yaw, pitch) = peer_look(&mut peer.look_override, &input);
-            bot.agent.session.player.yaw = yaw;
-            bot.agent.session.player.pitch = pitch;
-            bot.agent.selected = input.selected as usize;
+            peer.apply_aim(&mut bot.agent, input);
             bot.agent.session.player.flying = bot.agent.session.player.can_fly && input.buttons & 32 != 0;
             if bot.agent.session.sleeping.is_some() && input.buttons & 1 != 0 {
                 bot.agent.session.sleeping = None;
@@ -2673,12 +2787,6 @@ impl Game {
                                 self.smash_players(id, &smash);
                             }
                         }
-                        Request::Stab(reach) => {
-                            if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
-                                self.stab_players(id, &reach);
-                            }
-                        }
-                        Request::Charge(reach) => self.charge_players(&PlayerRef::Agent(name.clone()), &reach),
                         Request::Sweep { target_box, strength, held } => {
                             self.sweep_lan_players(&PlayerRef::Agent(name.clone()), target_box, strength, held);
                         }
@@ -3374,6 +3482,28 @@ impl Game {
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
             let mut snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":bot.agent.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             super::spectator::point_out(&mut snapshot, &bot.agent.session, &self.world, &self.mobs.entities);
+            // The last snowball can already be gone when its use is
+            // acknowledged. The off-hand still waits for a fresh press.
+            if peer.body.main_used {
+                snapshot["self"]["main_used"] = true.into();
+            }
+            // Built-in cooldowns are separate from stacks' use_cooldown
+            // groups. A guest needs both to know which hand gets the use.
+            let v = &bot.agent.session.vitals;
+            let shield = bot.agent.session.shield_cooldown();
+            if v.pearl_cooldown > 0.
+                || v.wind_charge_cooldown > 0.
+                || v.chorus_cooldown > 0.
+                || v.horn_cooldown > 0.
+                || shield > 0
+            {
+                snapshot["self"]["use_cooldowns"] = json!({
+                    "pearl": v.pearl_cooldown, "wind": v.wind_charge_cooldown, "chorus": v.chorus_cooldown,
+                    "horn": v.horn_cooldown, "shield": shield
+                });
+            }
+            snapshot["day_count"] = json!(self.day_count);
+            snapshot["thunder_strength"] = json!(self.weather.thunder);
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
             // v1.5 Track 4: a command block edit screen to open (a wire
             // addition; the protocol number is the integrator's).
@@ -3496,6 +3626,9 @@ impl Game {
             if let Some(text) = peer.overlay.take() {
                 snapshot["overlay"] = json!(text);
             }
+            if let Some((_, sound)) = peer.elder_curse {
+                snapshot["elder_curse"] = json!(sound);
+            }
             if !peer.shown.is_empty() {
                 snapshot["shown"] = Value::Array(std::mem::take(&mut peer.shown));
             }
@@ -3562,7 +3695,10 @@ impl Game {
                 peer.looked.clear();
             }
             let result = match snapshot {
-                Some(v) => peer.connection.send(Packet::State(v)),
+                Some(v) => {
+                    peer.elder_curse = None;
+                    peer.connection.send(Packet::State(v))
+                }
                 None => Ok(()),
             };
             if let Err(e) = result.and_then(|()| peer.connection.flush()) {
@@ -3607,10 +3743,12 @@ impl Game {
         self.elytra_sound.interrupt();
         self.lan.predictions.clear();
         self.lan.predicted_eating = None;
+        self.lan.predicted_hold = None;
+        self.lan.predicted_main_used = false;
         self.lan.predicted_bundle = None;
         self.lan.predicted_horn = None;
         self.lan.predicted_draw = None;
-        self.lan.use_pressed = false;
+        self.lan.use_was_held = false;
         self.lan.lectern = None;
         self.lan.ready = false;
         if let Some(maps) = maps {
@@ -3653,12 +3791,32 @@ impl Game {
             selected: self.body.actions.selected as u8,
         }
     }
-    pub(super) fn lan_button_edge(&mut self, attack: bool, pressed: bool) {
-        if !attack && pressed {
-            // The host sees every press; remember one between client ticks.
-            self.lan.use_pressed = true;
-        }
+
+    /// Send the hand and aim at the click, before predicting the hotbar
+    /// selection that subsequent inputs will carry. Only the host swaps
+    /// stacks or creates a new one.
+    pub(super) fn lan_pick_block(&mut self) {
         let input = self.sample_lan_input();
+        self.lan_send(Packet::Input(input));
+        self.lan_command("pick");
+        if let Some(i) = self.session.pick_hotbar_slot(usize::from(input.selected), &self.world) {
+            self.select(i);
+        }
+    }
+
+    pub(super) fn lan_button_edge(&mut self, attack: bool, pressed: bool) {
+        let input = self.sample_lan_input();
+        if !attack {
+            // The host can acknowledge this very packet before our next
+            // movement tick. Resolve the press now, with the hand and
+            // cooldowns at the click, and don't start it again next tick.
+            self.lan.use_edge_sequence = input.sequence;
+            self.lan.use_was_held = input.buttons & 16 != 0;
+            if self.lan.ready {
+                self.session.sync_gear(usize::from(input.selected).min(8));
+                self.lan.sample_use(&self.session, &self.world, &input, pressed);
+            }
+        }
         self.lan_send(Packet::Input(input));
         self.lan_command(match (attack, pressed) {
             (true, true) => "attack_down",
@@ -3668,14 +3826,17 @@ impl Game {
         });
     }
     /// The movement a LAN client predicts for one of its inputs: the host
-    /// blocks sprinting by hunger and blindness, and slows the player while
-    /// the use button holds food it may eat, a drink, or a bow or crossbow it
-    /// can draw (Java's `isUsingItem`; the client runs no consumption clock).
+    /// blocks sprinting by hunger and blindness. Uses slow movement as
+    /// in `PlayerSession::using_item`, without running the host's clocks.
     fn lan_movement(&self, input: &Input, use_state: LanUse) -> voxelcraft::player::MoveInput {
         voxelcraft::player::MoveInput {
             sprint_blocked: !self.session.vitals.may_sprint(self.session.mode.invulnerable()),
             using_item: input.buttons & 16 != 0
-                && (use_state.eating || use_state.drawing || use_state.bundle || use_state.horn),
+                && (use_state.eating
+                    || use_state.drawing
+                    || use_state.hold.is_some_and(LanHold::slows)
+                    || use_state.bundle
+                    || use_state.horn),
             ..input.movement()
         }
     }
@@ -3712,28 +3873,15 @@ impl Game {
         let slot = usize::from(input.selected).min(8);
         self.session.sync_gear(slot);
         let use_held = input.buttons & 16 != 0;
-        let bow = self
-            .session
-            .inventory
-            .get(slot)
-            .is_some_and(|s| matches!(s.item, voxelcraft::item::Item::BOW | voxelcraft::item::Item::CROSSBOW));
-        // The host starts a draw on the press of use (`Hands::use_button`),
-        // then keeps it while use stays held on the same bow.
-        // A press since the last tick means use was released first, which
-        // ends any draw; the press then starts a new one only if it can.
-        let repressed = self.lan.use_pressed;
-        let pressed = use_held && (!self.lan.use_was_held || repressed);
-        if use_held != self.lan.use_was_held || repressed {
+        // A change without a button packet (for example, opening a
+        // screen) still reaches the host through this movement input.
+        let pressed = use_held && !self.lan.use_was_held;
+        if use_held != self.lan.use_was_held {
             self.lan.use_edge_sequence = input.sequence;
         }
         self.lan.use_was_held = use_held;
-        self.lan.use_pressed = false;
         let use_state = if self.lan.ready {
-            self.lan.predicted_draw = match self.lan.predicted_draw {
-                Some(drawn) if use_held && !repressed && drawn == slot && bow => Some(drawn),
-                _ if pressed && self.session.can_draw(slot, &self.world) => Some(slot),
-                _ => None,
-            };
+            self.lan.horn_cooldown = self.lan.horn_cooldown.saturating_sub(1);
             self.lan.sample_use(&self.session, &self.world, &input, pressed)
         } else {
             LanUse::default()
@@ -3859,16 +4007,19 @@ impl Game {
         // v1.10 Track 6: a host from before v1.10 sends none (full F3).
         let reduced = if snapshot["reduced_debug_info"] == true { "true" } else { "false" };
         let _ = self.gamerules.set("reduced_debug_info", reduced);
-        // The host's draw is authoritative (a charged crossbow fired and
-        // reloading, say) once it has seen this client's latest use press or
-        // release; until then the local prediction stands.
         // Once the host has seen the latest use press or release, every
-        // queued input belongs to the hold it reports, so its draw state
-        // (a crossbow finishing loading, say) also overrides theirs.
+        // queued input belongs to the hold it reports. Older replies must
+        // not revive an item the guest has already released.
         let settled = sequence >= self.lan.use_edge_sequence;
+        let shown = own.session.using(own.selected);
         if settled {
             self.lan.predicted_draw = snapshot["self"]["drawing"].as_u64().map(|slot| slot as usize);
-            self.lan.predicted_eating = (snapshot["self"]["consuming"] == true).then_some(own.selected);
+            self.lan.predicted_main_used = snapshot["self"]["main_used"] == true;
+            let hand = if shown.is_some_and(|u| u.off) { Hand::Off } else { Hand::Main };
+            self.lan.predicted_eating = (snapshot["self"]["consuming"] == true).then_some((own.selected, hand));
+            self.lan.predicted_hold = shown
+                .filter(|_| self.lan.predicted_eating.is_none())
+                .and_then(|u| LanHold::new(own.selected, hand, u.animation));
         }
         // The client owns its look, except that a respawn faces the host's
         // respawn angle (Java's respawn transition sets the rotation).
@@ -3897,6 +4048,16 @@ impl Game {
         self.lan.inventory_revision = self.lan.inventory.revision;
         let previous = std::mem::take(&mut self.session.vitals.effects);
         self.session.vitals = own.session.vitals;
+        // Sample the host's remaining time once. Replaying movement never
+        // ticks it. Expired cooldowns and older hosts send no field.
+        let cooldowns = &snapshot["self"]["use_cooldowns"];
+        let seconds = |key: &str| cooldowns[key].as_f64().unwrap_or_default().clamp(0., f64::from(f32::MAX)) as f32;
+        self.session.vitals.pearl_cooldown = seconds("pearl");
+        self.session.vitals.wind_charge_cooldown = seconds("wind");
+        self.session.vitals.chorus_cooldown = seconds("chorus");
+        self.session.vitals.horn_cooldown = seconds("horn");
+        self.session
+            .show_shield_cooldown(cooldowns["shield"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or_default());
         // v1.0 gap Track 1: the client's own Darkness blend and tick count.
         self.session.vitals.effects.keep_client_view(&previous, !self.lan.ready);
         // The host sends `/attribute`'s changes; what the held and worn
@@ -3904,7 +4065,6 @@ impl Game {
         self.session.sync_gear(own.selected);
         self.session.vitals.restore_boosted_health(snapshot["self"]["health"].as_f64().unwrap_or(20.0) as f32);
         self.session.sleeping = own.session.sleeping;
-        let shown = snapshot["self"].get("use").and_then(Using::from_json);
         self.session.show_using(shown);
         self.session.set_saved_by(snapshot["self"]["totem"].as_str().and_then(stack_from_str).flatten());
         // R11f: the parrots the host keeps on this player's shoulders.
@@ -3914,11 +4074,17 @@ impl Game {
             self.previous_eye = self.session.player.eye();
             self.view.meet();
         }
+        // A wet Riptide trident takes priority over an offhand meal.
+        // Replay must see the same rain level as the next local input.
+        self.day_time = snapshot["time"].as_f64().unwrap_or(self.day_time);
+        self.day_count = snapshot["day_count"].as_i64().unwrap_or(self.day_count);
+        self.end_clock = snapshot["end_clock"].as_i64().unwrap_or(self.end_clock);
+        self.weather.raining = snapshot["rain"] == true;
+        self.weather.strength = snapshot["rain_strength"].as_f64().unwrap_or(0.0) as f32;
+        self.weather.thundering = snapshot["thunder"] == true;
+        self.weather.thunder = snapshot["thunder_strength"].as_f64().unwrap_or(0.0) as f32;
+        self.update_level_environment();
         let seated = self.session.player.vehicle.is_some() || self.session.camera.is_some();
-        // Carry the host's draw through the queue: with every use press
-        // acknowledged, a queued input can only end it (use released or
-        // another slot selected), never start one.
-        let mut running = self.lan.predicted_draw;
         let mut predictions = std::mem::take(&mut self.lan.predictions);
         for (input, sampled) in predictions.iter_mut().filter(|_| !seated) {
             let input = *input;
@@ -3930,25 +4096,29 @@ impl Game {
             // the use state is the sampled one, unless settled above.
             let slot = usize::from(input.selected).min(8);
             self.session.sync_gear(slot);
-            if running.is_some_and(|drawn| drawn != slot || input.buttons & 16 == 0) {
-                running = None;
-            }
-            let drawing = if settled { running == Some(slot) } else { sampled.drawing };
             if settled {
+                // Once the press is acknowledged, a pending input can
+                // end the host's draw but cannot start another one.
+                self.lan.predicted_draw = self.lan.predicted_draw.filter(|&s| s == slot && input.buttons & 16 != 0);
+                sampled.drawing = self.lan.predicted_draw.is_some();
                 // Food can start again during the same hold after looking
                 // away from a statue. Recheck each replayed view from the
                 // host's consumption state, rather than copying one snapshot
                 // over newer inputs or retaining a completed bite forever.
-                sampled.eating = self.lan.sample_use(&self.session, &self.world, &input, false).eating;
+                sampled.eating = self.lan.sample_eating(
+                    &self.session,
+                    &self.world,
+                    &input,
+                    false,
+                    sampled.drawing || sampled.bundle || sampled.horn,
+                );
+                sampled.hold = self.lan.predicted_hold;
             }
-            let movement = self.lan_movement(&input, LanUse { drawing, ..*sampled });
+            let movement = self.lan_movement(&input, *sampled);
             self.session.player.solid_entities = self.mobs.entities.solid_boxes_for(&self.session.player);
             self.session.player.tick(movement, &self.world);
         }
         self.lan.predictions = predictions;
-        if settled && !seated {
-            self.lan.predicted_draw = running;
-        }
         self.session.player.yaw = yaw;
         self.session.player.pitch = pitch;
         self.lan.ready = true;
@@ -3962,12 +4132,6 @@ impl Game {
                 self.world.set_render_distance(want);
             }
         }
-        self.day_time = snapshot["time"].as_f64().unwrap_or(self.day_time);
-        // R15c: the End's own clock, for its flashes.
-        self.end_clock = snapshot["end_clock"].as_i64().unwrap_or(self.end_clock);
-        self.weather.raining = snapshot["rain"] == true;
-        self.weather.strength = snapshot["rain_strength"].as_f64().unwrap_or(0.0) as f32;
-        self.weather.thundering = snapshot["thunder"] == true;
         self.set_lan_inventory_open(snapshot["open"] == true);
         if let Some(text) = snapshot["wood"].as_str() {
             self.world.replace_wood(text);
@@ -4018,7 +4182,19 @@ impl Game {
         if let Some(text) = snapshot["overlay"].as_str() {
             self.show_popup(text);
         }
+        // A respawn or teleport can put the new sounds far outside the
+        // previous frame's audible range. The mixer checks distance as
+        // soon as it receives Play, before the next update_audio.
+        if snapshot["shown"].is_array()
+            || snapshot["elder_curse"] == true
+            || snapshot["sounds"].as_array().is_some_and(|a| !a.is_empty())
+        {
+            self.sync_listeners();
+        }
         self.apply_shown(&snapshot["shown"]);
+        if let Some(sound) = snapshot["elder_curse"].as_bool() {
+            self.view.show_elder_curse(self.client_ticks, &mut self.audio, self.session.player.pos, sound);
+        }
         let edit = &snapshot["sign_edit"];
         if let Some(serial) = edit["serial"].as_u64().and_then(|n| u32::try_from(n).ok()) {
             if self.lan.sign_serial != Some(serial)
@@ -4748,127 +4924,254 @@ impl Game {
         }
     }
 
-    /// v1.0 round 2 R1: a spear jab's stab on the players along its reach
-    /// (`PiercingWeapon.attack` takes every entity it crosses), when the
-    /// host allows PvP: hurt as a player attack and pushed.
-    pub(super) fn stab_players(
-        &mut self,
-        attacker: crate::entity::PlayerId,
-        reach: &voxelcraft::session::combat::JabReach,
-    ) {
+    /// Both the attacker and the targets must be in combat in this level.
+    fn spear_attacker(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
         if self.lan.host.is_none() || !self.lan.pvp {
-            return;
+            return None;
         }
-        let struck: Vec<PlayerRef> = self
-            .combat_players()
-            .filter(|(_, s)| s.id != attacker && s.mode != GameMode::Spectator)
-            .filter(|(_, s)| {
-                let (min, max) = s.player.collision_shape().aabb(s.player.pos);
-                voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
-            })
-            .map(|(who, _)| who)
-            // v1.6 Track 5: `PiercingWeapon.canHitEntity` passes over a
-            // player the attacker can't harm (`canHarmPlayer`).
-            .filter(|who| self.teams_allow_hit(who, attacker))
-            .collect();
-        for who in struck {
-            if self.mods_refuse_attack(attacker, &who, reach.slot) {
-                continue;
+        let s = match who {
+            PlayerRef::Host => self.host_present().then_some(&self.session)?,
+            PlayerRef::Agent(name) => &self.agents.players.get(name).filter(|b| b.active)?.agent.session,
+        };
+        (s.mode.can_interact() && !s.vitals.is_dead() && s.sleeping.is_none()).then_some(s)
+    }
+
+    /// Both kinds of spear attack use `PiercingWeapon.canHitEntity`. Exclude
+    /// allies with friendly fire off and fellow riders before contact cooldowns.
+    fn spear_targets(
+        &self,
+        attacker: &voxelcraft::session::PlayerSession,
+        from: DVec3,
+        span: DVec3,
+        margin: f64,
+    ) -> impl Iterator<Item = (PlayerRef, &voxelcraft::session::PlayerSession)> {
+        let id = attacker.id;
+        let vehicle = attacker.player.vehicle.map(|v| {
+            let roots = self.mobs.entities.vehicle_roots();
+            (roots.root(v), roots)
+        });
+        self.combat_players().filter(move |(who, s)| {
+            let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+            s.id != id
+                && s.mode != GameMode::Spectator
+                && vehicle.as_ref().is_none_or(|(root, roots)| s.player.vehicle.is_none_or(|v| roots.root(v) != *root))
+                && voxelcraft::weapons::spear::stab_hits(&self.world, from, span, min, max, margin)
+                && self.teams_allow_hit(who, id)
+        })
+    }
+
+    /// Java 26.4.1 `Player.stabAttack` calls `causeExtraKnockback` even
+    /// when damage was blocked or on cooldown. Each facing push acts on
+    /// the motion left by the last one, with the target's own resistance.
+    fn spear_pushes(&mut self, attacker: &PlayerRef, target: &PlayerRef, yaw: f32, strengths: [f32; 2]) {
+        let pushes = strengths.map(|k| (k > 0.0).then(|| knockback::Push::facing(f64::from(k), yaw)));
+        let entities = &mut self.mobs.entities;
+        let jitter = &mut || f64::from(entities.roll_range(0.0, 1.0));
+        match target {
+            PlayerRef::Host => self.session.shoved(pushes, jitter),
+            PlayerRef::Agent(name) => {
+                if let Some(b) = self.agents.players.get_mut(name) {
+                    b.agent.session.shoved(pushes, jitter);
+                }
             }
-            self.hurt_player_ref(&who, reach.damage, (reach.origin, reach.yaw, reach.extra), reach.fire, attacker);
+        }
+        if let PlayerRef::Agent(name) = attacker {
+            self.stop_sprint(name);
         }
     }
 
-    /// v1.1 Track 3: a charging spear's contact with the players along its
-    /// reach (`KineticWeapon.damageEntities` takes every entity
-    /// `getHitEntitiesAlong` finds, nearest first), when the host allows
-    /// PvP: each at most once a contact cooldown, by its own motion along
-    /// the look, as `Player.stabAttack` does it: the hurt with its push,
-    /// then `causeExtraKnockback`'s 0.4 and Knockback's pushes whether or
-    /// not it hurt, the dismount, Fire Aspect after a hurt, and the
-    /// attacker's wear, exhaustion and hit cue.
-    pub(super) fn charge_players(&mut self, attacker: &PlayerRef, reach: &voxelcraft::session::combat::ChargeReach) {
-        if self.lan.host.is_none() || !self.lan.pvp {
-            return;
+    /// Complete this press or charge tick before the next input can swap
+    /// the stack. An empty slot is legitimate only if this attack broke it.
+    pub(super) fn finish_spear(
+        &mut self,
+        attacker: &PlayerRef,
+        spear: super::hands::Spear,
+    ) -> Option<super::hands::Request> {
+        use super::hands::Spear;
+        use voxelcraft::weapons::Cue;
+        let (slot, item, broke) = match &spear {
+            Spear::Jab(r) => (r.slot, r.item, r.broken),
+            Spear::Charge(r) => (r.slot, r.item, r.broken),
+        };
+        if self.player(attacker)?.inventory.get(slot).map(|s| s.item) != (!broke).then_some(item) {
+            return None;
         }
-        let Some(attacker_id) = self.player(attacker).map(|s| s.id) else { return };
+        let broken = match spear {
+            Spear::Jab(reach) => {
+                let (hit, mut broken) = self.stab_players(attacker, &reach);
+                let me = self.player_mut(attacker)?;
+                let lunge = me.finish_jab(slot, &mut broken);
+                let cue = (reach.hit || hit).then(|| Cue::spear(item, false, true));
+                super::hands::jab_sounds(&mut self.audio, reach.origin, Cue::spear(item, false, false), cue, lunge);
+                broken
+            }
+            Spear::Charge(reach) => self.charge_players(attacker, &reach),
+        }?;
+        let session = match attacker {
+            PlayerRef::Host => &self.session,
+            PlayerRef::Agent(name) => &self.agents.players.get(name)?.agent.session,
+        };
+        Some(super::hands::broken_tool(session, broken, &mut self.world, &mut self.audio))
+    }
+
+    /// Resolve a Java 26.4.1 `Player.stabAttack` contact unless a mod
+    /// vetoes it. Return whether it affected the target and the Thorns
+    /// to apply after the facing pushes slow the attacker.
+    fn apply_player_stab(
+        &mut self,
+        attacker: &PlayerRef,
+        by: crate::entity::PlayerId,
+        target: &PlayerRef,
+        slot: usize,
+        from: (DVec3, f32),
+        stab: voxelcraft::session::combat::PlayerStab,
+    ) -> Option<(bool, [u8; 4])> {
+        if self.mods_refuse_attack(by, target, slot) {
+            return None;
+        }
+        let victim = self.player(target)?;
+        let (id, health) = (victim.id, victim.vitals.health);
+        let hurt = if let Some(amount) = stab.damage {
+            let hits = victim.vitals.hits_landed();
+            let fresh = victim.vitals.cooling_down().is_none();
+            let check = victim.vitals.begin_hurt_check();
+            // ItemStack.getDamageSource reads the live hand. If an earlier
+            // target broke this spear, the empty hand uses player_attack.
+            let cause =
+                if self.player(attacker)?.inventory.get(slot).is_some_and(|s| voxelcraft::weapons::is_spear(s.item)) {
+                    Cause::PLAYER_SPEAR
+                } else {
+                    Cause::PLAYER_ATTACK
+                };
+            let (_, thorns, taken) = self.hurt_player_ref(target, amount, (from.0, from.1, 0.), cause, by)?;
+            let vitals = &self.player(target)?.vitals;
+            if !taken && vitals.mod_refused_player_hit(check) {
+                return None;
+            }
+            // A shield's zero-damage window credits the attacker but
+            // hurtServer returns false. Full Resistance still returns true.
+            let landed = taken || vitals.hits_landed() != hits;
+            if landed || (fresh && vitals.cooling_down() == Some(0.)) {
+                self.mobs.entities.note_player_hurt_by_player(id, by);
+            }
+            landed.then_some(thorns)
+        } else {
+            None
+        };
+        let knocked = stab.pushes[0] > 0.0;
+        if knocked {
+            self.spear_pushes(attacker, target, from.1, stab.pushes);
+        }
+        let dismounted = stab.dismount
+            && voxelcraft::datapack::game_tags::spear_dismounts_player()
+            && self.dismount_player_ref(target);
+        let Some(thorns) = hurt else { return Some((knocked || dismounted, [0; 4])) };
+        let victim = self.player_mut(target)?;
+        if stab.fire > 0. {
+            victim.vitals.ignite(stab.fire);
+        }
+        // Player.damageStatsAndHearts uses health lost, after absorption,
+        // at the victim's position after stopRiding.
+        let dealt = health - victim.vitals.health;
+        let middle = victim.player.pos + DVec3::Y * (victim.player.collision_shape().height * 0.5);
+        self.player_mut(attacker)?.stats.add(Custom::DamageDealt, (dealt * 10.).round() as u32);
+        self.mobs.entities.particles.extend(crate::particles::damage_hearts(middle, dealt));
+        Some((true, thorns))
+    }
+
+    /// A jab reaches every eligible player along its segment. Even a
+    /// shielded stab runs its facing pushes and counts for the one hit cue.
+    fn stab_players(
+        &mut self,
+        attacker: &PlayerRef,
+        reach: &voxelcraft::session::combat::JabReach,
+    ) -> (bool, Option<Item>) {
+        let Some(me) = self.spear_attacker(attacker) else { return (false, None) };
+        let attacker_id = me.id;
+        let struck: Vec<_> = self.spear_targets(me, reach.from, reach.span, reach.margin).map(|(who, _)| who).collect();
+        let (mut hit, mut broken) = (false, None);
+        for who in struck {
+            let Some(me) = self.player(attacker) else { break };
+            let stab = me.jab_contact(reach);
+            let from = (reach.origin, reach.yaw);
+            let Some((true, thorns)) = self.apply_player_stab(attacker, attacker_id, &who, reach.slot, from, stab)
+            else {
+                continue;
+            };
+            hit = true;
+            if let Some(me) = self.player_mut(attacker) {
+                broken = me.jab_landed(reach, stab.pushes).or(broken);
+            }
+            self.player_thorns(attacker, &who, thorns);
+        }
+        (hit, broken)
+    }
+
+    /// `KineticWeapon.damageEntities` uses the attacker's initial speed
+    /// throughout, and the target's own speed for each contact. Resolve
+    /// each eligible player at most once per contact cooldown.
+    fn charge_players(
+        &mut self,
+        attacker: &PlayerRef,
+        reach: &voxelcraft::session::combat::ChargeReach,
+    ) -> Option<Item> {
+        let me = self.spear_attacker(attacker)?;
+        let attacker_id = me.id;
+        let mut broken = None;
         let mut struck: Vec<(PlayerRef, crate::entity::PlayerId, DVec3, f64)> = self
-            .combat_players()
-            .filter(|(_, s)| s.id != attacker_id && s.mode != GameMode::Spectator)
-            .filter(|(_, s)| {
-                let (min, max) = s.player.collision_shape().aabb(s.player.pos);
-                voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
-            })
+            .spear_targets(me, reach.from, reach.span, reach.margin)
             .map(|(who, s)| {
                 let motion = s.motion(&self.mobs.entities);
                 (who, s.id, motion, s.player.pos.distance_squared(reach.from))
             })
-            // v1.6 Track 5: `KineticWeapon.damageEntities` finds its targets
-            // with `PiercingWeapon.canHitEntity`, which passes over a
-            // player the attacker can't harm: a teammate with friendly fire
-            // off is neither hurt nor pushed nor dismounted.
-            .filter(|(who, ..)| self.teams_allow_hit(who, attacker_id))
             .collect();
+        if struck.is_empty() {
+            return None;
+        }
         struck.sort_by(|a, b| a.3.total_cmp(&b.3));
+        let mut affected = false;
         for (who, id, motion, _) in struck {
             let Some(stab) = self.player_mut(attacker).and_then(|s| s.charge_contact(reach, id, motion)) else {
                 continue;
             };
-            if self.mods_refuse_attack(attacker_id, &who, reach.slot) {
+            let from = (reach.origin, reach.yaw);
+            let Some((landed, thorns)) = self.apply_player_stab(attacker, attacker_id, &who, reach.slot, from, stab)
+            else {
                 continue;
-            }
-            let hurt = stab.damage.is_some_and(|damage| {
-                self.hurt_player_ref(&who, damage, (reach.origin, reach.yaw, 0.0), stab.fire, attacker_id)
-                    .is_some_and(|(_, _, landed)| landed)
-            });
-            let knocked = stab.pushes[0] > 0.0;
-            if knocked {
-                let pushes =
-                    stab.pushes.map(|k| (k > 0.0).then(|| crate::knockback::Push::facing(f64::from(k), reach.yaw)));
-                let entities = &mut self.mobs.entities;
-                let jitter = &mut || f64::from(entities.roll_range(0.0, 1.0));
-                match &who {
-                    PlayerRef::Host => self.session.shoved(pushes, jitter),
-                    PlayerRef::Agent(name) => {
-                        if let Some(b) = self.agents.players.get_mut(name) {
-                            b.agent.session.shoved(pushes, jitter);
-                        }
-                    }
+            };
+            let Some(me) = self.player_mut(attacker) else { break };
+            me.accept_charge_contact(id);
+            if landed {
+                affected = true;
+                let (cue, broke) = me.charge_landed(reach, stab.pushes);
+                broken = broke.or(broken);
+                if let Some(cue) = cue {
+                    super::items::weapon_sound(&mut self.audio, cue, reach.origin);
                 }
-            }
-            let dismounted = stab.dismount && self.dismount_player_ref(&who);
-            if hurt {
-                self.mobs.entities.note_player_hurt_by_player(id, attacker_id);
-            }
-            if (hurt || knocked || dismounted)
-                && let Some(me) = self.player_mut(attacker)
-            {
-                let eye = me.player.eye();
-                if let Some(cue) = me.charge_landed(reach, knocked) {
-                    super::items::weapon_sound(&mut self.audio, cue, eye);
-                }
+                self.player_thorns(attacker, &who, thorns);
             }
         }
+        if let Some(me) = self.player_mut(attacker) {
+            me.finish_charge_contacts(affected);
+        }
+        broken
     }
 
     /// v1.1 Track 3: `stopRiding` for a player a charge's contact
-    /// dismounted, as a mob's spear contact does (`PlayerDismount`).
+    /// dismounted, as a mob's spear contact does (`PlayerStab`).
     fn dismount_player_ref(&mut self, who: &PlayerRef) -> bool {
-        let id = match who {
-            PlayerRef::Host => crate::entity::PlayerId::HOST,
-            PlayerRef::Agent(name) => match self.agents.players.get(name) {
-                Some(b) => b.id,
-                None => return false,
-            },
-        };
         let Some(s) = self.player_mut(who) else { return false };
         if s.player.vehicle.take().is_none() {
             return false;
         }
+        let id = s.id;
         if let Some(pos) = self.mobs.entities.dismount(&self.world, id)
             && let Some(s) = self.player_mut(who)
         {
+            // ServerPlayer.teleportTo uses Relative.DELTA on dismount.
+            let motion = s.player.vel;
             s.set_down(pos);
+            s.player.vel = motion;
         }
         true
     }
@@ -4930,11 +5233,7 @@ impl Game {
             PlayerRef::Host => self.body.actions.selected,
             PlayerRef::Agent(name) => self.agents.players.get(name)?.agent.selected,
         };
-        let mut reach = me
-            .block_target_with(&self.world, slot)
-            .and_then(|(p, _)| crate::physics::ray_aabb(eye, dir, p.as_dvec3(), p.as_dvec3() + DVec3::ONE))
-            .unwrap_or(me.entity_reach())
-            .min(me.entity_reach());
+        let mut reach = me.crosshair_with(&self.world, slot).entity_reach;
         if let Some(i) = me.interaction_target_with(&self.world, &self.mobs.entities, slot) {
             let (min, max) = self.mobs.entities.displays[i].placement().aabb;
             if let Some(distance) = crate::physics::ray_aabb(eye, dir, min, max) {
@@ -4965,32 +5264,16 @@ impl Game {
             .map(|(_, who)| who)
     }
 
-    /// Armored PvP damage with Java's knockback (`hurtServer`'s push away from
-    /// `source` (the attacker's feet), then `extra` along Java yaw `yaw`) and fire;
-    /// returns where the target stands, its armor's Thorns levels and whether
-    /// the hit landed (Creative targets and hurt immunity refuse it) if it was found.
+    /// Apply armored PvP damage with the source's hurt push followed by
+    /// `extra` along the attacker's yaw. Return the target's position,
+    /// surviving Thorns levels and whether any damage reached absorption.
     fn hurt_player_ref(
         &mut self,
         target: &PlayerRef,
         amount: f32,
         (source, yaw, extra): (DVec3, f32, f32),
-        fire: f32,
+        cause: Cause,
         by: crate::entity::PlayerId,
-    ) -> Option<(DVec3, [u8; 4], bool)> {
-        self.hurt_player_breached(target, amount, (source, yaw, extra), fire, by, 0)
-    }
-
-    /// [`Game::hurt_player_ref`] by a weapon with Breach `breach` (a mace's,
-    /// v1.1 Track 3): `CombatRules.getDamageAfterAbsorb` lowers the target's
-    /// armor by the weapon's `armor_effectiveness`, as on mobs.
-    fn hurt_player_breached(
-        &mut self,
-        target: &PlayerRef,
-        amount: f32,
-        (source, yaw, extra): (DVec3, f32, f32),
-        fire: f32,
-        by: crate::entity::PlayerId,
-        breach: u8,
     ) -> Option<(DVec3, [u8; 4], bool)> {
         // v1.5 Track 2: `canHarmPlayer`: a teammate's hit is refused unless
         // the team allows friendly fire (no push, no Thorns, no sweep).
@@ -4999,9 +5282,12 @@ impl Game {
             return Some((s.player.pos, [0; 4], false));
         }
         // v1.0 gap Track 8f: "was slain by" the attacker, by name.
-        let owner = Some(crate::entity::trident::Owner::Player(by));
-        let cause = voxelcraft::simulation::damage::Cause::PLAYER_ATTACK.by(owner).with_breach(breach);
+        let cause = cause.by(Some(crate::entity::trident::Owner::Player(by)));
         let hit = knockback::Hit::melee(source, self.player(target)?.player.pos, yaw, extra);
+        // A shield still needs the attack direction when #no_knockback
+        // suppresses the damage push and the tilt that comes with it.
+        let away = hit.away();
+        let hit = if cause.is(DamageTag::NoKnockback) { hit.without_default() } else { hit };
         let landed = match target {
             PlayerRef::Host => {
                 let toward = source - self.session.player.pos;
@@ -5014,15 +5300,40 @@ impl Game {
             }
             PlayerRef::Agent(name) => {
                 let bot = self.agents.players.get_mut(name)?;
-                bot.agent.hurt_knocked(amount, cause, &hit, &mut self.mobs.entities) > 0.0
+                bot.agent.hurt_knocked_from(amount, cause, &hit, away, &mut self.mobs.entities) > 0.0
             }
         };
-        let s = self.player_mut(target)?;
-        // Fire Aspect is a post-attack effect, so only a hit that lands sets fire.
-        if landed && fire > 0.0 {
-            s.vitals.ignite(fire);
-        }
+        let s = self.player(target)?;
         Some((s.player.pos, crate::entity::Target::thorns_of(&s.inventory.armor), landed))
+    }
+
+    /// `doPostAttackEffectsWithItemSource` rolls each surviving Thorns piece
+    /// once. The reflected hit is damage only, so it cannot trigger Thorns
+    /// again. The triggering piece also takes two uses (thorns.json).
+    fn player_thorns(&mut self, attacker: &PlayerRef, target: &PlayerRef, levels: [u8; 4]) {
+        for (slot, level) in levels.into_iter().enumerate() {
+            if level == 0 || !self.mobs.entities.roll_chance(0.15 * f32::from(level)) {
+                continue;
+            }
+            let Some(wearer) = self.player(target) else { return };
+            let (by, at) = (wearer.id, wearer.player.pos);
+            let back = self.mobs.entities.roll_range(1., 5.);
+            self.hurt_player_ref(attacker, back, (at, 0., 0.), Cause::THORNS, by);
+            let Some(wearer) = self.player_mut(target) else { return };
+            if wearer.mode.is_creative() {
+                continue;
+            }
+            let Some(piece) = &mut wearer.inventory.armor[slot] else { continue };
+            let Some(max) = piece.durability() else { continue };
+            let wear = (0..2).filter(|_| crate::enchant::wears(piece.enchants, true, crate::enchant::roll())).count();
+            piece.damage = piece.damage.saturating_add(wear as u16);
+            if piece.damage >= max {
+                let item = piece.item;
+                wearer.inventory.armor[slot] = None;
+                wearer.record(voxelcraft::session::events::PlayerEvent::Broke(item));
+                self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, Some(at), None);
+            }
+        }
     }
 
     /// v1.0 second gap round R3: the players a sweep round a mob or vehicle
@@ -5066,7 +5377,7 @@ impl Game {
             .collect();
         for other in near {
             let push = (attacker_pos, yaw, knockback::SWEEP_STRENGTH as f32);
-            self.hurt_player_ref(&other, swept, push, 0.0, attacker_id);
+            self.hurt_player_ref(&other, swept, push, Cause::PLAYER_ATTACK, attacker_id);
         }
     }
 
@@ -5079,7 +5390,11 @@ impl Game {
             return false;
         };
         let Some(me) = self.player_mut(attacker) else { return false };
-        if me.cannot_attack_with(slot, 5) {
+        // `Minecraft.startAttack` always dispatches a spear to the piercing
+        // attack, even with a player under the ordinary melee crosshair.
+        if me.inventory.get(slot).is_some_and(|s| voxelcraft::weapons::is_spear(s.item))
+            || me.cannot_attack_with(slot, 5)
+        {
             return false;
         }
         // v1.13 Track 5: a mod can refuse the attack before anything changes.
@@ -5122,13 +5437,16 @@ impl Game {
             t.axe_incoming(disables);
         }
         let attacker_id = self.player(attacker).map_or(crate::entity::PlayerId::HOST, |s| s.id);
-        let target_id = self.player(&target).map_or(crate::entity::PlayerId::HOST, |s| s.id);
         // v1.1 Track 3: the mace's Breach lowers the target's armor.
         let breach = if mace { enchants.level(crate::enchant::Enchantment::Breach) } else { 0 };
         let health = self.player(&target).map_or(0.0, |s| s.vitals.health);
-        let hurt = self.hurt_player_breached(&target, damage, (attacker_pos, yaw, extra), fire, attacker_id, breach);
+        let cause = Cause::PLAYER_ATTACK.with_breach(breach);
+        let hurt = self.hurt_player_ref(&target, damage, (attacker_pos, yaw, extra), cause, attacker_id);
         if let Some(t) = self.player_mut(&target) {
             t.axe_incoming(0.0);
+            if fire > 0.0 && hurt.is_some_and(|(_, _, landed)| landed) {
+                t.vitals.ignite(fire);
+            }
         }
         let Some((at, thorns, landed)) = hurt else {
             return true;
@@ -5185,11 +5503,11 @@ impl Game {
                 .collect();
             for other in near {
                 let push = (attacker_pos, yaw, knockback::SWEEP_STRENGTH as f32);
-                self.hurt_player_ref(&other, swept, push, 0.0, attacker_id);
+                self.hurt_player_ref(&other, swept, push, Cause::PLAYER_ATTACK, attacker_id);
             }
             // v1.0 second gap round R3: `doSweepAttack` takes every living
             // entity round the struck player, mobs and armor stands too.
-            if let Some(target_box) = target_box {
+            if let (Some(target_box), Some(me)) = (target_box, self.player(attacker)) {
                 let sweep = crate::entity::PlayerSweep {
                     held,
                     base,
@@ -5199,9 +5517,10 @@ impl Game {
                     owner: attacker_id,
                     ratio,
                 };
-                let creative = self.player(attacker).is_some_and(|s| s.mode.is_creative());
+                let creative = me.mode.is_creative();
+                let source = me.event_source();
                 self.mobs.entities.player_sweep_as(target_box, None, sweep, creative);
-                self.mobs.entities.sweep_stands(target_box, attacker_pos, creative);
+                self.mobs.entities.sweep_stands_by(target_box, attacker_pos, creative, source);
             }
             // `doSweepAttack`'s `sweep_attack` particle one block ahead of
             // the attacker, half its height up.
@@ -5226,25 +5545,7 @@ impl Game {
         for sound in knockback::attack_sounds(strong, sprint_knockback, critical, sweep, landed) {
             self.mobs.entities.combat_sound(voxelcraft::combat_cues::Cue::attack(sound), attacker_pos);
         }
-        // Thorns: each piece 15% per level to hit back for 1-5.
-        for level in thorns.into_iter().filter(|&l| l > 0) {
-            if self.mobs.entities.roll_chance(0.15 * level as f32) {
-                let back = self.mobs.entities.roll_range(1.0, 5.0);
-                // v1.0 gap Track 8f: "while trying to hurt" the wearer, by name.
-                let owner = Some(crate::entity::trident::Owner::Player(target_id));
-                let thorns = voxelcraft::simulation::damage::Cause::THORNS.by(owner);
-                match attacker {
-                    PlayerRef::Host => {
-                        self.damage_player_armored(back, thorns);
-                    }
-                    PlayerRef::Agent(name) => {
-                        if let Some(bot) = self.agents.players.get_mut(name) {
-                            bot.agent.hurt(back, thorns, DVec3::ZERO, &mut self.mobs.entities);
-                        }
-                    }
-                }
-            }
-        }
+        self.player_thorns(attacker, &target, thorns);
         if let Some(me) = self.player_mut(attacker) {
             me.count_hit(held);
         }
@@ -5285,11 +5586,6 @@ fn button_transitions(mut previous: u8, edges: &[(u8, bool)], latest: u8) -> Vec
     result
 }
 
-/// A guest's share of this tick's sounds, as `[key, x, y, z, gain, low pitch,
-/// high pitch, source]`: the raid horns played for it, then the host's sounds
-/// within 64 blocks. A horn is personal (`Raid.playSound` sends each player
-/// its own, positioned for them), so the host's horn isn't forwarded and a
-/// guest near both hears only its own (issue #98).
 /// v1.10 Track 1: what becomes of a guest after one of its packets.
 enum PeerFlow {
     Keep,
@@ -5297,6 +5593,10 @@ enum PeerFlow {
     Leave(Option<&'static str>),
 }
 
+/// A guest's share of this tick's sounds, as `[key, x, y, z, gain, low pitch,
+/// high pitch, source]`. A raid horn is personal (`Raid.playSound` sends
+/// each player its own, positioned for them), so a guest gets only its own
+/// raid horns (issue #98), then the host's other sounds in broadcast range.
 fn peer_sounds(
     tapped: &[crate::audio::Tapped],
     horns: &[(voxelcraft::entity::PlayerId, DVec3)],
@@ -5309,7 +5609,7 @@ fn peer_sounds(
     let own = horns.iter().filter(|(player, _)| *player == id).map(|&(_, at)| {
         json!([horn.key(), at.x, at.y, at.z, 1.0, 1.0, 1.0, crate::audio::SoundSource::Neutral.index()])
     });
-    let heard = tapped.iter().filter(|t| t.0 != horn).filter_map(|&(sound, pos, gain, (lo, hi), source)| {
+    let heard = tapped.iter().filter(|t| t.0 != horn).filter_map(|&(sound, pos, gain, pitch, source, personal)| {
         let movement = matches!(
             sound,
             Sound::Step(_)
@@ -5328,8 +5628,15 @@ fn peer_sounds(
         if movement && pos.distance_squared(me) < 1.0 {
             return None;
         }
-        // v1.0 final Track F4: horns and discs reach their Java range.
-        let range = sound.java_range().max(64.0) as f64;
+        let (lo, hi) = match personal {
+            Some(hurt) if hurt.player == id => (hurt.pitch, hurt.pitch),
+            Some(hurt) if hurt.lethal => return None,
+            _ => pitch,
+        };
+        // ServerLevel.playSeededSound uses SoundEvent.getRange(volume).
+        // Keep the LAN minimum of 64 blocks. The guest resolves the file
+        // and its attenuation independently of the host's resource packs.
+        let range = f64::from((16.0 * sound.java_loudness()).max(64.0));
         (pos.distance_squared(me) < range * range)
             .then(|| json!([sound.key(), pos.x, pos.y, pos.z, gain, lo, hi, source.index()]))
     });
@@ -5342,6 +5649,7 @@ fn peer_sounds(
 fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Generator, dimension: Dimension) {
     peer.forget_menu();
     peer.dimension = dimension;
+    peer.elder_curse = peer.elder_curse.filter(|(level, _)| *level == dimension);
     peer.sent.clear();
     peer.looked.clear();
     peer.wood_sent = None;
@@ -5505,14 +5813,35 @@ mod tests {
         // The host played its own horn beside the guest: the guest still
         // hears only its own, and another guest only theirs.
         let near = DVec3::new(4.5, 64.0, 0.5);
-        let tapped = [(horn, Some(DVec3::new(17.5, 64.0, 0.5)), 1.0, (1.0, 1.0), SoundSource::Neutral)];
+        let tapped = [(horn, Some(DVec3::new(17.5, 64.0, 0.5)), 1.0, (1.0, 1.0), SoundSource::Neutral, None)];
         let theirs = DVec3::new(0.5, 64.0, 13.5);
         let horns = [(guest, mine), (other, theirs)];
         assert_eq!(heard(peer_sounds(&tapped, &horns, guest, me, near)), [mine]);
         assert_eq!(heard(peer_sounds(&tapped, &horns, other, me, near)), [theirs]);
         // Other sounds still reach a guest in range.
-        let hurt = [(Sound::Hurt, Some(near), 1.0, (1.0, 1.0), SoundSource::Neutral)];
+        let hurt = [(Sound::Hurt, Some(near), 1.0, (1.0, 1.0), SoundSource::Neutral, None)];
         assert_eq!(peer_sounds(&hurt, &[], guest, me, near).len(), 1);
+    }
+
+    #[test]
+    fn a_hurt_pitch_belongs_to_the_injured_player_even_at_the_same_position() {
+        use crate::audio::{HurtPitch, Sound, SoundSource};
+        use crate::entity::PlayerId;
+        use voxelcraft::event_cues::Cue;
+
+        let (guest, other) = (PlayerId(2), PlayerId(3));
+        let at = DVec3::new(0.5, 64.0, 0.5);
+        let cry = Sound::Event(Cue::PlayerHurtOnFire);
+        let hit = HurtPitch { player: guest, pitch: 0.875, lethal: false };
+        let tapped = [
+            (cry, Some(at), 1.0, (1.0, 1.0), SoundSource::Players, Some(hit)),
+            (Sound::Event(Cue::RespawnAnchorDeplete), None, 1.0, (1.0, 1.0), SoundSource::Blocks, None),
+        ];
+        for (player, pitch) in [(guest, 0.875), (other, 1.0)] {
+            let heard = peer_sounds(&tapped, &[], player, at, at);
+            let expected = json!([cry.key(), at.x, at.y, at.z, 1.0, pitch, pitch, SoundSource::Players.index()]);
+            assert_eq!(heard, [expected]);
+        }
     }
 
     /// v1.10 Track 2 (UX-02): the break sounds v1.9 added (fire's
@@ -5528,7 +5857,7 @@ mod tests {
         let at = DVec3::new(10.5, 64.5, 0.5);
         for block in [Block::FIRE, voxelcraft::world::ice_blocks::BRITTLE_ICE] {
             let (sound, volume, pitch) = block_sounds::play(block, BlockCue::Break).unwrap();
-            let tapped = [(sound, Some(at), volume, (pitch, pitch), SoundSource::Blocks)];
+            let tapped = [(sound, Some(at), volume, (pitch, pitch), SoundSource::Blocks, None)];
             let sent = peer_sounds(&tapped, &[], voxelcraft::entity::PlayerId(2), me, me);
             assert_eq!(sent.len(), 1, "{block:?}");
             let key = sent[0][0].as_u64().unwrap() as usize;
@@ -5550,12 +5879,128 @@ mod tests {
         use crate::audio::{SoundSource, sounds::Sound};
         let me = DVec3::new(0.5, 64.0, 0.5);
         let host = DVec3::new(200.5, 64.0, 0.5);
-        let horn = [(Sound::Horn(2), Some(host), 1.0, (1.0, 1.0), SoundSource::Records)];
+        let horn = [(Sound::Horn(2), Some(host), 1.0, (1.0, 1.0), SoundSource::Records, None)];
         let sent = peer_sounds(&horn, &[], voxelcraft::entity::PlayerId(2), me, host);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0][0], json!(Sound::Horn(2).key()));
-        let hurt = [(Sound::Hurt, Some(host), 1.0, (1.0, 1.0), SoundSource::Players)];
+        let hurt = [(Sound::Hurt, Some(host), 1.0, (1.0, 1.0), SoundSource::Players, None)];
         assert!(peer_sounds(&hurt, &[], voxelcraft::entity::PlayerId(2), me, host).is_empty());
+    }
+
+    #[test]
+    fn guest_predicts_offhand_food_only_when_the_main_action_passes() {
+        use voxelcraft::{
+            entity::PlayerId,
+            item::{Tier, ToolKind},
+            session::PlayerSession,
+        };
+        let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
+        world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        let target = IVec3::new(7, 146, 4);
+        world.set_block(target, Block::DIRT);
+        let input = Input { buttons: 16, ..Input::default() };
+        let stone = Item::from_block(Block::STONE);
+        let hoe = Item::tool(ToolKind::Hoe, Tier::Iron);
+        for (item, riding, cooling, eats) in [
+            (stone, false, false, false),
+            (stone, true, false, true),
+            (Item::SNOWBALL, false, false, false),
+            (Item::SNOWBALL, true, false, false),
+            (Item::SNOWBALL, false, true, true),
+            (Item::GOAT_HORN, false, true, true),
+            (hoe, false, false, false),
+            (hoe, false, true, true),
+            (Item::STICK, false, false, true),
+        ] {
+            let mut lan = Lan::default();
+            let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(4.5, 145., 4.5));
+            session.player.vehicle = riding.then_some(1);
+            let main = Stack::new(item, 1);
+            session.inventory.slots[0] = Some(main);
+            session.inventory.offhand = Some(Stack::new(Item::GOLDEN_APPLE, 1));
+            if cooling {
+                session.vitals.cooldowns.start(&main, 20);
+            }
+            let what = format!("{item:?}, riding={riding}, cooling={cooling}");
+            let sample = lan.sample_use(&session, &world, &input, true);
+            assert_eq!(sample.eating, eats, "press: {what}");
+            assert!(!sample.horn && !sample.bundle && !sample.drawing, "{what}");
+            session.vitals.cooldowns.tick(1.);
+            assert_eq!(lan.sample_use(&session, &world, &input, false).eating, eats, "hold: {what}");
+            if cooling {
+                assert!(!lan.sample_use(&session, &world, &input, true).eating, "new press: {what}");
+            }
+            if item == stone && !riding {
+                session.player.pitch = 1.;
+                assert!(!lan.sample_use(&session, &world, &input, false).eating, "placement still owns the hold");
+                assert!(lan.sample_use(&session, &world, &input, true).eating, "a fresh press in air passes");
+            }
+        }
+    }
+
+    #[test]
+    fn guest_predicts_offhand_food_only_when_the_trident_passes() {
+        use voxelcraft::{
+            enchant::Enchantment, entity::PlayerId, inventory::Stack, item::Item, session::PlayerSession,
+            weapons::TRIDENT,
+        };
+        let world = World::new_remote(Arc::new(Generator::new(7)), 2);
+        let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(4.5, 145., 4.5));
+        let mut trident = Stack::new(TRIDENT, 1);
+        trident.enchants = trident.enchants.with(Enchantment::Riptide, 1);
+        session.inventory.slots[0] = Some(trident);
+        session.inventory.offhand = Some(Stack::new(Item::BREAD, 1));
+        session.vitals.hunger.food = 5.;
+        let input = Input { buttons: 16, ..Input::default() };
+        let mut lan = Lan::default();
+        assert!(lan.sample_use(&session, &world, &input, true).eating);
+        session.player.in_water = true;
+        assert!(lan.sample_use(&session, &world, &input, false).eating, "a bite keeps its hand in water");
+        assert!(!lan.sample_use(&session, &world, &input, true).eating);
+        lan.predicted_draw = Some(0);
+        session.player.in_water = false;
+        let held = lan.sample_use(&session, &world, &input, false);
+        assert!(held.drawing && !held.eating, "the draw still owns use on land");
+        lan.predicted_draw = None;
+        session.player.in_water = true;
+        session.vitals.cooldowns.start(&trident, 20);
+        assert!(lan.sample_use(&session, &world, &input, true).eating);
+        session.vitals.cooldowns.start(&session.inventory.offhand.unwrap(), 20);
+        assert!(!lan.sample_use(&session, &world, &input, true).eating);
+    }
+
+    #[test]
+    fn guest_predicts_a_bundle_only_when_its_hand_can_start_use() {
+        use voxelcraft::{
+            content::bundle::BUNDLE, enchant::Enchantment, entity::PlayerId, inventory::Stack, item::Item,
+            session::PlayerSession, weapons::TRIDENT,
+        };
+        let world = World::new_remote(Arc::new(Generator::new(7)), 2);
+        let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(4.5, 145., 4.5));
+        let bundle = Stack::new(BUNDLE, 1);
+        let mut trident = Stack::new(TRIDENT, 1);
+        trident.enchants = trident.enchants.with(Enchantment::Riptide, 1);
+        let input = Input { buttons: 16, ..Input::default() };
+        let mut lan = Lan::default();
+        session.inventory.offhand = Some(bundle);
+        session.inventory.slots[0] = Some(Stack::new(Item::STICK, 1));
+        assert!(lan.sample_use(&session, &world, &input, true).bundle);
+        session.inventory.slots[0] = Some(Stack::new(Item::SNOWBALL, 1));
+        assert!(!lan.sample_use(&session, &world, &input, true).bundle);
+        session.inventory.slots[0] = Some(trident);
+        assert!(lan.sample_use(&session, &world, &input, true).bundle);
+        session.player.in_water = true;
+        assert!(!lan.sample_use(&session, &world, &input, true).bundle);
+        session.vitals.cooldowns.start(&trident, 20);
+        assert!(lan.sample_use(&session, &world, &input, true).bundle);
+        session.vitals.cooldowns.tick(1.);
+        assert!(lan.sample_use(&session, &world, &input, false).bundle);
+        assert!(!lan.sample_use(&session, &world, &input, true).bundle);
+        session.inventory.slots[0] = None;
+        session.vitals.cooldowns.start(&bundle, 20);
+        assert!(!lan.sample_use(&session, &world, &input, true).bundle);
+        session.inventory.swap_offhand(0);
+        assert!(!lan.sample_use(&session, &world, &input, true).bundle);
     }
 
     #[test]
@@ -5590,24 +6035,24 @@ mod tests {
             );
             assert!(lan.sample_use(&session, &world, &Input { buttons: 18, ..input }, true).eating);
             session.player.vehicle = Some(1);
-            assert!(lan.sample_use(&session, &world, &input, true).eating, "riders skip statue block use");
+            assert!(!lan.sample_use(&session, &world, &input, true).eating, "riders also use the statue");
             session.player.vehicle = None;
             world.set_block(p, Block::AIR);
             assert!(lan.sample_use(&session, &world, &input, true).eating);
             world.set_block(p, statue::item_block(Stage::Unaffected, false));
             assert!(lan.sample_use(&session, &world, &input, false).eating, "an existing bite continues");
-            lan.predictions.push_back((input, LanUse { eating: true, drawing: false, bundle: false, horn: false }));
+            lan.predictions.push_back((input, LanUse { eating: true, ..LanUse::default() }));
             lan.predictions.clear();
             assert!(lan.sample_use(&session, &world, &input, false).eating, "acknowledging inputs preserves a bite");
             assert!(!lan.sample_use(&session, &world, &Input { buttons: 0, ..input }, false).eating);
             assert!(!lan.sample_use(&session, &world, &input, true).eating, "a new press uses the statue");
-            lan.predicted_eating = Some(0);
+            lan.predicted_eating = Some((0, Hand::Main));
             assert!(lan.sample_use(&session, &world, &input, false).eating);
             assert!(
                 !lan.sample_use(&session, &world, &input, true).eating,
                 "a release/repress between ticks starts anew"
             );
-            lan.predicted_eating = Some(0);
+            lan.predicted_eating = Some((0, Hand::Main));
             session.inventory.slots[1] = Some(Stack::new(item, 2));
             assert!(!lan.sample_use(&session, &world, &Input { selected: 1, ..input }, false).eating);
             lan.predicted_eating = None;

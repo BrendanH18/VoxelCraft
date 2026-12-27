@@ -570,6 +570,370 @@ fn loot_uses_the_candidates_own_predicate_and_potion_tags() {
 }
 
 #[test]
+fn enchantment_tags_follow_the_rolling_snapshot_across_reload_and_reopen() {
+    use Enchantment::{Mending, SilkTouch};
+    use voxelcraft::enchant::{Enchantment, enchant_with_levels};
+    use voxelcraft::loot_data::{Ctx, NoEnv, Registries};
+
+    let _held = lock();
+    let dir = world_dir("datapacks", "loot-enchantment-tags");
+    let mut game = Game::new(Some(common::install(&dir)));
+    let tag = "data/demo/tags/enchantment/choice.json";
+    let modifier = "data/demo/item_modifier/pick.json";
+    let write = |id: &str| {
+        let choices = format!(r#"{{"values":["{id}",{{"id":"demo:absent","required":false}}]}}"#);
+        pack(
+            &dir,
+            "one",
+            &[
+                (tag, &choices),
+                ("data/demo/tags/enchantment/nested.json", r##"{"values":["#demo:choice","#demo:choice"]}"##),
+                (
+                    "data/minecraft/tags/enchantment/on_random_loot.json",
+                    r##"{"replace":true,"values":["#demo:nested"]}"##,
+                ),
+                ("data/demo/tags/enchantment/empty.json", r#"{"values":[]}"#),
+                (modifier, r##"{"type":"enchant_randomly","options":"#demo:nested"}"##),
+                (
+                    "data/demo/item_modifier/cost.json",
+                    r##"{"type":"enchant_with_levels","levels":30,"options":"#on_random_loot"}"##,
+                ),
+                ("data/demo/item_modifier/no_pick.json", r##"{"type":"enchant_randomly","options":"#demo:empty"}"##),
+                (
+                    "data/demo/item_modifier/no_cost.json",
+                    r##"{"type":"enchant_with_levels","levels":30,"options":"#demo:empty"}"##,
+                ),
+                (
+                    "data/minecraft/loot_table/chests/simple_dungeon.json",
+                    r##"{"type":"chest","pools":[
+              {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","modifier":
+                {"type":"minecraft:enchant_randomly","options":"#demo:nested"}}]},
+              {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","modifier":
+                {"type":"minecraft:enchant_with_levels","levels":30,"options":"#minecraft:on_random_loot"}}]},
+              {"rolls":{"type":"conditional","condition":{"type":"environment_attribute_check",
+                 "attribute":"gameplay/fast_lava","value":false},"on_true":1},
+               "entries":[{"type":"item","name":"book","modifier":"demo:pick"}]}
+             ]}"##,
+                ),
+            ],
+        );
+    };
+    let check_modifiers = |r: &Registries, e| {
+        let mut rng = LootRandom::new(4);
+        let mut ctx = Ctx::new(&NoEnv, &mut rng);
+        ctx.registries = Some(r);
+        let book = Stack::new(Item::BOOK, 1);
+        let mut apply = |key: &str| r.item_modifiers[key].apply(Some(book), &mut ctx).unwrap();
+        let mut expected = Stack::new(Item::ENCHANTED_BOOK, 1);
+        expected.enchants.set(e, 1);
+        assert_eq!(apply("demo:pick"), expected);
+        assert_eq!(apply("demo:cost"), expected);
+        assert_eq!(apply("demo:no_pick"), book);
+        assert_eq!(apply("demo:no_cost"), Stack::new(Item::ENCHANTED_BOOK, 1));
+    };
+    let check_installed = |world: &mut World, e| {
+        let a = datapack::active::active().unwrap();
+        check_modifiers(&a.game_loot.registries, e);
+        let chest = world.structure_loot("simple_dungeon", Some(57), IVec3::ZERO);
+        let books = chest.slots.into_iter().flatten().collect::<Vec<_>>();
+        assert_eq!(books.len(), 3);
+        assert!(books.iter().all(|s| s.item == Item::ENCHANTED_BOOK && s.enchants.level(e) == 1));
+        // The optimized built-in fishing function uses the same tag.
+        let (_, enchantments) = enchant_with_levels(&mut LootRandom::new(67), Item::BOOK, 30);
+        assert_eq!(enchantments.level(e), 1);
+    };
+    write("mending");
+    game.ok("reload");
+    let old = datapack::game_loot::registries().unwrap();
+    check_installed(&mut game.world, Mending);
+    write("minecraft:silk_touch");
+    let reply = game.run(PermissionLevel::Owners, "reload");
+    assert!(reply.errors.is_empty(), "{reply:?}");
+    check_installed(&mut game.world, Mending);
+    game.packs.as_mut().unwrap().commit_reload().unwrap();
+    check_installed(&mut game.world, SilkTouch);
+    check_modifiers(&old, Mending);
+
+    for (path, bad) in [
+        (tag, r#"{"replace":true,"values":["demo:missing"]}"#),
+        (tag, r##"{"replace":true,"values":["#demo:nested"]}"##),
+        (modifier, r##"{"type":"enchant_randomly","options":"#demo:missing"}"##),
+        (modifier, r#"{"type":"enchant_with_levels","levels":5,"options":["demo:missing"]}"#),
+        (
+            "data/demo/predicate/invalid.json",
+            r#"{"type":"environment_attribute_check","attribute":"gameplay/fast_lava","value":"yes"}"#,
+        ),
+    ] {
+        pack(&dir, "two", &[(path, bad)]);
+        assert_eq!(game.err("reload"), RELOAD_FAILED, "{bad}");
+        assert_eq!(game.selected(), ["vanilla", "file/one"]);
+        check_installed(&mut game.world, SilkTouch);
+    }
+    std::fs::remove_dir_all(dir.join("datapacks/two")).unwrap();
+    let saved = DataPackConfig::deserialize(&game.packs.as_ref().unwrap().config().serialize());
+    datapack::active::reset();
+    PackManager::open(Some(&dir), &saved).install();
+    check_installed(&mut game.world, SilkTouch);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn loot_enchantment_tag_only_packs_change_nested_choices_and_exclusions() {
+    use serde_json::json;
+    use voxelcraft::enchant::{
+        Enchantment::{Mending, SilkTouch},
+        enchant_with_levels,
+    };
+    use voxelcraft::loot_data::{Ctx, Function, NoEnv, Random, Registries};
+
+    // Keep the first weighted choice and always try for a second one.
+    struct First;
+    impl Random for First {
+        fn bounded(&mut self, n: u32) -> u32 {
+            assert!(n > 0);
+            0
+        }
+        fn boolean(&mut self) -> bool {
+            false
+        }
+        fn float(&mut self) -> f32 {
+            0.5
+        }
+    }
+    let _held = lock();
+    let dir = world_dir("datapacks", "enchantment-tag-only");
+    pack(
+        &dir,
+        "choices",
+        &[
+            (
+                "data/minecraft/tags/enchantment/non_treasure.json",
+                r#"{"replace":true,"values":["mending","silk_touch"]}"#,
+            ),
+            ("data/minecraft/tags/enchantment/on_random_loot.json", r##"{"replace":true,"values":["#non_treasure"]}"##),
+        ],
+    );
+    common::install(&dir);
+    let first = datapack::game_loot::registries().unwrap();
+    let roll = |r: &Registries| {
+        let f = Function::parse(&json!({"type":"enchant_with_levels","levels":30,"options":"#in_enchanting_table"}))
+            .unwrap();
+        let mut rng = First;
+        let mut ctx = Ctx::new(&NoEnv, &mut rng);
+        ctx.registries = Some(r);
+        f.apply(Some(Stack::new(Item::BOOK, 1)), &mut ctx).unwrap().enchants
+    };
+    let both = roll(&first);
+    assert_eq!((both.level(Mending), both.level(SilkTouch)), (1, 1));
+    assert_eq!(enchant_with_levels(&mut First, Item::BOOK, 30).1, both);
+    // Mending declares no exclusion. Silk Touch's list alone prevents
+    // the second choice, even when it was Mending that was picked first.
+    pack(
+        &dir,
+        "exclusions",
+        &[("data/minecraft/tags/enchantment/exclusive_set/mining.json", r#"{"replace":true,"values":["mending"]}"#)],
+    );
+    common::install(&dir);
+    let second = datapack::game_loot::registries().unwrap();
+    let only = roll(&second);
+    assert_eq!((only.level(Mending), only.level(SilkTouch)), (1, 0));
+    assert_eq!(enchant_with_levels(&mut First, Item::BOOK, 30).1, only);
+    assert_eq!(roll(&first), both);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn loot_enchantment_options_distinguish_registry_defaults_and_repeated_holders() {
+    use voxelcraft::enchant::{Enchantment::*, Enchants};
+    use voxelcraft::loot_data::{Ctx, NoEnv};
+
+    let _held = lock();
+    let dir = world_dir("datapacks", "enchantment-options");
+    pack(
+        &dir,
+        "choices",
+        &[
+            ("data/minecraft/tags/enchantment/on_random_loot.json", r#"{"replace":true,"values":["silk_touch"]}"#),
+            ("data/demo/item_modifier/all.json", r#"{"type":"enchant_with_levels","levels":30}"#),
+            (
+                "data/demo/item_modifier/weighted.json",
+                r#"{"type":"enchant_with_levels","levels":30,"options":["minecraft:mending","mending","silk_touch"]}"#,
+            ),
+            (
+                "data/demo/item_modifier/uniform.json",
+                r#"{"type":"enchant_randomly","options":["minecraft:mending","mending","silk_touch"]}"#,
+            ),
+        ],
+    );
+    let (_, registries, _) = PackManager::open_world(&dir, &DataPackConfig::default(), &[]).unwrap();
+    let check = |id: &str, seed, enchants, next| {
+        let mut rng = LootRandom::new(seed);
+        let mut ctx = Ctx::new(&NoEnv, &mut rng);
+        ctx.registries = Some(&registries);
+        let result = registries.item_modifiers[id].apply(Some(Stack::new(Item::BOOK, 1)), &mut ctx).unwrap();
+        assert_eq!(result, Stack { enchants, ..Stack::new(Item::ENCHANTED_BOOK, 1) }, "{id} seed {seed}");
+        assert_eq!(rng.below(100_000), next, "{id} seed {seed}");
+    };
+    // Java 26.4.1 EnchantmentHelper.enchantItem with RandomSource.create(seed).
+    // Omission visits all 43 registry entries, including these treasure choices.
+    let none = Enchants::NONE;
+    check("demo:all", 27, none.with(WindBurst, 2), 37_710);
+    check("demo:all", 1, none.with(Flame, 1).with(Protection, 3).with(SwiftSneak, 1), 36_569);
+    // HolderSet.Direct keeps both Mending entries. The first two draws
+    // below land at positions 2 and 4 in the 2 + 2 + 1 weight range.
+    check("demo:weighted", 18, none.with(Mending, 1), 20_928);
+    check("demo:weighted", 19, none.with(SilkTouch, 1), 70_870);
+    // Further picks remove both copies of an already selected enchantment.
+    check("demo:weighted", 0, none.with(Mending, 1).with(SilkTouch, 1), 18_719);
+    check("demo:uniform", 2, none.with(Mending, 1), 21_372);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn built_in_loot_books() -> [Stack; 2] {
+    use voxelcraft::entity::{CatchContext, roll_catch};
+
+    let fishing = roll_catch(&mut LootRandom::new(401), 3, CatchContext { open_water: true, jungle: false });
+    let library = roll_items("stronghold_library", &mut LootRandom::new(0), Some);
+    [fishing.unwrap(), library[0]]
+}
+
+#[test]
+fn pack_enchantments_bind_loot_tags_without_entering_the_draw() {
+    use voxelcraft::enchant::{Enchantment::Mending, Enchants};
+
+    let _held = lock();
+    let dir = world_dir("datapacks", "pack-enchantment-holders");
+    let mut manager = common::install(&dir);
+    let selected = ["vanilla", "file/choices"];
+    let definition = "data/demo/enchantment/zap.json";
+    let zap = r#"{
+        "description":"Zap", "supported_items":"minecraft:stick", "weight":1, "max_level":1,
+        "min_cost":{"base":1,"per_level_above_first":0}, "max_cost":{"base":50,"per_level_above_first":0},
+        "anvil_cost":1, "slots":["mainhand"], "effects":{}
+    }"#;
+    let random = "data/minecraft/tags/enchantment/on_random_loot.json";
+    let smelts = "data/minecraft/tags/enchantment/smelts_loot.json";
+    let add = r#"{"values":["demo:zap"]}"#;
+    // An existing world can open even with a pack that only adds to
+    // vanilla tags, without supplying any replacement loot tables.
+    pack(&dir, "choices", &[(definition, zap), (random, add), (smelts, add)]);
+    manager.reload_with(&selected).unwrap();
+    let (mut manager, _, _) = PackManager::open_world(&dir, manager.config(), &[]).unwrap();
+    manager.install();
+    let active = datapack::active::active().unwrap();
+    for tag in ["on_random_loot", "smelts_loot"] {
+        assert_eq!(active.tag("enchantment", tag).unwrap().last().unwrap(), "demo:zap");
+    }
+    // The custom id remains in the nested tag, but neither built-in
+    // enchanting function can choose it, even when enchanting a book.
+    let nested = "data/minecraft/tags/enchantment/non_treasure.json";
+    let choices = r#"{"replace":true,"values":["demo:zap","minecraft:mending"]}"#;
+    let parent = r##"{"replace":true,"values":["#non_treasure"]}"##;
+    pack(&dir, "choices", &[(definition, zap), (random, parent), (nested, choices)]);
+    manager.reload_with(&selected).unwrap();
+    PackManager::open_world(&dir, manager.config(), &[]).unwrap();
+    let expected = Stack { enchants: Enchants::NONE.with(Mending, 1), ..Stack::new(Item::ENCHANTED_BOOK, 1) };
+    assert_eq!(built_in_loot_books(), [expected; 2]);
+    pack(&dir, "choices", &[(random, parent), (nested, choices)]);
+    assert_eq!(manager.reload_with(&selected).unwrap_err(), RELOAD_FAILED);
+    assert!(PackManager::open_world(&dir, manager.config(), &[]).is_err());
+    assert_eq!(built_in_loot_books(), [expected; 2]);
+
+    // The same binding rules apply when an item modifier names a
+    // definition directly and the pack supplies no tags.
+    let modifier =
+        ("data/demo/item_modifier/pick.json", r#"{"type":"enchant_randomly","options":["demo:zap","mending"]}"#);
+    pack(&dir, "choices", &[(definition, zap), modifier]);
+    manager.reload_with(&selected).unwrap();
+    let (_, registries, _) = PackManager::open_world(&dir, manager.config(), &[]).unwrap();
+    let mut rng = LootRandom::new(2);
+    let mut ctx = voxelcraft::loot_data::Ctx::new(&voxelcraft::loot_data::NoEnv, &mut rng);
+    ctx.registries = Some(&registries);
+    let result = registries.item_modifiers["demo:pick"].apply(Some(Stack::new(Item::BOOK, 1)), &mut ctx);
+    assert_eq!(result, Some(expected));
+    pack(&dir, "choices", &[modifier]);
+    assert_eq!(manager.reload_with(&selected).unwrap_err(), RELOAD_FAILED);
+    assert!(PackManager::open_world(&dir, manager.config(), &[]).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn built_in_loot_rejects_unresolved_enchantment_tags_without_pack_tables() {
+    use voxelcraft::enchant::{Enchantment::Mending, Enchants};
+
+    let _held = lock();
+    let dir = world_dir("datapacks", "builtin-enchantment-tags");
+    let random = "data/minecraft/tags/enchantment/on_random_loot.json";
+    let mut manager = common::install(&dir);
+    let selected = ["vanilla", "file/choices"];
+    pack(&dir, "choices", &[(random, r#"{"replace":true,"values":["mending"]}"#)]);
+    manager.reload_with(&selected).unwrap();
+    let expected = Stack { enchants: Enchants::NONE.with(Mending, 1), ..Stack::new(Item::ENCHANTED_BOOK, 1) };
+    assert_eq!(built_in_loot_books(), [expected; 2]);
+    // A required entry can break the named tag directly or through a
+    // built-in parent. Neither the pack nor its replacement names a table.
+    for (path, contents) in [
+        (random, r#"{"replace":true,"values":["demo:missing"]}"#),
+        (random, r##"{"values":["#demo:missing"]}"##),
+        ("data/minecraft/tags/enchantment/non_treasure.json", r#"{"values":["demo:missing"]}"#),
+        ("data/minecraft/tags/enchantment/smelts_loot.json", r##"{"values":["#demo:missing"]}"##),
+    ] {
+        pack(&dir, "choices", &[(path, contents)]);
+        assert_eq!(manager.reload_with(&selected).unwrap_err(), RELOAD_FAILED, "{path}");
+        assert_eq!(built_in_loot_books(), [expected; 2]);
+        assert!(PackManager::open_world(&dir, manager.config(), &[]).is_err(), "{path}");
+    }
+    // A present, empty tag still binds, including when all entries were optional.
+    pack(&dir, "choices", &[(random, r#"{"replace":true,"values":[{"id":"demo:missing","required":false}]}"#)]);
+    manager.reload_with(&selected).unwrap();
+    PackManager::open_world(&dir, manager.config(), &[]).unwrap();
+    assert_eq!(built_in_loot_books(), [Stack::new(Item::ENCHANTED_BOOK, 1); 2]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn enchantment_tag_bindings_after_replacing_builtin_loot_tables() {
+    let _held = lock();
+    let dir = world_dir("datapacks", "shadowed-enchantment-tags");
+    let mut manager = common::install(&dir);
+    let broken =
+        ("data/minecraft/tags/enchantment/on_random_loot.json", r##"{"replace":true,"values":["#demo:missing"]}"##);
+    let fishing = ("data/minecraft/loot_table/gameplay/fishing/treasure.json", "{}");
+    let failure = |folder: &str| {
+        let errors = PackManager::open_world(&dir, &DataPackConfig::default(), &[]).map(|_| ()).unwrap_err();
+        assert!(errors.iter().any(|e| e.contains(folder) && e.contains("#minecraft:on_random_loot")), "{errors:?}");
+    };
+    pack(&dir, "choices", &[broken, fishing]);
+    failure("minecraft:chests/");
+
+    // In Java 26.4.1 only chest tables and fishing treasure use this tag.
+    let corpus: serde_json::Value = serde_json::from_str(include_str!("fixtures/java/26.3/m3_corpus.json")).unwrap();
+    let chests: Vec<_> = corpus["chest_loot_tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| format!("data/minecraft/loot_table/chests/{}.json", id.as_str().unwrap()))
+        .collect();
+    let mut files = vec![broken];
+    files.extend(chests.iter().map(|path| (path.as_str(), "{}")));
+    pack(&dir, "choices", &files);
+    failure("minecraft:gameplay/fishing/treasure");
+    files.push(fishing);
+    pack(&dir, "choices", &files);
+    manager.reload_with(&["vanilla", "file/choices"]).unwrap();
+    PackManager::open_world(&dir, manager.config(), &[]).unwrap();
+
+    // Java can reload this too, but at world start the required element
+    // leaves an unbound enchantment holder even without a surviving table.
+    files[0].1 = r#"{"replace":true,"values":["demo:missing"]}"#;
+    pack(&dir, "choices", &files);
+    manager.reload_with(&["vanilla", "file/choices"]).unwrap();
+    let errors = PackManager::open_world(&dir, manager.config(), &[]).map(|_| ()).unwrap_err();
+    assert!(errors.iter().any(|e| e.contains("demo:missing") && e.contains("#minecraft:on_random_loot")), "{errors:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn reload_checks_nested_providers_and_slot_sources_before_replacing_working_data() {
     let _held = lock();
     let world = world_dir("datapacks", "provider-validation");
@@ -584,7 +948,12 @@ fn reload_checks_nested_providers_and_slot_sources_before_replacing_working_data
     assert_eq!(game.ok("reload"), "Reloading!");
     let generation = datapack::generation();
     const T: &str = "data/demo/loot_table/t.json";
+    const ATTRIBUTES: &str = r#"{"type":"set_attributes","modifiers":[
+        {"id":"demo:first","attribute":"max_health","operation":"add_value","amount":2,"slot":"mainhand"},
+        {"id":"demo:second","attribute":"attack_damage","operation":"add_value","amount":"demo:bonus","slot":"offhand"}
+    ]}"#;
     let bad: &[&[(&str, &str)]] = &[
+        &[("data/demo/item_modifier/gear.json", ATTRIBUTES)],
         &[(T, r#"{"type":"chest","pools":[{"rolls":"demo:n","entries":[]}]}"#)],
         &[(T, r#"{"type":"chest","pools":[{"rolls":1,"entries":[{"type":"slots","slot_source":"demo:tool"}]}]}"#)],
         &[(
@@ -624,6 +993,8 @@ fn reload_checks_nested_providers_and_slot_sources_before_replacing_working_data
         "broken",
         &[
             (T, r#"{"type":"block","pools":[{"rolls":1,"entries":[{"type":"slots","slot_source":"demo:tool"}]}]}"#),
+            ("data/demo/item_modifier/gear.json", ATTRIBUTES),
+            ("data/demo/context_float_provider/bonus.json", r#"{"type":"constant","value":1.5}"#),
             (
                 "data/demo/loot_table/guard.json",
                 r#"{"type":"chest","pools":[{"rolls":"demo:n","condition":{"type":"match_tool"},"entries":[]}]}"#,

@@ -21,28 +21,36 @@ pub(crate) fn formatted_score(board: &crate::scoreboard::Scoreboard, holder: &st
     format.format_text(score.value)
 }
 
+/// The JSON reader accepts 127 compound/list levels, including the
+/// fields around the component in a saved stack.
+const STACK_DEPTH: u8 = 3;
+
 /// Parse with the same codec as chat, without rendering the component.
 /// Normalize the two shorthand forms and SNBT style bytes so a page or
 /// lore line reads back the same through JSON, NBT and the save format.
-pub(crate) fn component(mut value: Value) -> Result<Value, String> {
-    if !fits_json(&value, 0) {
+pub(crate) fn component(value: Value) -> Result<Value, String> {
+    component_at_depth(value, STACK_DEPTH)
+}
+
+/// Reserve the enclosing objects and lists of this component's save format.
+pub(crate) fn component_at_depth(mut value: Value, depth: u8) -> Result<Value, String> {
+    if !fits_json(&value, depth) {
         return Err("Too deeply nested for a saved component".into());
     }
     super::from_value(&value, &[], 0)?;
     normalize(&mut value)?;
-    if !fits_json(&value, 0) {
+    if !fits_json(&value, depth) {
         return Err("Too deeply nested for a saved component".into());
     }
     Ok(value)
 }
 
-// The JSON reader accepts 127 compound/list levels. Leave room for
-// the outer fields of a saved stack. Normalizing arrays and inserting
-// interpreted NBT can each add nesting to an otherwise legal input.
+// Normalizing arrays and inserting interpreted NBT can each add nesting
+// to an otherwise legal input.
 fn fits_json(value: &Value, depth: u8) -> bool {
     match value {
-        Value::Array(a) => depth < 124 && a.iter().all(|v| fits_json(v, depth + 1)),
-        Value::Object(o) => depth < 124 && o.values().all(|v| fits_json(v, depth + 1)),
+        Value::Array(a) => depth < 127 && a.iter().all(|v| fits_json(v, depth + 1)),
+        Value::Object(o) => depth < 127 && o.values().all(|v| fits_json(v, depth + 1)),
         _ => true,
     }
 }
@@ -113,13 +121,9 @@ fn normalize(value: &mut Value) -> Result<(), String> {
                             }
                         }
                         for key in ["interpret", "plain"] {
-                            if let Some(b) = super::boolean(o, key)? {
-                                o.insert(key.into(), Value::Bool(b));
+                            if let Some(flag) = o.get_mut(key) {
+                                *flag = Value::Bool(super::nbt_flag(flag));
                             }
-                        }
-                        if o.get("interpret") == Some(&Value::Bool(true)) && o.get("plain") == Some(&Value::Bool(true))
-                        {
-                            return Err("'interpret' and 'plain' flags can't be both on".into());
                         }
                     }
                 }
@@ -288,7 +292,7 @@ impl<L: Lookup> Resolver<L> {
     pub(crate) fn resolve(&mut self, v: Value) -> Result<Value, Failure> {
         self.expanded = 0;
         let resolved = self.visit(v, 0)?;
-        fits_json(&resolved, 0).then_some(resolved).ok_or(Failure::TooLarge)
+        fits_json(&resolved, STACK_DEPTH).then_some(resolved).ok_or(Failure::TooLarge)
     }
 
     pub(crate) fn lines(&mut self, lines: &[Value]) -> Vec<String> {
@@ -380,8 +384,7 @@ impl<L: Lookup> Resolver<L> {
                         self.expand(value.to_string().len())?;
                         value
                     }
-                    Content::Nbt { source, path, interpret, .. } => {
-                        let plain = o.get("plain").and_then(Value::as_bool).unwrap_or(false);
+                    Content::Nbt { source, path, interpret, plain, .. } => {
                         let parts = self.nbt(source, path, interpret, plain, depth + 1)?;
                         self.join(parts, separator.unwrap_or_else(|| json!(", ")), false)?
                     }
@@ -480,7 +483,9 @@ impl<L: Lookup> Resolver<L> {
                 } else if plain {
                     Value::String(tag.pretty())
                 } else {
-                    rendered(&tag.pretty_text())
+                    // The visitor appends even a single number to an empty
+                    // root. The component's own colour belongs on that root.
+                    crate::text::to_json(&tag.pretty_text())
                 };
                 resolver.expand(part.to_string().len())?;
                 parts.push(part);

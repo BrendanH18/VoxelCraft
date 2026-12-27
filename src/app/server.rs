@@ -420,26 +420,30 @@ fn install_signals() {
 #[cfg(not(any(unix, windows)))]
 fn install_signals() {}
 
+/// Only EOF requests a stop. Decode whole lines so malformed input can't
+/// run part of a command, and propagate read errors to the console thread.
+fn read_console_lines(input: impl std::io::BufRead, tx: mpsc::Sender<Option<String>>) -> std::io::Result<()> {
+    for bytes in input.split(b'\n') {
+        let Ok(mut line) = String::from_utf8(bytes?) else {
+            log::warn!("Ignoring console line with invalid UTF-8");
+            continue;
+        };
+        line.truncate(line.trim_end_matches('\r').len());
+        if tx.send(Some(line)).is_err() {
+            return Ok(());
+        }
+    }
+    let _ = tx.send(None);
+    Ok(())
+}
+
 /// The console: standard input's lines, then `None` at its end
 /// (`DedicatedServer`'s console thread).
 fn read_console() -> mpsc::Receiver<Option<String>> {
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new().name("Server console handler".into()).spawn(move || {
-        let stdin = std::io::stdin();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match stdin.read_line(&mut line) {
-                Ok(0) | Err(_) => {
-                    let _ = tx.send(None);
-                    return;
-                }
-                Ok(_) => {
-                    if tx.send(Some(line.trim_end_matches(['\r', '\n']).to_string())).is_err() {
-                        return;
-                    }
-                }
-            }
+        if let Err(e) = read_console_lines(std::io::stdin().lock(), tx) {
+            log::error!("Failed to read console input: {e}");
         }
     });
     if let Err(e) = spawned {
@@ -836,8 +840,9 @@ impl Game {
     /// `saveAllChunks`'s "Saving chunks for level" lines, one for each of
     /// the world's levels.
     fn log_level_saves(&self) {
-        for level in ["overworld", "the_nether", "the_end"] {
-            log::info!("Saving chunks for level 'ServerLevel[{}]'/minecraft:{level}", self.world_name);
+        let builtins = crate::world::terrain::Dimension::BUILTINS;
+        for level in builtins.iter().chain(self.data_packs.dimensions.custom()) {
+            log::info!("Saving chunks for level 'ServerLevel[{}]'/{}", self.world_name, level.id());
         }
     }
 
@@ -1021,9 +1026,14 @@ pub(super) mod tests {
     /// on a free local port.
     #[track_caller]
     pub(in crate::app) fn open_test_server(name: &str) -> (Game, PathBuf) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // Two tests may exercise the same scenario concurrently. A label
+        // and the process id alone would make them clear each other's saves.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let run = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/test-servers")
-            .join(format!("{name}-{}", std::process::id()));
+            .join(format!("{name}-{}-{run}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         (start_test_server(&dir), dir)
     }
@@ -1277,6 +1287,32 @@ pub(super) mod tests {
         assert!(s.ender.slots[0] == Some(filled));
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn console_eof_follows_the_last_command_even_without_a_newline() {
+        let (tx, rx) = mpsc::channel();
+        // Split even the UTF-8 characters across reads.
+        let input = std::io::BufReader::with_capacity(1, b"list\r\nstop\xff\nsay Caf\xc3\xa9".as_slice());
+        read_console_lines(input, tx).unwrap();
+        assert_eq!(rx.into_iter().collect::<Vec<_>>(), [Some("list".into()), Some("say Café".into()), None]);
+    }
+
+    #[test]
+    fn console_read_failure_sends_neither_a_partial_command_nor_eof() {
+        use std::io::{self, BufReader, Read};
+
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let input = BufReader::new(b"list\nstop".as_slice().chain(Broken));
+        assert_eq!(read_console_lines(input, tx).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(rx.into_iter().collect::<Vec<_>>(), [Some("list".into())]);
     }
 
     /// v1.12 Track 2: a Windows console's Ctrl+C and Ctrl+Break ask for
@@ -2272,7 +2308,49 @@ pub(super) mod tests {
         game.server = None;
         game.lan.profile = "Host".into();
         let reply = game.run_server_command(None, PermissionLevel::All, "/list");
-        assert_eq!(reply.feedback, ["There are 3 of a max of 8 players online: Host, Alex, Zed"]);
+        assert_eq!(reply.feedback, ["There are 3 of a max of 9 players online: Host, Alex, Zed"]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn full_lan_list_includes_the_host_and_matches_admission() {
+        let (mut game, dir) = open_test_server("full-lan-list");
+        game.server = None;
+        game.lan.profile = "Host".into();
+        let address = game.lan.host.as_ref().unwrap().address;
+        let mut guests: Vec<_> = (0..8).map(|i| Connection::connect(address, &format!("Guest{i}")).unwrap()).collect();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while game.online_guests().len() < guests.len() {
+            game.poll_lan();
+            for guest in &mut guests {
+                guest.poll().unwrap();
+            }
+            assert!(Instant::now() < deadline, "all eight guests join");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        check_guest_list(
+            &mut game,
+            &mut guests[0],
+            "/list",
+            "There are 9 of a max of 9 players online: Host, Guest0, Guest1, Guest2, Guest3, Guest4, Guest5, Guest6, Guest7",
+        );
+        let mut extra = Connection::connect(address, "Overflow").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            game.poll_lan();
+            if let Some(reason) = extra.poll().unwrap().into_iter().find_map(|p| match p {
+                Packet::Disconnect(reason) => Some(reason),
+                _ => None,
+            }) {
+                assert_eq!(reason, "LAN server is full (8 clients)");
+                break;
+            }
+            assert!(Instant::now() < deadline, "the ninth guest is refused");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let reply = game.run_server_command(None, PermissionLevel::All, "/list uuids");
+        assert!(reply.feedback[0].starts_with("There are 9 of a max of 9 players online: Host ("), "{reply:?}");
         drop(game);
         let _ = std::fs::remove_dir_all(&dir);
     }

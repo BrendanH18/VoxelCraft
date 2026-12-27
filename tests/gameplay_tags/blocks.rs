@@ -9,6 +9,77 @@ use voxelcraft::world::{
 };
 
 #[test]
+fn catalyst_converts_the_substrate_under_a_death_according_to_the_spread_tag() {
+    with_tags("catalyst", &[("block/sculk_replaceable", &["cobblestone"])], |pack| {
+        let p = IVec3::new(12, 3, 12);
+        for (block, converts) in [
+            (ob::PODZOL, !pack),
+            (ob::MYCELIUM, !pack),
+            (ob::MUDDY_MANGROVE_ROOTS, !pack),
+            (g::SULFUR, !pack),
+            (g::CINNABAR, !pack),
+            (Block::COBBLESTONE, pack),
+            (g::POLISHED_SULFUR, false),
+            (Block::COBBLED_DEEPSLATE, false),
+        ] {
+            let mut w = world();
+            assert!(w.set_block(p, block));
+            assert!(w.set_block(p + IVec3::X * 3, cb::SCULK_CATALYST));
+            assert!(w.sculk_catalyst_death(p.as_dvec3() + DVec3::new(0.5, 1., 0.5), 1));
+            w.tick_redstone();
+            w.tick_sculk();
+            assert_eq!(w.get_block(p), Some(if converts { cb::SCULK } else { block }), "{block:?}, pack {pack}");
+        }
+    });
+}
+
+#[test]
+fn wool_shapes_dampen_events_at_the_source_only_unless_the_pack_changes_the_tag() {
+    use voxelcraft::world::colour_blocks::{family_slab, family_stairs};
+    with_tags("dampening", &[("block/dampens_vibrations", &["stone"])], |pack| {
+        let p = IVec3::new(12, 4, 12);
+        for (affected, silent) in [
+            (family_stairs(4).with_water(true), !pack),
+            (family_slab(15), !pack),
+            (family_stairs(16), false),
+            (Block::STONE, pack),
+        ] {
+            let mut w = world();
+            assert!(w.set_block(p, cb::SCULK_SENSOR));
+            assert!(w.set_block(p - IVec3::X * 2, family_stairs(0)));
+            let source = p - IVec3::X * 4;
+            assert!(w.set_block(source, affected));
+            assert!(w.destroy_block(source, false));
+            for _ in 0..6 {
+                w.tick_redstone();
+                w.tick_sculk();
+            }
+            assert_eq!(w.sculk_entity(p).unwrap().last_frequency, if silent { 0 } else { 12 }, "{affected:?}");
+        }
+    });
+}
+
+#[test]
+fn allay_note_memory_respects_the_occlusion_tag() {
+    use voxelcraft::{simulation::difficulty::Difficulty, world::gadgets::NOTE};
+    with_tags("allay", &[("block/occludes_vibration_signals", &["stone"])], |pack| {
+        let note = IVec3::new(8, 4, 8);
+        for (wall, blocked) in [(Block::STONE, pack), (Block::WOOL, !pack)] {
+            let mut w = world();
+            assert!(w.set_block(note, NOTE));
+            assert!(w.set_block(note + IVec3::X * 2, wall));
+            let mut e = Entities::new(1);
+            e.spawn(K::Allay, note.as_dvec3() + DVec3::new(4.5, 0., 0.5));
+            assert!(w.strike_note(note));
+            for _ in 0..6 {
+                e.update_world(0.05, &mut w, &ctx(), Difficulty::Normal);
+            }
+            assert_eq!(e.mobs[0].allay.as_ref().unwrap().note, (!blocked).then_some(note), "{wall:?}, pack {pack}");
+        }
+    });
+}
+
+#[test]
 fn vibrations_are_occluded_in_transit_and_re_emitted_at_the_tagged_neighbor() {
     with_tags(
         "vibrations",

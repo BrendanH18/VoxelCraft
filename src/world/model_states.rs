@@ -226,7 +226,7 @@ pub const fn brewing_stand(bits: u8) -> Block {
 }
 
 /// The bottles a brewing stand shows, or `None` for any other block.
-pub fn bottles(b: Block) -> Option<u8> {
+pub const fn bottles(b: Block) -> Option<u8> {
     match b.0 {
         188 => Some(0),
         BREWING_FIRST..=BREWING_LAST => Some((b.0 - BREWING_FIRST + 1) as u8),

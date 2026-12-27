@@ -17,8 +17,126 @@
 //! seats elsewhere (camels, horses, striders, nautili, hoglins and baby
 //! piglins); the cube mobs' override (`AbstractCubeMob`) is here.
 
-use super::{Mob, MobKind};
+use super::{Mob, MobKind, minecart::Minecart, mounts::MOB_VEHICLE, trident::Owner};
 use glam::DVec3;
+use rustc_hash::FxHashMap;
+
+/// Java 26.4.1 Entity.getRootVehicle. The same group check applies to
+/// piercing weapons and to shots which haven't cleared their owner.
+#[derive(Default)]
+pub struct VehicleRoots(FxHashMap<Owner, (u32, DVec3)>);
+
+impl VehicleRoots {
+    pub(super) fn new(mobs: &[Mob], carts: &[Minecart]) -> Self {
+        let mut vehicles = Self::default();
+        let mut riders = FxHashMap::<u32, Vec<Owner>>::default();
+        for cart in carts {
+            for player in [cart.rider, cart.second_rider].into_iter().flatten() {
+                riders.entry(cart.id).or_default().push(Owner::Player(player));
+            }
+        }
+        for m in mobs.iter().filter(|m| m.uid != 0) {
+            if let Some(parent) = m.riding {
+                riders.entry(parent).or_default().push(Owner::Mob(m.uid));
+            }
+            for player in m.player_riders() {
+                riders.entry(MOB_VEHICLE | m.uid).or_default().push(Owner::Player(player));
+            }
+        }
+        if riders.is_empty() {
+            return vehicles;
+        }
+        // Walk down from loaded roots. Each passenger list is removed
+        // once. A broken link or cycle in a save cannot join two groups
+        // through an absent vehicle or keep the walk running.
+        let roots = mobs.iter().filter(|m| m.uid != 0 && m.riding.is_none()).map(|m| (MOB_VEHICLE | m.uid, m.vel));
+        let carts = carts.iter().map(|c| (c.id, c.vel * crate::knockback::TICK_RATE));
+        for (root, velocity) in roots.chain(carts) {
+            let Some(mut pending) = riders.remove(&root) else { continue };
+            if root & MOB_VEHICLE != 0 {
+                vehicles.0.insert(Owner::Mob(root & !MOB_VEHICLE), (root, velocity));
+            }
+            while let Some(rider) = pending.pop() {
+                vehicles.0.insert(rider, (root, velocity));
+                if let Owner::Mob(uid) = rider
+                    && let Some(children) = riders.remove(&(MOB_VEHICLE | uid))
+                {
+                    pending.extend(children);
+                }
+            }
+        }
+        vehicles
+    }
+
+    pub(super) fn of(&self, rider: Owner) -> Option<u32> {
+        self.0.get(&rider).map(|&(root, _)| root)
+    }
+
+    /// KineticWeapon.getMotion takes the root's speed for a mob passenger.
+    /// A cart stores blocks per tick, a mob already stores blocks per second.
+    pub(crate) fn mob_motion(&self, mob: &Mob) -> DVec3 {
+        self.0.get(&Owner::Mob(mob.uid)).map_or(mob.vel, |&(_, velocity)| velocity)
+    }
+
+    /// A cart, unmounted mob or unresolved link has no parent.
+    pub fn root(&self, vehicle: u32) -> u32 {
+        if vehicle & MOB_VEHICLE == 0 {
+            return vehicle;
+        }
+        self.of(Owner::Mob(vehicle & !MOB_VEHICLE)).unwrap_or(vehicle)
+    }
+}
+
+impl super::Entities {
+    /// Snapshot the occupied seats once for this action.
+    pub fn vehicle_roots(&self) -> VehicleRoots {
+        VehicleRoots::new(&self.mobs, &self.minecarts)
+    }
+}
+
+/// Mob indices in seat order, keyed by the parent vehicle's level-local ID.
+#[derive(Default)]
+pub(super) struct PassengerIndex(FxHashMap<u32, Vec<usize>>);
+
+impl PassengerIndex {
+    pub(super) fn new(mobs: &[Mob]) -> Self {
+        let mut index = Self::default();
+        for (i, m) in mobs.iter().enumerate() {
+            if let Some(parent) = m.riding {
+                index.0.entry(parent).or_default().push(i);
+            }
+        }
+        index
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn carries(&self, parent: u32) -> bool {
+        self.0.contains_key(&parent)
+    }
+
+    pub(super) fn take_direct(&mut self, parent: u32) -> Vec<usize> {
+        self.0.remove(&parent).unwrap_or_default()
+    }
+
+    /// Take all passengers of a root, including riders on other passengers.
+    /// Consume each list once, even for a malformed cycle, without recursion.
+    pub(super) fn take_tree(&mut self, parent: u32, mobs: &[Mob]) -> Vec<usize> {
+        let mut riders = self.take_direct(parent);
+        let mut next = 0;
+        while let Some(&i) = riders.get(next) {
+            if mobs[i].uid != 0
+                && let Some(children) = self.0.remove(&(MOB_VEHICLE | mobs[i].uid))
+            {
+                riders.extend(children);
+            }
+            next += 1;
+        }
+        riders
+    }
+}
 
 /// The happy ghast's four seats (`HAPPY_GHAST.passengerAttachments`).
 const HAPPY_GHAST: [(f64, f64, f64); 4] = [(0.0, 4.0, 1.7), (-1.7, 4.0, 0.0), (0.0, 4.0, -1.7), (1.7, 4.0, 0.0)];

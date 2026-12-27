@@ -14,10 +14,11 @@
 //! for [`DISABLE_TICKS`]. Fall, drowning, fire, lava, starvation and magic
 //! have no source position and bypass it.
 use super::events::{Blow, Fact, Trigger};
-use glam::DVec3;
+use glam::{DVec3, IVec3};
 
 use super::PlayerSession;
 use crate::{
+    content::consumption::Meal,
     content::item_use::{UseAnimation, Using},
     enchant,
     inventory::{
@@ -26,8 +27,9 @@ use crate::{
     },
     item::Item,
     knockback,
-    simulation::damage::DamageType,
+    simulation::damage::{Cause, DamageTag, DamageType},
     simulation::effects::Effect,
+    world::{World, block::Block},
 };
 
 /// Ticks a shield must be raised before it blocks (`BlocksAttacks.blockDelaySeconds` 0.25).
@@ -43,20 +45,38 @@ pub enum Hand {
     Off,
 }
 
+/// `Minecraft.startUseItem` only swings on a successful use that requests
+/// one. Failing to start a held use leaves the next hand free to act.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PredictedUse {
+    Hold {
+        hand: Hand,
+        animation: UseAnimation,
+    },
+    Eat {
+        hand: Hand,
+        drink: bool,
+    },
+    Swing(Hand),
+    /// The empty-click animation does not mean the main hand acted.
+    Pass,
+    Unavailable,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     raised: Option<Hand>,
     /// What the raised stack blocks and how (`blocks_attacks`).
     blocks: Option<Blocks>,
     /// What the hit being resolved is ([`PlayerSession::expect_hit`]).
-    pub(super) hit_kind: Option<DamageType>,
+    pub(super) hit_cause: Option<Cause>,
     ticks: u32,
     cooldown: u32,
     /// Eating from the off-hand (see [`PlayerSession::tick_consumption_either`]).
     pub(super) eating_off: bool,
     /// Seconds the attack being resolved disables a shield for: an axe's 5.
     disables: f32,
-    /// Shared device hands ticked the shield this step (see
+    /// Shared device hands advanced held use this step (see
     /// [`PlayerSession::tick_blocking_unless_ticked`]).
     ticked: bool,
     /// v0.15 Track B: the hand holding a spyglass up and the ticks it has
@@ -89,6 +109,9 @@ pub struct ShieldHit {
     pub left: f32,
     /// Its `blocks_attacks`, when it isn't a shield's, for the sounds.
     pub own: Option<&'static crate::inventory::own::BlocksAttacks>,
+    /// The hurt cooldown suppresses the block cue, but a shield can
+    /// still break or be disabled before that check.
+    pub silent_block: bool,
 }
 
 impl ShieldHit {
@@ -98,8 +121,9 @@ impl ShieldHit {
     }
 }
 
-/// Stacks whose right-click starts a held use, which the off-hand never
-/// overrides; `consumes` when it is one its holder can eat or drink now.
+/// Kinds of held use, also used to defer mod events until the item acts.
+/// For hand priority use [`PlayerSession::main_holds_use`], which checks
+/// cooldowns and whether a trident can actually start charging.
 pub(super) fn claims_use(stack: &Stack, consumes: bool) -> bool {
     let item = stack.item;
     consumes
@@ -110,37 +134,59 @@ pub(super) fn claims_use(stack: &Stack, consumes: bool) -> bool {
 }
 
 impl PlayerSession {
-    /// The hand whose shield a right-click raises: a shield in the main hand, else one in the off-hand
-    /// when the main hand's item does not claim the use.
-    pub fn shield_hand(&self, slot: usize) -> Option<Hand> {
-        // `Item.use` tries `consumable`, then `equippable`, before
-        // `blocks_attacks`.
-        let blocks = |s: &Stack| s.blocks_attacks().is_some() && !self.consumes(s) && s.equip_piece().is_none();
-        let main = self.inventory.get(slot);
-        if main.is_some_and(|s| blocks(&s)) {
-            return Some(Hand::Main);
+    /// A ready stack's held use. Java's item-specific overrides run before
+    /// `Item.use`, which tries a consumable before equipping or blocking.
+    pub(super) fn stack_holds_use(&self, slot: usize, stack: &Stack, world: &World, sneaking: bool) -> bool {
+        match UseAnimation::of(stack.item) {
+            UseAnimation::Trident => self.can_charge_weapon(slot, world),
+            UseAnimation::Brush => self.can_brush(slot, world, sneaking),
+            UseAnimation::Bundle | UseAnimation::TootHorn => true,
+            _ if crate::content::consumption::meal(stack).is_some() => self.consumes(stack),
+            _ => stack.equip_piece().is_none() && claims_use(stack, false),
         }
-        let claimed = main.is_some_and(|s| claims_use(&s, self.consumes(&s)));
-        (self.inventory.offhand.is_some_and(|s| blocks(&s)) && !claimed).then_some(Hand::Off)
     }
 
-    /// Whether `stack` waits before it can block again: a disabled shield,
-    /// or its group's cooldown.
-    fn cannot_raise(&self, stack: &Stack) -> bool {
-        stack.item == Item::SHIELD && self.hands.cooldown > 0 || self.vitals.cooldowns.on(stack)
+    /// `Minecraft.startUseItem` tries each hand in order. A cooling stack
+    /// passes even when both hands hold the same kind of item.
+    pub(super) fn hand_for_use(
+        &self,
+        slot: usize,
+        world: &World,
+        accepts: impl Fn(&Stack) -> bool,
+    ) -> Option<(Hand, Stack)> {
+        if self.player.hands_busy {
+            return None;
+        }
+        let eligible = |i| self.inventory.get(i).filter(|s| accepts(s) && !self.item_cooling_down(i));
+        if let Some(main) = eligible(slot) {
+            return Some((Hand::Main, main));
+        }
+        let off = eligible(OFFHAND)?;
+        (!self.main_holds_use(slot, world)).then_some((Hand::Off, off))
+    }
+
+    /// The hand whose shield a right-click raises: a shield in the main hand, else one in the off-hand
+    /// when the main hand's item does not claim the use.
+    pub fn shield_hand(&self, slot: usize, world: &World) -> Option<Hand> {
+        // `Item.use` tries `consumable`, then `equippable`, before
+        // `blocks_attacks`.
+        self.hand_for_use(slot, world, |s| {
+            s.blocks_attacks().is_some() && crate::content::consumption::meal(s).is_none() && s.equip_piece().is_none()
+        })
+        .map(|(hand, _)| hand)
     }
 
     /// Starts raising a shield after a right-click nothing else answered.
     /// Refused while the shield is disabled or no shield is in reach.
-    pub fn start_blocking(&mut self, slot: usize) -> bool {
+    pub fn start_blocking(&mut self, slot: usize, world: &World) -> bool {
         if self.hands.raised.is_some() || self.vitals.is_dead() || self.sleeping.is_some() || !self.mode.can_interact()
         {
             return false;
         }
-        let Some(hand) = self.shield_hand(slot) else { return false };
+        let Some(hand) = self.shield_hand(slot, world) else { return false };
         let off = hand == Hand::Off;
         let shield = if off { self.inventory.offhand } else { self.inventory.get(slot) };
-        if shield.is_some_and(|s| self.cannot_raise(&s)) || self.refuses_item(shield, off, None) {
+        if self.refuses_item(shield, off, None) {
             return false;
         }
         self.tell_item_used(shield, off, None, true);
@@ -157,11 +203,9 @@ impl PlayerSession {
         self.hands.ticked = true;
         self.hands.cooldown = self.hands.cooldown.saturating_sub(1);
         let Some(hand) = self.hands.raised else { return };
-        let raised = match hand {
-            Hand::Main => self.inventory.get(slot),
-            Hand::Off => self.inventory.offhand,
-        };
-        let there = raised.is_some_and(|s| s.blocks_attacks() == self.hands.blocks && !self.cannot_raise(&s));
+        let slot = if hand == Hand::Off { OFFHAND } else { slot };
+        let there = self.inventory.get(slot).is_some_and(|s| s.blocks_attacks() == self.hands.blocks)
+            && !self.item_cooling_down(slot);
         if !held || !there || self.vitals.is_dead() {
             self.stop_blocking();
         } else {
@@ -169,38 +213,31 @@ impl PlayerSession {
         }
     }
 
-    /// An agent's own shield tick, skipped when shared device hands (a
-    /// controller seat or LAN peer) already ticked it this step, so the
-    /// shield advances once per tick whoever drives it.
-    pub fn tick_blocking_unless_ticked(&mut self, slot: usize, held: bool) {
-        if !std::mem::take(&mut self.hands.ticked) {
-            self.tick_blocking(slot, held);
-            self.hands.ticked = false;
+    /// Tick the shield unless a controller seat or LAN peer already did.
+    /// Returns true when the agent should advance the other held uses too.
+    pub fn tick_blocking_unless_ticked(&mut self, slot: usize, held: bool) -> bool {
+        if std::mem::take(&mut self.hands.ticked) {
+            return false;
         }
+        self.tick_blocking(slot, held);
+        self.hands.ticked = false;
+        true
     }
 
     /// `SpyglassItem.use`: a right-click with a spyglass in the main hand
     /// (or in the off-hand while the main hand claims nothing) raises it.
-    pub fn start_scoping(&mut self, slot: usize) -> bool {
+    pub fn start_scoping(&mut self, slot: usize, world: &World) -> bool {
         if self.hands.scoping.is_some() || self.vitals.is_dead() || !self.mode.can_interact() {
             return false;
         }
-        let main = self.inventory.get(slot).map(|s| s.item);
-        let hand = if main == Some(Item::SPYGLASS) {
-            Hand::Main
-        } else if self.inventory.offhand.is_some_and(|s| s.item == Item::SPYGLASS)
-            && !self.inventory.get(slot).is_some_and(|s| claims_use(&s, self.consumes(&s)))
-        {
-            Hand::Off
-        } else {
+        let Some((hand, glass)) = self.hand_for_use(slot, world, |s| s.item == Item::SPYGLASS) else {
             return false;
         };
         let off = hand == Hand::Off;
-        let glass = if off { self.inventory.offhand } else { self.inventory.get(slot) };
-        if self.refuses_item(glass, off, None) {
+        if self.refuses_item(Some(glass), off, None) {
             return false;
         }
-        self.tell_item_used(glass, off, None, true);
+        self.tell_item_used(Some(glass), off, None, true);
         self.hands.scoping = Some((hand, 0));
         self.record(super::events::PlayerEvent::Used(Item::SPYGLASS));
         true
@@ -328,14 +365,17 @@ impl PlayerSession {
 
     /// How much of `amount` what is raised blocks of a hit from `toward`
     /// (`BlocksAttacks.resolveBlockedDamage`).
-    fn blocked_damage(&self, amount: f32, toward: DVec3) -> f32 {
+    pub(super) fn blocked_damage(&self, amount: f32, toward: DVec3) -> f32 {
         if !self.blocking() {
             return 0.0;
         }
         let Some(Blocks::Own(own)) = self.hands.blocks else {
-            return if self.shield_faces(toward) { amount } else { 0.0 };
+            // Items.SHIELD supplies #bypasses_shield. A custom blocker
+            // below has its own (possibly absent) bypass tag.
+            let bypasses = self.hands.hit_cause.is_some_and(|cause| cause.is(DamageTag::BypassesShield));
+            return if !bypasses && self.shield_faces(toward) { amount } else { 0.0 };
         };
-        let kind = self.hands.hit_kind.unwrap_or(DamageType::Generic);
+        let kind = self.hands.hit_cause.map_or(DamageType::Generic, |c| c.kind);
         if own.bypassed_by.as_ref().is_some_and(|types| types.holds_damage(kind)) {
             return 0.0;
         }
@@ -360,14 +400,59 @@ impl PlayerSession {
         if blocked <= 0.0 || self.vitals.mods_refuse_expected(amount) {
             return ShieldHit::default();
         }
+        self.apply_block(slot, amount, blocked)
+    }
+
+    /// A veto cancels a mob's entire spear contact. Ask about damage
+    /// left by a partial block before wearing the shield or awarding the
+    /// block. Vitals::hurt reuses that answer when it deals the remainder.
+    /// Return the full amount in `left` if nothing blocked the hit.
+    pub fn shield_mob_stab(&mut self, slot: usize, amount: f32, toward: DVec3, cause: Cause) -> Option<ShieldHit> {
+        self.expect_hit(cause);
+        let blocked = self.blocked_damage(amount, toward);
+        if blocked > 0.0 && self.vitals.mods_refuse_expected(amount) {
+            return None;
+        }
+        let left = amount - blocked;
+        if left > 0.0
+            && !self.vitals.refuses_blocked_hit(cause, self.mode.invulnerable(), left)
+            && self.vitals.mods_refuse(left, cause)
+        {
+            return None;
+        }
+        Some(if blocked > 0.0 {
+            self.apply_block(slot, amount, blocked)
+        } else {
+            ShieldHit { left, ..Default::default() }
+        })
+    }
+
+    fn apply_block(&mut self, slot: usize, amount: f32, blocked: f32) -> ShieldHit {
         let own = match self.hands.blocks {
             Some(Blocks::Own(own)) => Some(own),
             _ => None,
         };
         let mut hit = ShieldHit { blocked: true, left: amount - blocked, own, ..Default::default() };
-        // v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_BLOCKED_BY_SHIELD`, in tenths.
-        let tenths = if blocked < f32::MAX { (blocked * 10.0).round() as u32 } else { 0 };
-        self.stats.add(super::stats::Custom::DamageBlockedByShield, tenths);
+        // LivingEntity.hurtServer compares the remainder to lastHurt.
+        // Only an accepted block earns the criterion and statistic. A
+        // full block starts a zero-damage window here, since it never
+        // reaches Vitals::hurt. Wear applies even inside that window.
+        let cause = self.hands.hit_cause;
+        let accepted = cause.is_none_or(|c| !self.vitals.refuses_blocked_hit(c, self.mode.invulnerable(), hit.left));
+        // LivingEntity.hurtServer only calls BlocksAttacks.onBlocked for
+        // a fresh hit. A stronger hit inside the window can still count.
+        hit.silent_block = !accepted
+            || cause.is_some_and(|c| !c.is(DamageTag::BypassesCooldown) && self.vitals.cooling_down().is_some());
+        if accepted {
+            if let Some(cause) = cause {
+                if hit.stopped() {
+                    self.vitals.blocked_zero_hit(cause);
+                }
+                self.report_blocked(cause.kind, amount);
+            }
+            let tenths = if blocked < f32::MAX { (blocked * 10.0).round() as u32 } else { 0 };
+            self.stats.add(super::stats::Custom::DamageBlockedByShield, tenths);
+        }
         // `BlocksAttacks.hurtBlockingItem`.
         let hand = self.hands.raised.expect("blocking implies raised");
         let raised = if hand == Hand::Off { self.inventory.offhand } else { self.inventory.get(slot) };
@@ -409,7 +494,7 @@ impl PlayerSession {
     /// below has no horizontal source: not blocked. `DamageReduction.resolve`
     /// blocks up to 90 degrees off the view, the boundary included (v1.0
     /// second gap round R3).
-    pub(super) fn shield_faces(&self, toward: DVec3) -> bool {
+    fn shield_faces(&self, toward: DVec3) -> bool {
         let flat = DVec3::new(toward.x, 0.0, toward.z);
         let view = self.player.forward().as_dvec3();
         let facing = DVec3::new(view.x, 0.0, view.z).normalize_or_zero();
@@ -449,7 +534,8 @@ impl PlayerSession {
         }
         if let Some(own) = hit.own {
             let disabled = own.disabled_sound.as_deref().filter(|_| hit.disabled);
-            for sound in [disabled, own.block_sound.as_deref()].into_iter().flatten() {
+            let blocked = own.block_sound.as_deref().filter(|_| !hit.silent_block);
+            for sound in [disabled, blocked].into_iter().flatten() {
                 entities.named_sound(sound, at);
             }
             return;
@@ -457,7 +543,9 @@ impl PlayerSession {
         if hit.disabled {
             entities.combat_sound(Cue::ShieldBreak, at);
         }
-        entities.combat_sound(Cue::ShieldBlock, at);
+        if !hit.silent_block {
+            entities.combat_sound(Cue::ShieldBlock, at);
+        }
     }
 
     /// v1.0 second gap round R3: `blockedByItem` of a hoglin or zoglin whose
@@ -473,9 +561,9 @@ impl PlayerSession {
         self.player.vel = motion * knockback::TICK_RATE;
     }
 
-    /// v1.4: `ENTITY_HURT_PLAYER` for a hit of `cause` the shield stopped.
-    pub fn report_blocked(&mut self, cause: crate::simulation::damage::Cause) {
-        let blow = Some(Blow { blocked: true, ..Blow::new(cause.kind.id(), "") });
+    /// `ENTITY_HURT_PLAYER` for a blocked hit, including zero-damage projectiles.
+    pub(super) fn report_blocked(&mut self, kind: DamageType, dealt: f32) {
+        let blow = Some(Blow { blocked: true, dealt, ..Blow::new(kind.id(), "") });
         self.record(Fact { blow, ..Trigger::EntityHurtPlayer.fact() });
     }
 
@@ -505,7 +593,6 @@ impl PlayerSession {
     /// `#bypasses_invulnerability` damage (the void, `/kill`) bypasses it.
     /// Returns whether it saved the player.
     pub fn totem_saves(&mut self, slot: usize) -> bool {
-        use crate::simulation::damage::DamageTag;
         if !self.vitals.is_dead() || self.vitals.killed_by().is_some_and(|t| t.is(DamageTag::BypassesInvulnerability)) {
             return false;
         }
@@ -553,16 +640,32 @@ impl PlayerSession {
         self.hands.saved_by = stack;
     }
 
-    /// Whether the off-hand holds an item that could be eaten or drunk now,
-    /// and the main hand's item (a shield, bow or food) doesn't claim the use.
-    fn offhand_consumable(&mut self, slot: usize) -> bool {
-        if self.inventory.get(slot).is_some_and(|s| claims_use(&s, self.consumes(&s))) {
-            return false;
+    /// Java 26.4.1 `LivingEntity.isUsingItem` for the player's own actions.
+    /// A spyglass and a spear occupy a hand even without slowing movement.
+    pub fn has_active_use(&self) -> bool {
+        self.consuming()
+            || self.drawing()
+            || self.shield_raised()
+            || self.scoping()
+            || self.brushing()
+            || self.bundle_in_use()
+            || self.tooting()
+    }
+
+    /// Keep the chosen hand while eating, even if a cooldown ends or it
+    /// starts raining. `held_meal` excludes competing uses in either hand.
+    fn meal_for_use(&self, slot: usize, world: &World) -> Result<(Hand, Meal), &'static str> {
+        if self.hands.eating_off {
+            return self.held_meal(slot, Hand::Off).map(|meal| (Hand::Off, meal));
         }
-        self.inventory.swap_offhand(slot);
-        let ok = self.consumption_duration(slot).is_ok();
-        self.inventory.swap_offhand(slot);
-        ok
+        let main = self.held_meal(slot, Hand::Main);
+        if main.is_err()
+            && let Ok(meal) = self.held_meal(slot, Hand::Off)
+            && !self.main_holds_use(slot, world)
+        {
+            return Ok((Hand::Off, meal));
+        }
+        main.map(|meal| (Hand::Main, meal))
     }
 
     /// [`PlayerSession::tick_consumption`] that falls back to the off-hand
@@ -572,12 +675,10 @@ impl PlayerSession {
         &mut self,
         slot: usize,
         active: bool,
+        world: &World,
         entities: &mut crate::entity::Entities,
     ) -> Result<super::consumption::Step, &'static str> {
-        let off = active
-            && slot < HOTBAR_SLOTS
-            && (self.hands.eating_off || (self.consumption_duration(slot).is_err() && self.offhand_consumable(slot)));
-        if !off {
+        if !active || self.meal_for_use(slot, world)?.0 == Hand::Main {
             self.hands.eating_off = false;
             return self.tick_consumption(slot, active, entities);
         }
@@ -591,15 +692,8 @@ impl PlayerSession {
     }
 
     /// [`PlayerSession::consumption_duration`] for whichever hand would be used.
-    pub fn consumption_duration_either(&mut self, slot: usize) -> Result<u32, &'static str> {
-        let main = self.consumption_duration(slot);
-        if main.is_ok() || slot >= HOTBAR_SLOTS || !self.offhand_consumable(slot) {
-            return main;
-        }
-        self.inventory.swap_offhand(slot);
-        let off = self.consumption_duration(slot);
-        self.inventory.swap_offhand(slot);
-        off
+    pub fn consumption_duration_either(&self, slot: usize, world: &World) -> Result<u32, &'static str> {
+        self.meal_for_use(slot, world).map(|(_, meal)| meal.ticks)
     }
 
     /// Whether the active consumption is using the off-hand (`eating_off`).
@@ -663,28 +757,244 @@ impl PlayerSession {
         self.hands.shown = using;
     }
 
-    /// v1.14 Track 7: whether the use button holds an item up
-    /// (`InteractionResult.CONSUME`) rather than swinging an arm, as far as
-    /// the click alone tells, here and on a LAN guest: the selected stack, or
-    /// the off-hand's behind an empty hand, a sword or a tool that leaves the
-    /// click to it.
-    pub fn held_up_by_use(&self, selected: usize, world: &crate::world::World, sneaking: bool) -> bool {
-        use crate::item::ToolKind;
+    /// Whether either hand would start holding up an item (`CONSUME`).
+    pub fn held_up_by_use(&self, selected: usize, world: &World, sneaking: bool) -> bool {
+        matches!(
+            self.predict_use(selected, world, sneaking, None),
+            PredictedUse::Hold { .. } | PredictedUse::Eat { .. }
+        )
+    }
+
+    /// The guest predicts the swing before the host answers. Locally, use
+    /// the actual click result first, and consult this only if it passed.
+    pub fn use_swing_hand(&self, selected: usize, world: &World, sneaking: bool) -> Option<Hand> {
+        match self.predict_use(selected, world, sneaking, None) {
+            PredictedUse::Swing(hand) => Some(hand),
+            PredictedUse::Pass => Some(Hand::Main),
+            PredictedUse::Hold { .. } | PredictedUse::Eat { .. } | PredictedUse::Unavailable => None,
+        }
+    }
+
+    /// The host's shield disable timer for the guest's next use prediction.
+    /// Unlike other built-in cooldowns it lives in the hands, outside vitals.
+    pub fn show_shield_cooldown(&mut self, ticks: u32) {
+        self.hands.cooldown = ticks;
+    }
+
+    /// The same choice for a guest's arm and movement. An active use keeps
+    /// its hand even if the other hand becomes ready.
+    pub fn predict_use(&self, selected: usize, world: &World, sneaking: bool, eating: Option<Hand>) -> PredictedUse {
+        if self.player.hands_busy || self.vitals.is_dead() || self.sleeping.is_some() || !self.mode.can_interact() {
+            return PredictedUse::Unavailable;
+        }
+        let bite = |hand| self.held_meal(selected, hand).ok().map(|meal| PredictedUse::Eat { hand, drink: meal.drink });
+        // Only a locally running use owns the hand here. A guest's shown
+        // pose can predate a release and a new press, so the guest tracks
+        // the acknowledged use and subsequent inputs itself.
+        if self.has_active_use() {
+            let Some(active) = self.using(selected) else { return PredictedUse::Unavailable };
+            let hand = if active.off { Hand::Off } else { Hand::Main };
+            return if self.consuming() {
+                bite(hand).unwrap_or(PredictedUse::Unavailable)
+            } else {
+                PredictedUse::Hold { hand, animation: active.animation }
+            };
+        }
+        if let Some(hand) = eating {
+            return bite(hand).unwrap_or(PredictedUse::Unavailable);
+        }
         if self.block_takes_use(selected, world, sneaking) {
+            return PredictedUse::Swing(Hand::Main);
+        }
+        // Keep the existing empty-click animation unless an item refused
+        // use. A later success always chooses its own hand.
+        let mut fallback = PredictedUse::Pass;
+        for (slot, hand) in [(selected, Hand::Main), (OFFHAND, Hand::Off)] {
+            let Some(stack) = self.inventory.get(slot) else { continue };
+            if self.item_cooling_down(slot) {
+                fallback = PredictedUse::Unavailable;
+                continue;
+            }
+            // A bundle starts using with SUCCESS. A water bottle can act
+            // on the block before it can be drunk.
+            if crate::content::bundle::is_bundle(stack.item) || self.water_potion_makes_mud(slot, world) {
+                return PredictedUse::Swing(hand);
+            }
+            if let Some(acts) = self.tool_swing(selected, &stack, world, sneaking) {
+                if acts {
+                    return PredictedUse::Swing(hand);
+                }
+                fallback = PredictedUse::Unavailable;
+            }
+            if self.stack_holds_use(slot, &stack, world, sneaking) {
+                return bite(hand)
+                    .unwrap_or_else(|| PredictedUse::Hold { hand, animation: UseAnimation::of_stack(&stack) });
+            }
+            // Full hunger, a trident that cannot charge, or a brush
+            // without a target all pass without a swing of their own.
+            if matches!(stack.item, crate::weapons::TRIDENT | Item::BRUSH)
+                || crate::content::consumption::meal(&stack).is_some()
+            {
+                fallback = PredictedUse::Unavailable;
+            } else if let Some(acts) = self.swings_on_use(selected, &stack, world) {
+                if acts {
+                    return PredictedUse::Swing(hand);
+                }
+                fallback = PredictedUse::Unavailable;
+            }
+        }
+        fallback
+    }
+
+    /// Immediate uses. A missed block use passes to the next hand. A
+    /// passive item (`None`) still allows the ordinary empty-click gesture.
+    fn swings_on_use(&self, selected: usize, stack: &Stack, world: &World) -> Option<bool> {
+        use crate::{content::fireworks::FIREWORK_ROCKET, entity::crystal::END_CRYSTAL};
+        let item = stack.item;
+        if stack.equip_piece().is_some()
+            || crate::entity::thrown::Kind::from_item(item).is_some()
+            || item.as_splash_potion().is_some()
+            || item == FIREWORK_ROCKET && self.player.fall_flying
+            || matches!(
+                item,
+                Item::ENDER_PEARL
+                    | Item::EYE_OF_ENDER
+                    | Item::FISHING_ROD
+                    | Item::LINGERING_POTION
+                    | Item::WRITABLE_BOOK
+                    | Item::WRITTEN_BOOK
+                    | Item::MAP
+            )
+        {
+            return Some(true);
+        }
+        if matches!(item, Item::BUCKET | Item::GLASS_BOTTLE) {
+            use crate::world::{bubble, scaffolding::POWDER_SNOW, waterlog};
+            // BucketItem and BottleItem trace sources, including water
+            // above the block the ordinary crosshair points at.
+            let hit = world.raycast_sources(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach());
+            return Some(hit.is_some_and(|(pos, _)| {
+                if !world.border.contains_block(pos) {
+                    return false;
+                }
+                let Some(b) = world.get_block(pos) else { return false };
+                if item == Item::GLASS_BOTTLE {
+                    return waterlog::holds_source(b);
+                }
+                self.may_use_item_on_at(Some(*stack), world, pos)
+                    && (matches!(b, Block::WATER | Block::LAVA | POWDER_SNOW)
+                        || bubble::is_column(b)
+                        || waterlog::wet(b.0))
+            }));
+        }
+        if crate::entity::decor::Kind::from_item(item).is_some()
+            || crate::entity::minecart::CartKind::from_item(item).is_some()
+            || crate::survival_items::bucket::handles(item)
+            || matches!(
+                item,
+                Item::FLINT_AND_STEEL | Item::FIRE_CHARGE | Item::BONE_MEAL | FIREWORK_ROCKET | END_CRYSTAL
+            )
+        {
+            return Some(self.use_target(selected, stack, world).is_some());
+        }
+        if crate::content::spawn_egg::spawns(item).is_some() {
+            return Some(
+                self.use_target(selected, stack, world).is_some()
+                    || world
+                        .raycast_sources(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
+                        .is_some_and(|(pos, _)| {
+                            matches!(world.get_block(pos), Some(Block::WATER | Block::LAVA))
+                                && self.may_use_item_on_at(Some(*stack), world, pos)
+                        }),
+            );
+        }
+        (item.places().is_some() || item.bed_color().is_some()).then(|| self.placement_swing(selected, stack, world))
+    }
+
+    /// Both hands use the main hand's pick, but Adventure checks the
+    /// `can_place_on` of the stack actually used.
+    fn use_target(&self, selected: usize, stack: &Stack, world: &World) -> Option<(IVec3, IVec3, Block)> {
+        let (pos, face) = self.block_target_with(world, selected)?;
+        if !world.border.contains_block(pos)
+            || self.spawn_protects(pos)
+            || !self.may_use_item_on_at(Some(*stack), world, pos)
+        {
+            return None;
+        }
+        Some((pos, face, world.get_block(pos)?))
+    }
+
+    /// `place_held` passes while riding or on a miss. For a full cube we
+    /// can also reject an occupied cell without constructing a placed state.
+    fn placement_swing(&self, selected: usize, stack: &Stack, world: &World) -> bool {
+        if self.player.vehicle.is_some() {
             return false;
         }
-        // `Item.use`: `consumable`, then an `equippable` to put on (a swing),
-        // then `blocks_attacks` and `kinetic_weapon`. A bow and the like
-        // answer for themselves.
-        let held_up = |s: Stack| match UseAnimation::of_stack(&s) {
-            _ if crate::content::consumption::meal(&s).is_some() => true,
-            UseAnimation::Block | UseAnimation::Spear => s.equip_piece().is_none(),
-            animation => !matches!(animation, UseAnimation::None | UseAnimation::Bundle),
+        let Some((pos, face, clicked)) = self.use_target(selected, stack, world) else { return false };
+        let Some(block) = stack.item.places() else { return true };
+        if block.is_game_master_block() && !self.can_use_game_master_blocks() {
+            return false;
+        }
+        if !block.is_opaque() {
+            return true;
+        }
+        let at = if clicked.is_replaceable() { pos } else { pos + face };
+        world.contains_y(at.y)
+            && world.get_block(at).is_some_and(Block::is_replaceable)
+            && !self.player.intersects_block(at)
+    }
+
+    /// Read-only counterpart of the tool cases in `use_item_on`. A tool
+    /// that passes leaves the other hand free, including on a miss.
+    fn tool_swing(&self, selected: usize, stack: &Stack, world: &World, sneaking: bool) -> Option<bool> {
+        use crate::{
+            datapack::game_tags::{BlockTag, block_or},
+            item::ToolKind::{Axe, Hoe, Shovel},
+            world::{
+                copper, copper_golem_statue, nether_biome_blocks as nether, overworld_blocks as ob, plant_ages, snowy,
+                wood,
+            },
         };
-        let main = self.inventory.get(selected);
-        let passes = main
-            .is_none_or(|s| matches!(s.item.as_tool(), Some((ToolKind::Sword | ToolKind::Pickaxe | ToolKind::Axe, _))));
-        main.is_some_and(held_up) || passes && self.inventory.offhand.is_some_and(held_up)
+        let tool = stack.item.as_tool().map(|(kind, _)| kind);
+        if !matches!(tool, Some(Axe | Hoe | Shovel)) && !matches!(stack.item, Item::SHEARS | Item::HONEYCOMB) {
+            return None;
+        }
+        let Some((pos, face, block)) = self.use_target(selected, stack, world) else { return Some(false) };
+        let open = || face != IVec3::NEG_Y && world.get_block(pos + IVec3::Y).is_some_and(Block::in_air_tag);
+        Some(match tool {
+            Some(Hoe) => {
+                block == ob::ROOTED_DIRT
+                    || open()
+                        && (block == ob::COARSE_DIRT
+                            || block_or(BlockTag::TurnsIntoFarmland, block, || {
+                                matches!(block, Block::GRASS | Block::SNOWY_GRASS | Block::DIRT_PATH | Block::DIRT)
+                            }))
+            }
+            Some(Shovel) => {
+                open()
+                    && block_or(BlockTag::TurnsIntoDirtPath, block, || {
+                        matches!(
+                            snowy::with_snowy(block, false),
+                            Block::GRASS | Block::DIRT | ob::PODZOL | ob::COARSE_DIRT | ob::MYCELIUM | ob::ROOTED_DIRT
+                        )
+                    })
+            }
+            Some(Axe) => {
+                nether::stripped(block).or_else(|| wood::stripped(block)).is_some()
+                    || copper::state(block)
+                        .is_some_and(|c| c.family.weathers() && (c.waxed || c.stage.previous().is_some()))
+                    || copper_golem_statue::decode(block).is_some_and(|s| s.scrape().is_some())
+            }
+            _ if stack.item == Item::HONEYCOMB => {
+                copper::state(block).is_some_and(|c| c.family.weathers() && !c.waxed)
+                    || copper_golem_statue::decode(block).is_some_and(|s| s.wax().is_some())
+            }
+            _ => {
+                block == Block::PUMPKIN && !sneaking
+                    || plant_ages::head(block.canonical()).is_some_and(|(_, age)| age < plant_ages::MAX_AGE)
+                    || nether::Vine::of(block).is_some_and(|(_, age)| age.is_some_and(|a| a < nether::VINE_MAX_AGE))
+            }
+        })
     }
 
     /// v1.14 Track 7: looking through a spyglass, on a LAN guest too (Java's
@@ -702,23 +1012,14 @@ impl PlayerSession {
 
     /// v1.14 Track 6: what an eat or drink would use right now
     /// ([`Self::consumable_in_hands`]), as its consumable has it.
-    pub fn meal_in_hands(&mut self, slot: usize) -> Option<crate::content::consumption::Meal> {
-        let off = self.consumption_duration(slot).is_err() && (self.hands.eating_off || self.offhand_consumable(slot));
-        let stack = if off { self.inventory.offhand } else { self.inventory.get(slot) }?;
-        crate::content::consumption::meal(&stack).filter(|_| off || self.consumption_duration(slot).is_ok())
+    pub fn meal_in_hands(&self, slot: usize, world: &World) -> Option<Meal> {
+        self.meal_for_use(slot, world).ok().map(|(_, meal)| meal)
     }
 
     /// The item an eat or drink would use right now: the main hand's if it
     /// can be consumed, else the off-hand's.
-    pub fn consumable_in_hands(&mut self, slot: usize) -> Option<Item> {
-        if self.consumption_duration(slot).is_ok() {
-            return self.inventory.get(slot).map(|s| s.item);
-        }
-        if self.hands.eating_off || self.offhand_consumable(slot) {
-            self.inventory.offhand.map(|s| s.item)
-        } else {
-            None
-        }
+    pub fn consumable_in_hands(&self, slot: usize, world: &World) -> Option<Item> {
+        self.meal_in_hands(slot, world).map(|meal| meal.item)
     }
 }
 

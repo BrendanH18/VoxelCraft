@@ -19,6 +19,8 @@ pub struct LootHooks<'a> {
     pub registries: Option<&'a loot_data::Registries>,
     /// The Overworld clock's total ticks (`time_check`'s `minecraft:overworld`).
     pub day_time: Option<i64>,
+    /// Faded strengths shared by the server's levels.
+    pub weather: Option<crate::atmosphere::Weather>,
     pub thundering: bool,
     /// The level random a predicate's or modifier's context draws from
     /// (`LootContext.Builder.create(Optional.empty())`).
@@ -30,28 +32,26 @@ impl LootHooks<'_> {
         Self {
             registries: None,
             day_time: None,
+            weather: None,
             thundering: false,
             rng: RefCell::new(Rng::new(seed ^ 0x6c6f_6f74_7072_6564)),
         }
     }
 }
 
-/// Java's dimension id.
-pub(super) fn dimension_key(d: Dimension) -> String {
-    format!("minecraft:{}", super::parse::dimension_id(d).trim_start_matches("minecraft:"))
-}
-
 /// A level of the server as a loot context's world. Entity views carry an
 /// index into `targets` as their handle.
 pub(super) struct LevelEnv<'s, 'a> {
     pub server: &'s Server<'a>,
-    pub level: Option<usize>,
+    // A source keeps its level key even when the world isn't loaded.
+    dimension: Dimension,
+    level: Option<usize>,
     targets: RefCell<Vec<Target>>,
 }
 
 impl<'s, 'a> LevelEnv<'s, 'a> {
-    pub fn new(server: &'s Server<'a>, level: Option<usize>) -> Self {
-        Self { server, level, targets: RefCell::new(Vec::new()) }
+    pub fn new(server: &'s Server<'a>, dimension: Dimension) -> Self {
+        Self { server, dimension, level: server.level_of(dimension), targets: RefCell::new(Vec::new()) }
     }
 
     fn world(&self) -> Option<&crate::world::World> {
@@ -76,7 +76,7 @@ impl<'s, 'a> LevelEnv<'s, 'a> {
             kind: loot_data::full_id(&s.type_of(t)),
             holder: s.holder_name(t),
             pos: at.pos,
-            dimension: dimension_key(s.dimension_of(t)),
+            dimension: s.dimension_of(t).id().into(),
             tags: s.tags(t).iter().map(String::from).collect(),
             ..Default::default()
         };
@@ -174,15 +174,7 @@ impl Env for LevelEnv<'_, '_> {
     }
 
     fn fluid(&self, p: IVec3) -> Option<BlockView> {
-        let b = self.world()?.get_block(p)?;
-        let id = if b.is_water() || b.is_waterlogged() {
-            "minecraft:water"
-        } else if b.is_lava() {
-            "minecraft:lava"
-        } else {
-            return None;
-        };
-        Some(BlockView { id: id.into(), properties: Vec::new() })
+        crate::datapack::game_loot::WorldEnv(self.world()?).fluid(p)
     }
 
     fn biome(&self, p: IVec3) -> Option<String> {
@@ -194,7 +186,17 @@ impl Env for LevelEnv<'_, '_> {
     }
 
     fn dimension(&self) -> String {
-        self.level.map_or("minecraft:overworld".into(), |l| dimension_key(self.server.levels[l].dimension))
+        self.dimension.id().into()
+    }
+
+    fn level(&self) -> Option<Dimension> {
+        Some(self.dimension)
+    }
+
+    fn weather(&self) -> crate::atmosphere::Weather {
+        self.server.loot.weather.unwrap_or_else(|| {
+            self.world().map_or_else(Default::default, |w| crate::datapack::game_loot::WorldEnv(w).weather())
+        })
     }
 
     fn light(&self, p: IVec3) -> i32 {
@@ -210,11 +212,14 @@ impl Env for LevelEnv<'_, '_> {
     }
 
     fn thundering(&self) -> bool {
-        self.server.loot.thundering
+        self.dimension.can_have_weather() && self.server.loot.thundering
     }
 
     fn clock(&self, clock: &str) -> Option<i64> {
-        (clock == "minecraft:overworld").then_some(self.server.loot.day_time).flatten()
+        if clock != "minecraft:overworld" {
+            return None;
+        }
+        self.server.loot.day_time.or_else(|| crate::datapack::game_loot::WorldEnv(self.world()?).clock(clock))
     }
 
     fn score(&self, holder: &str, objective: &str) -> Option<i32> {
@@ -258,7 +263,7 @@ impl Env for LevelEnv<'_, '_> {
             pos: at.pos,
             rotation: at.rotation,
             eyes: false,
-            dimension: self.level.map_or(self.server.dimension, |l| self.server.levels[l].dimension),
+            dimension: self.dimension,
             caller: super::SERVER_CALLER,
             level: crate::agent::PermissionLevel::Gamemasters,
         };
@@ -293,11 +298,7 @@ impl<'a> Server<'a> {
             .registries
             .and_then(|r| r.predicates.get(id))
             .or_else(|| crate::loot_data::builtin::predicate(id))?;
-        let level = match t {
-            Target::Player(i) => self.player_level(i),
-            Target::Entity(l, _) => Some(l),
-        };
-        let env = LevelEnv::new(self, level);
+        let env = LevelEnv::new(self, self.dimension_of(t));
         let this = env.view(t);
         // A selector in a loot function may itself use predicate= while
         // the outer roll is borrowing the level random.
@@ -314,7 +315,7 @@ impl<'a> Server<'a> {
     /// `/execute if predicate`: `this` is the source's entity, at the
     /// source's position (`LootContextParamSets.COMMAND`).
     pub(super) fn command_predicate(&self, source: &Source, condition: &loot_data::Condition) -> bool {
-        let env = LevelEnv::new(self, self.level_of(source.dimension));
+        let env = LevelEnv::new(self, source.dimension);
         let this = source.entity.filter(|&t| self.exists(t)).map(|t| env.view(t));
         let mut rng = self.loot.rng.borrow_mut();
         let mut random = RngRandom(&mut rng);
@@ -336,7 +337,7 @@ impl<'a> Server<'a> {
         target: Option<Target>,
         f: impl FnOnce(&mut Ctx) -> T,
     ) -> T {
-        let env = LevelEnv::new(self, self.level_of(source.dimension));
+        let env = LevelEnv::new(self, source.dimension);
         let this = source.entity.filter(|&t| self.exists(t)).map(|t| env.view(t));
         let target = target.map(|t| env.view(t));
         let mut rng = self.loot.rng.borrow_mut();
@@ -383,43 +384,52 @@ impl<'a> Server<'a> {
             let world = &mut *self.levels[active].world;
             *world.loot_sequences.get(world.generator.seed, key)
         });
-        let items = {
-            let env = LevelEnv::new(self, self.level_of(source.dimension));
-            let view = |t: Option<Target>| t.filter(|&t| self.exists(t)).map(|t| env.view(t));
-            let this = view(roll.this);
-            let killer = view(roll.killer);
-            let player = view(roll.killer.filter(|t| matches!(t, Target::Player(_))));
+        let items = if let Some(s) = sequence.as_mut() {
+            self.with_roll_context(source, roll, s, |ctx| table.roll(ctx))
+        } else {
             let mut level_rng = self.loot.rng.borrow_mut();
-            let mut fallback = RngRandom(&mut level_rng);
-            let random: &mut dyn Random = match sequence.as_mut() {
-                Some(s) => s,
-                None => &mut fallback,
-            };
-            let mut ctx = Ctx::new(&env, random);
-            ctx.registries = self.loot.registries;
-            ctx.this = this.as_ref();
-            ctx.origin = Some(roll.origin);
-            ctx.tool = roll.tool;
-            ctx.block_state = roll.block.and_then(|p| env.block(p));
-            ctx.block_entity = roll.block;
-            if roll.kill {
-                ctx.attacker = killer.as_ref();
-                ctx.direct_attacker = killer.as_ref();
-                ctx.attacking_player = player.as_ref();
-                ctx.damage = Some(loot_data::DamageView {
-                    kind: "minecraft:magic".into(),
-                    direct: None,
-                    source: None,
-                    position: None,
-                });
-            }
-            table.roll(&mut ctx)
+            self.with_roll_context(source, roll, &mut RngRandom(&mut level_rng), |ctx| table.roll(ctx))
         };
         if let (Some(key), Some(s)) = (&table.random_sequence, sequence) {
             let world = &mut *self.levels[active].world;
             *world.loot_sequences.get(world.generator.seed, key) = s;
         }
         items
+    }
+
+    /// A child supplied by a pack inherits the same command parameters
+    /// whether the outer table came from the pack or a built-in chest.
+    pub(super) fn with_roll_context<T>(
+        &self,
+        source: &Source,
+        roll: &PackRoll,
+        random: &mut dyn Random,
+        f: impl FnOnce(&mut Ctx) -> T,
+    ) -> T {
+        let env = LevelEnv::new(self, source.dimension);
+        let view = |t: Option<Target>| t.filter(|&t| self.exists(t)).map(|t| env.view(t));
+        let this = view(roll.this);
+        let killer = view(roll.killer);
+        let player = view(roll.killer.filter(|t| matches!(t, Target::Player(_))));
+        let mut ctx = Ctx::new(&env, random);
+        ctx.registries = self.loot.registries;
+        ctx.this = this.as_ref();
+        ctx.origin = Some(roll.origin);
+        ctx.tool = roll.tool;
+        ctx.block_state = roll.block.and_then(|p| env.block(p));
+        ctx.block_entity = roll.block;
+        if roll.kill {
+            ctx.attacker = killer.as_ref();
+            ctx.direct_attacker = killer.as_ref();
+            ctx.attacking_player = player.as_ref();
+            ctx.damage = Some(loot_data::DamageView {
+                kind: "minecraft:magic".into(),
+                direct: None,
+                source: None,
+                position: None,
+            });
+        }
+        f(&mut ctx)
     }
 }
 

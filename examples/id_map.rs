@@ -84,6 +84,25 @@ fn ordering(name: &str, count: Value, from: &str, stored_by: &str, note: String)
     json!({"name": name, "count": count, "from": from, "stored_by": stored_by, "note": note})
 }
 
+#[test]
+fn orderings_describe_the_last_enchantment_and_saved_projectiles() {
+    let rows = orderings();
+    let by_name = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
+    let enchant = by_name("enchant::Enchantment");
+    assert!(enchant["note"].as_str().unwrap().starts_with("128 of 128 bits used, so 0 more"));
+    let thrown = by_name("entity::thrown::Kind");
+    assert!(thrown["stored_by"].as_str().unwrap().starts_with("saves: number"));
+}
+
+#[test]
+fn sound_ranges_distinguish_the_original_notes_from_later_copper_voices() {
+    let rows = orderings();
+    let parts = &rows.iter().find(|row| row["name"] == "sound enums").unwrap()["parts"];
+    assert_eq!(parts["world::gadgets::Instrument::ALL"], 16);
+    assert_eq!(parts["world::gadgets::Instrument::TRUMPETS"], 4);
+    assert_eq!(parts["world::gadgets::Instrument (source text)"], 26);
+}
+
 /// The append-only orderings: where position is identity. `stored_by` says
 /// whether saves and the LAN protocol carry the name or the number.
 fn orderings() -> Vec<Value> {
@@ -92,7 +111,8 @@ fn orderings() -> Vec<Value> {
     let sounds = include_str!("../src/audio/sounds.rs");
     let dimension = include_str!("../src/app/dimension.rs");
     let keys = dimension_keys(dimension);
-    let enchant_bits = Enchantment::SAVE_SLOTS * 3;
+    // Match Enchants::from_hex. The last slot uses the two remaining bits.
+    let enchant_bits = (Enchantment::SAVE_SLOTS * 3).min(u128::BITS);
     let (first_partner, partners) = (world::waterlog::FIRST, world::waterlog::COUNT);
     vec![
         ordering(
@@ -118,9 +138,9 @@ fn orderings() -> Vec<Value> {
             "enchant::Enchantment",
             json!(Enchantment::COUNT),
             linked,
-            "saves and LAN stacks: number (level in 3 bits at bit 3 * index of a u128, written as hex)",
+            "saves and LAN stacks: level at bit 3 * index of a u128, written as hex. Three bits per level, two for Soul Speed.",
             format!(
-                "{enchant_bits} of 128 bits used, so {} more 3-bit slots fit; another enchantment needs a wider \
+                "{enchant_bits} of 128 bits used, so {} more 3-bit slots fit. Another enchantment needs a wider \
                  encoding first. SAVE_SLOTS masks what from_hex keeps.",
                 (128 - enchant_bits) / 3
             ),
@@ -139,9 +159,8 @@ fn orderings() -> Vec<Value> {
             "entity::thrown::Kind",
             json!(variants(include_str!("../src/entity/thrown.rs"), "Kind")),
             scanned,
-            "saves: not saved. LAN: number (kind as u8)",
-            "entity/replica.rs decodes the number with a match whose default arm is llama spit: add each new kind there."
-                .into(),
+            "saves: number (Kind::id). LAN: number (kind as u8)",
+            "Append new kinds. Keep Kind::id, Kind::from_id and the LAN decoder in entity/replica.rs in sync.".into(),
         ),
         ordering(
             "particles::Kind::ALL",
@@ -156,9 +175,9 @@ fn orderings() -> Vec<Value> {
             "from": scanned,
             "stored_by": "saves: not saved (volume options use SoundSource::option_key names). LAN: number (Sound::key \
                           and SoundSource::index)",
-            "note": "count is the variants of audio::sounds::Sound. Its key is a dense index over the parts below, so a \
-                     new Material, Voice or Instrument shifts later keys; harmless while keys are never saved and LAN \
-                     needs the same build at both ends. Append cue variants at the end of their enum.",
+            "note": "count measures Sound variants. Keys index individual sounds. Growing an earlier range shifts \
+                     later keys. Append new keys after the existing ranges. Instrument::ALL holds the original \
+                     tunable voices. Head instruments play mob sounds and copper notes have their own key range.",
             "parts": {
                 "audio::sounds::Material::ALL (source text)": declared(sounds, "const ALL: [Material; "),
                 "audio::voices::Voice::ALL (source text)": declared(voices, "const ALL: [Voice; "),
@@ -166,6 +185,8 @@ fn orderings() -> Vec<Value> {
                 "audio::source::SoundSource::COUNT (source text)":
                     declared(include_str!("../src/audio/source.rs"), "const COUNT: usize = "),
                 "world::gadgets::Instrument::ALL": world::gadgets::Instrument::ALL.len(),
+                "world::gadgets::Instrument::TRUMPETS": world::gadgets::Instrument::TRUMPETS.len(),
+                "world::gadgets::Instrument (source text)": variants(include_str!("../src/world/gadgets.rs"), "Instrument"),
                 "entity::copper_golem::Sound (source text)":
                     variants(include_str!("../src/entity/copper_golem.rs"), "Sound"),
                 "entity::allay::Sound (source text)": variants(include_str!("../src/entity/allay.rs"), "Sound"),

@@ -235,6 +235,34 @@ fn placing_turns_a_block_by_the_clicked_face_and_the_players_view() {
 }
 
 #[test]
+fn all_facing_breaks_equal_look_components_like_a_dispenser() {
+    use voxelcraft::{session::placement::PlaceContext, world::block::Facing};
+
+    mods();
+    // Direction.orderedByNearest prefers a horizontal axis to Y, and Z to X.
+    // Supply exact ties here, without converting through yaw and pitch.
+    for (look, front) in [
+        (Vec3::new(1., 1., 0.), "west"),
+        (Vec3::new(0., 1., -1.), "south"),
+        (Vec3::new(-1., 0., 1.), "north"),
+        (Vec3::new(-1., -1., -1.), "south"),
+    ] {
+        let ctx = PlaceContext {
+            clicked: AT,
+            clicked_block: Block::STONE,
+            face: IVec3::Y,
+            click: DVec3::new(0.5, 1., 0.5),
+            at: AT + IVec3::Y,
+            facing: Facing::South,
+            look: look.normalize(),
+            sneaking: false,
+        };
+        let placed = content::placed(block("gems:nozzle"), &ctx).unwrap();
+        assert_eq!(content::property(placed, "facing"), Some(front), "{look}");
+    }
+}
+
+#[test]
 fn creative_picking_and_breaking_work_on_a_custom_block() {
     mods();
     let mut w = world();

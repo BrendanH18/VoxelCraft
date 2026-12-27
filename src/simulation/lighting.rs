@@ -24,7 +24,7 @@ impl SpawnLight {
     /// Callers own their clock and weather transitions; visual daylight is not
     /// sufficient to reconstruct these inputs. This is the Overworld case.
     pub fn at(ticks: u32, rain: f32, thunder: f32) -> Self {
-        Self::with_weather(15. * Self::day_factor(ticks), rain, thunder)
+        Self::from_level(Self::with_weather(15. * Self::day_factor(ticks), rain, thunder), thunder)
     }
 
     fn day_factor(ticks: u32) -> f32 {
@@ -41,7 +41,7 @@ impl SpawnLight {
         lo.1 + alpha * (hi.1 - lo.1)
     }
 
-    fn with_weather(mut level: f32, rain: f32, thunder: f32) -> Self {
+    fn with_weather(mut level: f32, rain: f32, thunder: f32) -> f32 {
         let weather_level = |strength: f32| if strength.is_finite() { strength.clamp(0., 1.) } else { 0. };
         let thunder = weather_level(thunder);
         let rain_only = weather_level(rain) - thunder;
@@ -57,15 +57,24 @@ impl SpawnLight {
         }
         // EnvironmentAttributeSystem sanitizes only the final layered
         // value. A dimension modifier alone can exceed 15 or go below 0.
-        let sky_darken = (15. - level.clamp(0., 15.)) as u8;
-        let thundering = f64::from(thunder) > crate::simulation::weather::THUNDERING_ABOVE;
+        level.clamp(0., 15.)
+    }
+
+    fn from_level(level: f32, thunder: f32) -> Self {
+        let sky_darken = (15. - level) as u8;
+        let thundering = thunder.is_finite() && f64::from(thunder) > crate::simulation::weather::THUNDERING_ABOVE;
         Self { sky_darken, monster_darken: if thundering { 10 } else { sky_darken } }
     }
 
     /// The day track multiplies the dimension's base value, then weather
     /// blends it toward four. Neither depends on the visual skybox or the
     /// clock used by commands. A ceiling disables weather but not a day track.
-    pub fn for_dimension(dimension: crate::world::terrain::Dimension, ticks: u32, rain: f32, thunder: f32) -> Self {
+    pub(crate) fn sky_light_level(
+        dimension: crate::world::terrain::Dimension,
+        ticks: u32,
+        rain: f32,
+        thunder: f32,
+    ) -> f32 {
         let mut level = dimension.gameplay().sky_light_level;
         if dimension.has_day_timeline() {
             level *= Self::day_factor(ticks);
@@ -75,6 +84,11 @@ impl SpawnLight {
         } else {
             Self::with_weather(level, 0., 0.)
         }
+    }
+
+    pub fn for_dimension(dimension: crate::world::terrain::Dimension, ticks: u32, rain: f32, thunder: f32) -> Self {
+        let level = Self::sky_light_level(dimension, ticks, rain, thunder);
+        Self::from_level(level, if dimension.can_have_weather() { thunder } else { 0.0 })
     }
 }
 

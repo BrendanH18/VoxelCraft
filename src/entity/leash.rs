@@ -1,5 +1,5 @@
 //! Java 1.21 player leads and fence knots. Anchors use stable profile ids.
-use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng};
+use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng, targets::Key};
 use crate::world::vibration::{EventSource, GameEvent};
 use crate::{
     inventory::{Stack, StackName},
@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 pub enum Leash {
     Player(PlayerId),
     Fence(IVec3),
-    /// Another mob, by [`Mob::uid`] (Java 26.3 `Entity.interact`: a
-    /// sneaking player ties the mobs they lead to a leashable mob).
+    /// A mob, by [`Mob::uid`]. A sneaking player can tie both mobs and
+    /// boats to an adult leashable mob.
     Mob(u32),
     /// R11b: a boat, by its cart id (`Entity.interact` ties led mobs and
     /// boats to any leashable entity, boats included). Saved as `boat`.
@@ -425,12 +425,10 @@ impl Entities {
             .collect()
     }
 
-    /// Java 26.3 `Mob.interact` before `mobInteract`: a name tag names the
-    /// mob, then `Entity.interact`'s leash rules. Any use by the player
-    /// leading it takes the lead off (dropped unless the player has
-    /// infinite materials); a lead ties it to the player, taking it from a
-    /// fence or another mob first (that lead drops). `Some(true)` uses the
-    /// held item, `Some(false)` acts without it.
+    /// `Mob.interact` before `mobInteract`: a name tag names the mob, then
+    /// `Entity.interact`'s leash rules. Only its holder can untie it by hand.
+    /// A lead can replace one tied to a fence, mob or boat (that lead drops).
+    /// `Some(true)` uses the held item, `Some(false)` acts without it.
     pub(super) fn use_lead_or_name(
         &mut self,
         index: usize,
@@ -438,7 +436,6 @@ impl Entities {
         player: PlayerId,
         infinite: bool,
     ) -> Option<bool> {
-        let controlled = self.mob_controlled(index);
         let m = self.mobs.get_mut(index)?;
         if !m.alive() {
             return None;
@@ -452,14 +449,18 @@ impl Entities {
             super::illager::named(m);
             return Some(true);
         }
-        if m.leash == Some(Leash::Player(player)) {
-            let pos = m.pos;
+        let (pos, silent) = (m.pos, m.silent());
+        if let Some(Leash::Player(holder)) = m.leash {
+            if holder != player {
+                return None;
+            }
             self.drop_leash(index, !infinite);
-            // R11: `Entity.interact`'s `LEAD_UNTIED`.
-            self.lead_sound(Cue::Untied, pos);
+            if !silent {
+                self.lead_sound(Cue::Untied, pos);
+            }
             return Some(false);
         }
-        if held.is_some_and(|s| s.item == Item::LEAD) && m.can_be_leashed(controlled) {
+        if held.is_some_and(|s| s.item == Item::LEAD) && self.can_leash_mob(index) {
             self.drop_leash(index, true);
             let m = &mut self.mobs[index];
             m.leash = Some(Leash::Player(player));
@@ -467,8 +468,9 @@ impl Entities {
             if let Some(a) = &mut m.animal {
                 a.perched = None;
             }
-            let pos = m.pos;
-            self.lead_sound(Cue::Tied, pos);
+            if !silent {
+                self.lead_sound(Cue::Tied, pos);
+            }
             return Some(true);
         }
         None
@@ -488,31 +490,122 @@ impl Entities {
         self.mobs.iter().any(|r| r.alive() && r.riding == Some(vehicle))
     }
 
-    /// `Entity.interact` with a sneaking player: the mobs they lead within
-    /// 12 blocks of this leashable, grown mob are tied to it instead.
-    pub fn tie_led_mobs_to(&mut self, index: usize, player: PlayerId) -> bool {
-        let Some(target) = self.mobs.get(index) else { return false };
-        if !target.alive() || target.baby || !target.can_be_leashed(self.mob_controlled(index)) {
-            return false;
-        }
-        self.ensure_mob_ids();
-        let (uid, center) = (self.mobs[index].uid, self.mobs[index].box_center());
+    /// Only mob mounts need a rider lookup when transferring a group of leads.
+    fn can_leash_mob(&self, index: usize) -> bool {
+        let m = &self.mobs[index];
+        m.can_be_leashed(super::camel_husk::mob_mount(m.kind) && self.mob_controlled(index))
+    }
+
+    /// Java 26.4.1 `Entity.interact` and `LeadItem.bindPlayerMobs` move
+    /// every eligible lead in the player's hand. The entity being towed
+    /// determines the snap distance, even when a happy ghast is the holder.
+    fn bind_player_leads(&mut self, player: PlayerId, holder: Leash, center: DVec3) -> bool {
         let mut tied = false;
         for i in self.led_by(Leash::Player(player), center) {
-            if i != index && self.mobs[i].box_center().distance(center) <= self.mobs[i].leash_distances().0 {
-                self.mobs[i].leash = Some(Leash::Mob(uid));
+            let m = &self.mobs[i];
+            if holder != Leash::Mob(m.uid)
+                && m.box_center().distance(center) <= m.leash_distances().0
+                && self.can_leash_mob(i)
+            {
+                self.mobs[i].leash = Some(holder);
                 tied = true;
             }
         }
-        if tied {
-            let pos = self.mobs[index].pos;
-            self.lead_sound(Cue::Tied, pos);
-            // v1.0 second gap round R15 (AUT-01b): `entity_action` at the
-            // target's block, from the player.
-            let at = self.mobs[index].pos.floor() + DVec3::splat(0.5);
-            self.sculk.post(at, GameEvent::EntityAction, EventSource::player(player, true), None);
+        for i in self.boats_led_by(Leash::Player(player), center) {
+            if holder != Leash::Boat(self.minecarts[i].id) && self.boat_center(i).distance(center) <= SNAP_DISTANCE {
+                self.minecarts[i].leash = Some(holder);
+                tied = true;
+            }
         }
         tied
+    }
+
+    /// A sneaking player ties the mobs and boats they lead to this grown mob.
+    pub fn tie_led_mobs_to(&mut self, index: usize, player: PlayerId) -> bool {
+        let Some(target) = self.mobs.get(index) else { return false };
+        if !target.alive() || target.baby || !self.can_leash_mob(index) {
+            return false;
+        }
+        if target.uid == 0 {
+            self.ensure_mob_ids();
+        }
+        let target = &self.mobs[index];
+        let (pos, silent) = (target.pos, target.silent());
+        if !self.bind_player_leads(player, Leash::Mob(target.uid), target.box_center()) {
+            return false;
+        }
+        self.tied_to_entity(player, pos, silent);
+        true
+    }
+
+    /// The transfer and shearing steps of `Entity.interact` on a mob.
+    /// A named tag takes priority in `Mob.interact`. A cut uses the shears
+    /// once, a transfer uses nothing, and `None` continues to ordinary use.
+    pub(crate) fn transfer_or_cut_leads(
+        &mut self,
+        index: usize,
+        player: PlayerId,
+        held: Option<Stack>,
+        sneaking: bool,
+    ) -> Option<bool> {
+        if held.is_some_and(|s| s.item == Item::NAME_TAG && s.name.as_str().is_some()) {
+            return None;
+        }
+        if sneaking && self.tie_led_mobs_to(index, player) {
+            return Some(false);
+        }
+        (held.is_some_and(|s| s.item == Item::SHEARS) && self.shear_leashes(index, Some(player))).then_some(true)
+    }
+
+    /// Use the picked entity directly. Several new mobs may still share
+    /// uid zero. As with `use_boat_leash`, true uses the held item.
+    pub(crate) fn use_vehicle_leash(
+        &mut self,
+        target: Key,
+        player: PlayerId,
+        held: Option<Stack>,
+        infinite: bool,
+        sneaking: bool,
+    ) -> Option<bool> {
+        match target {
+            Key::Mob(i) => self
+                .transfer_or_cut_leads(i, player, held, sneaking)
+                .or_else(|| self.use_lead_or_name(i, held, player, infinite)),
+            Key::Cart(i) => self.use_boat_leash_at(i, player, held.map(|s| s.item), infinite, sneaking),
+            _ => None,
+        }
+    }
+
+    /// `Entity.interact` plays one sound and posts one event at the holder,
+    /// however many leads moved.
+    fn tied_to_entity(&mut self, player: PlayerId, pos: DVec3, silent: bool) {
+        if !silent {
+            self.lead_sound(Cue::Tied, pos);
+        }
+        let at = pos.floor() + DVec3::splat(0.5);
+        self.sculk.post(at, GameEvent::EntityAction, EventSource::player(player, true), None);
+    }
+
+    /// `dropAllLeashConnections` includes everything the target is towing.
+    fn cut_attached_leads(&mut self, holder: Leash, center: DVec3) -> bool {
+        let mut cut = false;
+        for i in self.led_by(holder, center) {
+            self.drop_leash(i, true);
+            cut = true;
+        }
+        for i in self.boats_led_by(holder, center) {
+            self.drop_boat_leash(i, true);
+            cut = true;
+        }
+        cut
+    }
+
+    /// One snip at the target's block and one shear event at the entity,
+    /// regardless of the number of leads. The sound comes from the level.
+    fn snip_leads(&mut self, pos: DVec3, by: Option<PlayerId>) {
+        self.lead_sound(Cue::ShearsSnip, pos.floor() + DVec3::splat(0.5));
+        let source = by.map_or(EventSource::NONE, |id| EventSource::player(id, false));
+        self.sculk.post(pos, GameEvent::Shear, source, None);
     }
 
     /// Shears on a mob (`shearOffAllLeashConnections`): its own lead and
@@ -523,13 +616,10 @@ impl Entities {
     pub fn shear_leashes(&mut self, index: usize, by: Option<PlayerId>) -> bool {
         let Some(m) = self.mobs.get(index) else { return false };
         let (uid, center, leashed, pos) = (m.uid, m.box_center(), m.leash.is_some(), m.pos);
-        let tied = if uid == 0 { Vec::new() } else { self.led_by(Leash::Mob(uid), center) };
         if leashed {
             self.drop_leash(index, true);
         }
-        for &i in &tied {
-            self.drop_leash(i, true);
-        }
+        let tied = uid != 0 && self.cut_attached_leads(Leash::Mob(uid), center);
         // v1.14 Track 5: the lead between a merchant and its llamas, cut at
         // either end.
         let led = match self.mobs[index].villager.as_ref().filter(|_| self.mobs[index].trader.is_some()) {
@@ -540,34 +630,22 @@ impl Entities {
         for i in led {
             from_trader |= self.take_from_trader(i);
         }
-        let dropped = leashed || from_trader || !tied.is_empty();
+        let dropped = leashed || from_trader || tied;
         if dropped {
-            // R11: `SHEARS_SNIP` at the mob's block.
-            let cell = self.mobs[index].pos.floor();
-            self.lead_sound(Cue::ShearsSnip, cell + DVec3::splat(0.5));
-            // v1.0 second gap round R15 (AUT-01b): `shear` at the mob.
-            let source = by.map_or(EventSource::NONE, |id| EventSource::player(id, false));
-            self.sculk.post(pos, GameEvent::Shear, source, None);
+            self.snip_leads(pos, by);
         }
         dropped
     }
 
-    /// Using a fence (`FenceBlock.useWithoutItem`, `LeadItem.useOn`) or its
-    /// knot: the player's mobs within 12 blocks of the knot are tied to it
-    /// (`bindPlayerMobs`); failing that, a knot's mobs within 12 blocks of
-    /// the player go back to the player unless they are sneaking
-    /// (`LeashFenceKnotEntity.interact`). Nothing is dropped.
+    /// Using a fence or its knot ties the player's mobs and boats to it
+    /// within each lead's reach (`LeadItem.bindPlayerMobs`). Failing that,
+    /// a knot gives its leads back to a nearby player unless they are
+    /// sneaking (`LeashFenceKnotEntity.interact`). Nothing is dropped.
     pub fn use_fence_knot_by(&mut self, player: PlayerId, at: DVec3, sneaking: bool, p: IVec3) -> bool {
         let knot = Holder::knot(p).center();
         let had_knot = self.has_fence_knot(p);
         let silent = self.silent_knot(p);
-        let mut tied = self.tie_boats_to_knot(player, p);
-        for i in self.led_by(Leash::Player(player), knot) {
-            if self.mobs[i].box_center().distance(knot) <= self.mobs[i].leash_distances().0 {
-                self.mobs[i].leash = Some(Leash::Fence(p));
-                tied = true;
-            }
-        }
+        let tied = self.bind_player_leads(player, Leash::Fence(p), knot);
         // R11: `bindPlayerMobs`' `playPlacementSound` (`LEAD_TIED`) at the knot.
         // v1.0 second gap round R15 (AUT-01b): `block_attach` from the
         // player: tying to the fence at the fence block
@@ -972,7 +1050,18 @@ pub mod hold;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::{
+        EntityEvent, MobSound,
+        minecart::{CartKind, Minecart},
+    };
     use crate::physics::{BlockSource, test_util::Grid};
+    use crate::session::{
+        PlayerSession,
+        interact::{UseContext, Used},
+    };
+    use crate::world::{World, terrain::Generator};
+    use glam::IVec2;
+
     struct Flat(Grid);
     impl BlockSource for Flat {
         fn block(&self, p: IVec3) -> Option<Block> {
@@ -995,6 +1084,12 @@ mod tests {
     }
     fn leads(e: &Entities) -> u8 {
         e.items.iter().filter(|i| i.stack.item == Item::LEAD).map(|i| i.stack.count).sum()
+    }
+
+    fn player_world() -> World {
+        let mut w = World::new_headless(std::sync::Arc::new(Generator::new(1)), Default::default(), 2);
+        w.load_test_column(IVec2::ZERO, 0);
+        w
     }
 
     #[test]
@@ -1038,7 +1133,6 @@ mod tests {
     /// and a snap (`LEAD_BREAK`, at the holder).
     #[test]
     fn leads_sound_where_java_plays_them() {
-        use super::super::{EntityEvent, MobSound};
         let cues = |e: &mut Entities| -> Vec<Cue> {
             std::mem::take(&mut e.pending_sounds)
                 .into_iter()
@@ -1219,6 +1313,350 @@ mod tests {
         assert_eq!(leads(&e), 2, "the knot's lead dropped");
     }
 
+    /// `Entity.interact`: a lead can replace a knot or another entity's
+    /// attachment, but it cannot take a mob or boat out of a player's hand.
+    #[test]
+    fn another_players_leads_stay_in_their_hand_after_reload() {
+        let mut e = Entities::new(1);
+        let owner = PlayerId(3);
+        let other = PlayerId(4);
+        e.spawn(MobKind::Cow, DVec3::new(3.5, 1., 0.5));
+        e.minecarts.push(Minecart::new(5, CartKind::Boat { wood: 0, chest: false }, DVec3::new(0.5, 1., 0.5)));
+        let eye = DVec3::new(0.5, 1.4, -2.5);
+        let lead = Some(Stack::new(Item::LEAD, 1));
+        let boat = |e: &mut Entities, id| e.use_boat_leash(eye, DVec3::Z, 5., id, Some(Item::LEAD), false, false);
+        assert_eq!(e.use_animal(0, lead, owner), Some(true));
+        assert_eq!(boat(&mut e, owner), Some(true));
+        let mut props = Default::default();
+        e.save_props(&mut props);
+        let mut back = Entities::new(1);
+        back.load_props(&props);
+        assert_eq!(back.use_animal(0, lead, other), None);
+        assert_eq!(boat(&mut back, other), None);
+        assert_eq!(back.mobs[0].leash, Some(Leash::Player(owner)));
+        assert_eq!(back.minecarts[0].leash, Some(Leash::Player(owner)));
+        assert!(back.pending_sounds.is_empty());
+        assert_eq!(leads(&back), 0);
+        assert_eq!(back.use_animal(0, lead, owner), Some(false));
+        assert_eq!(boat(&mut back, owner), Some(false));
+        assert_eq!(leads(&back), 2);
+    }
+
+    #[test]
+    fn tying_and_untying_a_boat_by_hand_sounds_at_the_boat_unless_silent() {
+        use crate::entity::flags::Flag;
+        let mut e = Entities::new(1);
+        let at = DVec3::new(0.5, 1., 0.5);
+        e.minecarts.push(Minecart::new(5, CartKind::Boat { wood: 0, chest: false }, at));
+        let eye = DVec3::new(0.5, 1.4, -2.5);
+        for silent in [false, true] {
+            e.minecarts[0].map_data.flags.set(Flag::Silent, silent);
+            for (item, cue) in [(Some(Item::LEAD), Cue::Tied), (None, Cue::Untied)] {
+                let used = e.use_boat_leash(eye, DVec3::Z, 5., PlayerId(3), item, true, false);
+                assert_eq!(used, Some(item.is_some()));
+                if !silent {
+                    assert!(matches!(e.pending_sounds.pop(),
+                        Some(EntityEvent::Sound { sound: MobSound::Lead(c), pos }) if c == cue && pos == at));
+                }
+                assert!(e.pending_sounds.is_empty());
+            }
+        }
+        assert_eq!(leads(&e), 0, "creative unties without dropping a lead");
+    }
+
+    /// Use both targets through the shared player action, then recover
+    /// the boat's holder by its saved mob id and cut the boat free.
+    #[test]
+    fn a_sneaking_player_can_sling_a_boat_under_a_happy_ghast() {
+        let mut w = player_world();
+        w.load_test_column(IVec2::Y, 0);
+        let mut e = Entities::new(1);
+        let mut p = PlayerSession::new(PlayerId(3), DVec3::new(5.5, 1., 29.5));
+        let boat = p.player.pos + DVec3::X * 2.;
+        let ghast = p.player.pos + DVec3::Z * 4.;
+        e.minecarts.push(Minecart::new(5, CartKind::Boat { wood: 0, chest: true }, boat));
+        e.spawn(MobKind::HappyGhast, ghast);
+        p.inventory.slots[0] = Some(Stack::new(Item::LEAD, 2));
+        let mut action = UseContext { sneaking: false, others: &[], spare_block: false };
+        p.player.yaw = 0.;
+        p.player.pitch = ((e.boat_center(0).y - p.player.eye().y) / 2.).atan() as f32;
+        assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+        assert_eq!(e.minecarts[0].leash, Some(Leash::Player(p.id)));
+        e.pending_sounds.clear();
+        p.player.yaw = std::f32::consts::FRAC_PI_2;
+        p.player.pitch = 0.;
+        // A release or a press can arrive before the next movement tick.
+        // Even if the empty hand passes, don't retry with the stale state.
+        p.player.sneaking = true;
+        assert!(p.use_held(1, &mut w, &mut e, &action).unwrap().is_none());
+        assert_eq!(e.minecarts[0].leash, Some(Leash::Player(p.id)));
+        p.player.sneaking = false;
+        action.sneaking = true;
+        assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+        let holder = Leash::Mob(e.mobs[0].uid);
+        assert_eq!(e.minecarts[0].leash, Some(holder));
+        assert_eq!(e.mobs[0].leash, None);
+        assert_eq!(p.inventory.get(0), Some(Stack::new(Item::LEAD, 1)));
+        assert_eq!(leads(&e), 0);
+        assert!(matches!(&e.pending_sounds[..],
+            [EntityEvent::Sound { sound: MobSound::Lead(Cue::Tied), pos }] if *pos == ghast));
+
+        let (flat, far) = (Flat(Grid::flat(0)), ctx(DVec3::X * 40.));
+        e.tick_boat_leashes(0.05, &flat, &far);
+        e.hold_leads(&[], |_| true, |_| (1., 0.), 1.);
+        assert!(e.minecarts[0].rope.quad.is_some());
+        // Only the ghast's column unloads. Save while the boat is still
+        // in the level, then reload with the holder still absent.
+        w.unload_test_column(IVec2::Y);
+        e.sync_chunk_entities(&mut w);
+        assert!(e.mobs.is_empty() && e.minecarts.len() == 1);
+        e.minecarts[0].pos.x += 1.;
+        e.tick_boat_leashes(0.05, &flat, &far);
+        e.hold_leads(&[], |_| true, |_| (1., 0.), 1.);
+        assert_eq!(e.minecarts[0].leash, Some(holder));
+        assert_eq!(e.minecarts[0].leash_pos, None);
+        assert!(e.minecarts[0].rope.quad.is_none());
+        assert_eq!(leads(&e), 0);
+        let mut props = Default::default();
+        e.save_props(&mut props);
+        let mut back = Entities::new(1);
+        back.load_props(&props);
+        back.sync_chunk_entities(&mut w);
+        back.tick_boat_leashes(0.05, &flat, &far);
+        assert_eq!(back.minecarts[0].leash_wait, 1);
+        w.load_test_column(IVec2::Y, 0);
+        back.sync_chunk_entities(&mut w);
+        back.tick_boat_leashes(0.05, &flat, &far);
+        assert_eq!(back.minecarts[0].leash_wait, 0);
+        assert_eq!(back.minecarts[0].leash, Some(holder));
+        back.hold_leads(&[], |_| true, |_| (1., 0.), 1.);
+        assert!(back.minecarts[0].rope.quad.is_some(), "the ghast holds all four corners");
+        p.inventory.slots[0] = Some(Stack::new(Item::SHEARS, 1));
+        assert_eq!(p.use_held(0, &mut w, &mut back, &action).unwrap().unwrap().used, Used::Animal);
+        assert_eq!(p.inventory.get(0).unwrap().damage, 1);
+        assert_eq!(back.minecarts[0].leash, None);
+        assert!(back.minecarts[0].rope.quad.is_none());
+        assert_eq!(leads(&back), 1);
+    }
+
+    // Aim low enough to hit a boat and keep the floor beyond block reach
+    // so a passed entity interaction has no block to act on.
+    fn looking_at_vehicles() -> PlayerSession {
+        let mut p = PlayerSession::new(PlayerId(3), DVec3::new(5.5, 2., 5.5));
+        p.player.pitch = -0.46;
+        p
+    }
+
+    #[test]
+    fn sneak_use_picks_the_new_horse_before_its_first_tick() {
+        use crate::entity::mounts::MOB_VEHICLE;
+        let mut w = player_world();
+        let mut p = looking_at_vehicles();
+        let action = UseContext { sneaking: true, others: &[], spare_block: false };
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Cow, p.player.pos - DVec3::Z * 2.);
+        e.spawn(MobKind::Horse, p.player.pos + DVec3::X * 2.);
+        e.mobs[1].mount.as_mut().unwrap().tame = true;
+        e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, p.player.pos + DVec3::Z * 3.);
+        e.minecarts[0].leash = Some(Leash::Player(p.id));
+        e.mobs[0].leash = Some(Leash::Player(PlayerId(4)));
+        let lead = Some(Stack::new(Item::LEAD, 1));
+        p.inventory.slots[0] = lead;
+        assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+        let horse = e.mobs[1].uid;
+        assert_ne!(horse, 0);
+        assert_eq!(e.minecarts[0].leash, Some(Leash::Mob(horse)));
+        assert_eq!(p.inventory.get(0), lead);
+        let id = MOB_VEHICLE | horse;
+        assert_eq!(p.use_held(1, &mut w, &mut e, &action).unwrap().unwrap().used, Used::OpenVehicle(id));
+        assert_eq!(e.vehicle_container(p.player.eye(), p.player.forward().as_dvec3(), p.entity_reach()), Some(id));
+        p.inventory.slots[0] = Some(Stack::new(Item::SHEARS, 1));
+        assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+        assert_eq!(e.minecarts[0].leash, None);
+        assert_eq!(e.mobs[0].leash, Some(Leash::Player(PlayerId(4))));
+        assert_eq!(leads(&e), 1);
+    }
+
+    #[test]
+    fn sneak_use_cannot_reach_storage_or_leads_through_a_cow() {
+        let mut w = player_world();
+        let action = UseContext { sneaking: true, others: &[], spare_block: false };
+        for chest_boat in [true, false] {
+            let mut p = looking_at_vehicles();
+            let mut e = Entities::new(1);
+            let behind = p.player.pos + DVec3::X * 2.65;
+            e.spawn(MobKind::Cow, p.player.pos + DVec3::X * 1.15);
+            if chest_boat {
+                e.minecarts.push(Minecart::new(5, CartKind::Boat { wood: 0, chest: true }, behind));
+            } else {
+                e.spawn(MobKind::Horse, behind);
+                e.mobs[1].mount.as_mut().unwrap().tame = true;
+            }
+            let (eye, dir, reach) = (p.player.eye(), p.player.forward().as_dvec3(), p.entity_reach());
+            assert_eq!(e.vehicle_container(eye, dir, reach), None);
+            assert_eq!(e.use_boat_leash(eye, dir, reach, p.id, Some(Item::LEAD), false, true), None);
+            assert!(p.use_held(0, &mut w, &mut e, &action).unwrap().is_none());
+            let lead = Some(Stack::new(Item::LEAD, 1));
+            p.inventory.slots[0] = lead;
+            e.mobs[0].leash = Some(Leash::Player(PlayerId(4)));
+            assert!(p.use_held(0, &mut w, &mut e, &action).unwrap().is_none());
+            assert_eq!(e.mobs[0].leash, Some(Leash::Player(PlayerId(4))));
+            assert_eq!(p.inventory.get(0), lead);
+            e.mobs[0].leash = None;
+            assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+            assert_eq!(e.mobs[0].leash, Some(Leash::Player(p.id)));
+            assert!(p.inventory.get(0).is_none());
+            assert!(e.minecarts.iter().all(|c| c.leash.is_none()));
+            assert!(e.mobs[1..].iter().all(|m| m.leash.is_none()));
+            assert_eq!(leads(&e), 0);
+        }
+    }
+
+    #[test]
+    fn removing_a_boat_lead_does_not_post_another_interaction_on_the_hidden_mob() {
+        let mut w = player_world();
+        w.set_entity_listeners(true);
+        let mut p = looking_at_vehicles();
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Horse, p.player.pos + DVec3::X * 2.8);
+        let at = p.player.pos + DVec3::new(1.35, 0.7, 0.);
+        e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, at);
+        e.minecarts[0].leash = Some(Leash::Player(p.id));
+        let action = UseContext { sneaking: false, others: &[], spare_block: false };
+        assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+        assert!(e.minecarts[0].leash.is_none());
+        assert_eq!(e.sculk.events.len(), 1);
+        assert_eq!(e.sculk.events[0].1, GameEvent::EntityInteract);
+        assert!(w.take_entity_game_events().iter().all(|event| event.event != GameEvent::EntityInteract));
+    }
+
+    #[test]
+    fn a_boat_blocks_naming_and_shearing_the_horse_behind_it() {
+        let mut w = player_world();
+        let tag = Stack { name: StackName::new("Fern").unwrap(), ..Stack::new(Item::NAME_TAG, 1) };
+        for (chest, sneaking) in [(false, true), (true, true), (false, false), (true, false)] {
+            let action = UseContext { sneaking, others: &[], spare_block: false };
+            for held in [tag, Stack::new(Item::SHEARS, 1)] {
+                let mut p = looking_at_vehicles();
+                let mut e = Entities::new(1);
+                e.spawn(MobKind::Horse, p.player.pos + DVec3::X * 2.8);
+                e.mobs[0].mount.as_mut().unwrap().tame = true;
+                e.mobs[0].leash = Some(Leash::Player(PlayerId(4)));
+                assert_eq!(p.mob_target_with(&w, &e, 0), Some(0));
+                let at = p.player.pos + DVec3::new(1.35, 0.7, 0.);
+                let id = e.spawn_cart(CartKind::Boat { wood: 0, chest }, at);
+                p.inventory.slots[0] = Some(held);
+                let used = p.use_held(0, &mut w, &mut e, &action).unwrap().map(|u| u.used);
+                let expected = if sneaking { chest.then_some(Used::OpenVehicle(id)) } else { Some(Used::Mounted(id)) };
+                assert_eq!(used, expected);
+                assert_eq!(p.inventory.get(0), Some(held));
+                assert_eq!(e.mobs[0].name.as_str(), None);
+                assert_eq!(e.mobs[0].leash, Some(Leash::Player(PlayerId(4))));
+                assert!(e.pending_sounds.is_empty());
+                assert_eq!(leads(&e), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_sneak_click_transfers_a_boat_before_opening_vehicle_storage() {
+        use crate::entity::mounts::MOB_VEHICLE;
+        let mut w = player_world();
+        let mut p = PlayerSession::new(PlayerId(3), DVec3::new(5.5, 1., 5.5));
+        let action = UseContext { sneaking: true, others: &[], spare_block: false };
+        let at = p.player.pos + DVec3::X * 2.;
+        p.player.pitch = -0.55;
+        for chest_boat in [false, true] {
+            let mut e = Entities::new(1);
+            let mut led = Minecart::new(5, CartKind::Boat { wood: 0, chest: false }, p.player.pos + DVec3::Z * 3.);
+            led.leash = Some(Leash::Player(p.id));
+            e.minecarts.push(led);
+            let (holder, vehicle) = if chest_boat {
+                e.minecarts.push(Minecart::new(6, CartKind::Boat { wood: 0, chest: true }, at));
+                (Leash::Boat(6), 6)
+            } else {
+                e.spawn(MobKind::Cow, p.player.pos - DVec3::Z * 2.);
+                e.spawn(MobKind::Horse, at);
+                e.mobs[1].mount.as_mut().unwrap().tame = true;
+                // Naming still wins over a transfer on a mob.
+                let tag = Stack { name: StackName::new("Fern").unwrap(), ..Stack::new(Item::NAME_TAG, 1) };
+                p.inventory.slots[0] = Some(tag);
+                assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+                assert_eq!(e.mobs[0].name.as_str(), None);
+                assert_eq!(e.mobs[1].name.as_str(), Some("Fern"));
+                assert_eq!(e.minecarts[0].leash, Some(Leash::Player(p.id)));
+                (Leash::Mob(e.mobs[1].uid), MOB_VEHICLE | e.mobs[1].uid)
+            };
+            assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+            assert_eq!(e.minecarts[0].leash, Some(holder));
+            assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::OpenVehicle(vehicle));
+            // Tie the holder as well. Cutting both ropes should still
+            // make one snip and wear the shears only once.
+            p.inventory.slots[0] = Some(Stack::new(Item::LEAD, 1));
+            assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+            assert!(p.inventory.get(0).is_none());
+            e.pending_sounds.clear();
+            p.inventory.slots[0] = Some(Stack::new(Item::SHEARS, 1));
+            assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+            assert_eq!(p.inventory.get(0).unwrap().damage, 1);
+            assert!(e.minecarts.iter().all(|c| c.leash.is_none()));
+            assert!(e.mobs.iter().all(|m| m.leash.is_none()));
+            assert_eq!(leads(&e), 2);
+            assert!(matches!(
+                &e.pending_sounds[..],
+                [EntityEvent::Sound { sound: MobSound::Lead(Cue::ShearsSnip), .. }]
+            ));
+            p.inventory.slots[0] = None;
+        }
+    }
+
+    /// `Leashable.canHaveALeashAttachedTo` measures from box centre to
+    /// box centre and rechecks eligibility at transfer time.
+    #[test]
+    fn a_mixed_group_transfers_only_the_players_eligible_leads_in_reach() {
+        let mut e = Entities::new(1);
+        let (owner, other) = (PlayerId(3), PlayerId(4));
+        for kind in [MobKind::Cow, MobKind::Sheep, MobKind::Wolf] {
+            e.spawn(kind, DVec3::Y);
+            e.mobs.last_mut().unwrap().leash = Some(Leash::Player(owner));
+        }
+        e.mobs[2].angry_player = Some(other);
+        let center = e.mobs[0].box_center();
+        for (id, distance, by) in [(1, 12., owner), (2, 12.01, owner), (3, 2., other)] {
+            let mut boat = Minecart::new(id, CartKind::Boat { wood: 0, chest: false }, center + DVec3::X * distance);
+            boat.pos.y -= boat.shape().height * 0.5;
+            boat.leash = Some(Leash::Player(by));
+            e.minecarts.push(boat);
+        }
+        assert!(e.tie_led_mobs_to(0, owner));
+        let cow = Some(Leash::Mob(e.mobs[0].uid));
+        assert_eq!(e.mobs[0].leash, Some(Leash::Player(owner)), "the holder cannot leash itself");
+        assert_eq!(e.mobs[1].leash, cow);
+        assert_eq!(e.mobs[2].leash, Some(Leash::Player(owner)), "the wolf is now angry");
+        assert_eq!(e.minecarts[0].leash, cow);
+        assert_eq!(e.minecarts[1].leash, Some(Leash::Player(owner)));
+        assert_eq!(e.minecarts[2].leash, Some(Leash::Player(other)));
+        assert!(!e.tie_led_mobs_to(0, owner));
+        assert_eq!(e.pending_sounds.len(), 1);
+        assert_eq!(e.sculk.events.len(), 1);
+        assert_eq!(e.sculk.events[0].1, GameEvent::EntityAction);
+        assert_eq!(leads(&e), 0);
+
+        // One snip cuts the cow's own lead and both attachments. The
+        // out-of-reach boat and the other player's boat stay in hand.
+        assert!(e.shear_leashes(0, Some(owner)));
+        assert_eq!(e.mobs[0].leash, None);
+        assert_eq!(e.mobs[1].leash, None);
+        assert_eq!(e.minecarts[0].leash, None);
+        assert_eq!(e.minecarts[1].leash, Some(Leash::Player(owner)));
+        assert_eq!(e.minecarts[2].leash, Some(Leash::Player(other)));
+        assert_eq!(leads(&e), 3);
+        assert!(!e.shear_leashes(0, Some(owner)));
+        assert_eq!(e.pending_sounds.len(), 2);
+        assert_eq!(e.sculk.events.len(), 2);
+        assert_eq!(e.sculk.events[1].1, GameEvent::Shear);
+    }
+
     /// A sneaking player ties the mobs they lead to another leashable,
     /// grown mob; shears on that mob cut every lead on it.
     #[test]
@@ -1315,8 +1753,6 @@ mod tests {
     /// saves have none).
     #[test]
     fn sneaking_ties_led_mobs_and_boats_to_a_boat() {
-        use super::super::{EntityEvent, MobSound};
-        use crate::entity::minecart::{CartKind, Minecart};
         let mut e = Entities::new(1);
         e.minecarts.push(Minecart::new(5, CartKind::Boat { wood: 0, chest: false }, DVec3::new(0.5, 1.0, 0.5)));
         e.minecarts.push(Minecart::new(6, CartKind::Boat { wood: 1, chest: false }, DVec3::new(0.5, 1.0, 4.5)));
@@ -1366,7 +1802,6 @@ mod tests {
     /// Boats take leads, are pulled by them, snap at 12 and save them.
     #[test]
     fn boats_take_leads_and_keep_them_in_saves() {
-        use crate::entity::minecart::{CartKind, Minecart};
         let mut e = Entities::new(1);
         e.minecarts.push(Minecart::new(1, CartKind::Boat { wood: 0, chest: false }, DVec3::new(0.5, 1.0, 0.5)));
         let eye = DVec3::new(0.5, 1.4, -2.5);

@@ -505,18 +505,18 @@ impl Mob {
         self.with_attribute_changes("attack_knockback", base) + f64::from(self.weapon_knockback_level())
     }
 
-    /// Java's `knockback_resistance` attribute (`combat.json`): 1 for iron golems,
-    /// 0.6 (`0.6f`) for hoglins and zoglins.
+    /// Java's `knockback_resistance` attribute, including the base shared
+    /// by both nautiluses in `AbstractNautilus.createAttributes`.
     pub(crate) fn knockback_resistance(&self) -> f64 {
         let base = match self.kind {
             MobKind::IronGolem | MobKind::Warden => 1.0,
             MobKind::Hoglin | MobKind::Zoglin => 0.6000000238418579,
             MobKind::Ravager => crate::entity::illager::RAVAGER_KNOCKBACK_RESISTANCE,
+            MobKind::Nautilus | MobKind::ZombieNautilus => f64::from(crate::entity::nautilus::KNOCKBACK_RESISTANCE),
             _ => 0.0,
         };
-        // Netherite horse armor's BODY modifier adds 0.1, and so does each
-        // worn netherite piece (v0.15 Track A).
-        let body = self.mount.as_ref().and_then(|s| s.slots[1]).and_then(|s| s.stat_item());
+        // Netherite's BODY modifier also counts on gear equipped by command.
+        let body = self.worn(crate::entity::equipment::Slot::Body).and_then(|s| s.stat_item());
         let worn: f64 = self
             .worn_stacks()
             .iter()
@@ -525,11 +525,11 @@ impl Mob {
             .map(|(_, m)| f64::from(m.knockback_resistance()))
             .sum();
         let armor = worn + body.map_or(0.0, |i| f64::from(crate::entity::mounts::armor_knockback_resistance(i)));
-        // A zombie's spawn `random_spawn_bonus`, all `ADD_VALUE`, within the attribute's range.
+        // Armor, a zombie's random_spawn_bonus and a sulfur cube's block
+        // all add to the base. Clamp only after command and gear modifiers.
         let (lo, hi) = crate::entity::zombie::KNOCKBACK_RESISTANCE_RANGE;
-        let value = (base + armor + self.attributes().knockback_bonus).clamp(lo, hi);
-        // v1.8 Track 6: with `/attribute`'s changes.
-        self.with_attribute_changes("knockback_resistance", value)
+        let value = base + armor + self.attributes().knockback_bonus + self.sulfur_resistance_modifier();
+        self.with_attribute_changes("knockback_resistance", value).clamp(lo, hi)
     }
 
     /// Movement multiplier: a strider out of lava is 34% slower (Java's

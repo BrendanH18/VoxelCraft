@@ -523,10 +523,6 @@ pub struct System {
     /// pitch (`None` to roll the cue's own; `at_listener` for
     /// `playPlayerSound`, which plays at the player).
     pub block_sounds: Vec<BlockSound>,
-    /// v1.0 second gap round R15 (ENV-01a): where a bubble column's
-    /// `animateTick` played its ambience (one time in 200, at the block's
-    /// corner), and whether it drags down (the whirlpool).
-    pub bubble_sounds: Vec<(DVec3, bool)>,
     /// v1.14 Track 8: whether it thunders, as the game last said, for
     /// lightning rods.
     pub thundering: bool,
@@ -569,7 +565,6 @@ impl System {
             portal_sounds: Vec::new(),
             drip_sounds: Vec::new(),
             block_sounds: Vec::new(),
-            bubble_sounds: Vec::new(),
             thundering: false,
             day_ticks: 0,
             game_time: 0,
@@ -625,18 +620,8 @@ impl System {
             }
             Request::BlockOption { kind, pos, vel, block } => self.block_option(kind, pos, vel, block, setting),
             Request::Nectar { pos } => {
-                // `NectarFallProvider`: 16 / (r × 0.8 + 0.2) ticks, gravity
-                // 0.007 a tick (0.175 of the particles' 0.04), its colour.
                 if self.accept(setting, false, false) {
-                    let mut p = self.make(Kind::LavaDrip, pos, DVec3::ZERO);
-                    p.motion = Motion::Normal;
-                    p.velocity = DVec3::ZERO;
-                    p.friction = 0.98;
-                    p.gravity = 0.175;
-                    p.lifetime = (16.0 / (self.rng.next_f32() * 0.8 + 0.2)) as u16;
-                    p.color = [0.92, 0.782, 0.72, 1.0];
-                    p.dripstone = false;
-                    p.nectar = true;
+                    let p = self.make(Kind::FallingNectar, pos, DVec3::ZERO);
                     self.pool.spawn(p);
                 }
             }

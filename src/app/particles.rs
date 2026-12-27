@@ -174,11 +174,6 @@ impl Game {
                     audio.play_event_with(s.cue, pos, None, s.volume, s.pitch);
                 }
             }
-            // v1.0 second gap round R15: bubble columns' upward and whirlpool ambience.
-            for (pos, down) in std::mem::take(&mut self.particles.bubble_sounds) {
-                use voxelcraft::env_cues::Cue;
-                audio.env(if down { Cue::WhirlpoolAmbient } else { Cue::BubbleUpwardsAmbient }, Some(pos));
-            }
             for pos in std::mem::take(&mut self.particles.gas_sounds) {
                 let cue = voxelcraft::world::potent_sulfur::Cue::NoxiousGas;
                 audio.play(crate::audio::Sound::Geyser(cue), Some(pos), 1.0, (1.0, 1.0));

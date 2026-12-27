@@ -53,6 +53,17 @@ def method(code, signature):
     return parts[1].split("\n\n")[0]
 
 
+def armor_durability_units(block):
+    types = {}
+    for name, units in re.findall(
+        r"String ([A-Z]+)\n[^\n]*\n[^\n]*EquipmentSlot\.\w+:[^\n]*\n[^\n]*bipush\s+(\d+)", block
+    ):
+        types[name.lower()] = int(units)
+    if set(types) != {"helmet", "chestplate", "leggings", "boots", "body"}:
+        raise ValueError(f"unrecognized armor type durability units: {sorted(types)}")
+    return types
+
+
 def extract(server):
     data = server.read_bytes()
     if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
@@ -92,14 +103,8 @@ def extract(server):
                 tag = json.loads(inner.read(f"data/minecraft/tags/block/{facts['incorrect_blocks']}.json"))
                 facts["incorrect_block_tag_values"] = tag["values"]
 
-        armor_types = {}
         block = inspect("net.minecraft.world.item.equipment.ArmorType").split("  static {};")[1]
-        for name, units in re.findall(
-            r"String ([A-Z]+)\n[^\n]*\n[^\n]*EquipmentSlot\.\w+:[^\n]*\n[^\n]*bipush\s+(\d+)", block
-        ):
-            armor_types[name.lower()] = int(units)
-        if set(armor_types) < {"helmet", "chestplate", "leggings", "boots"}:
-            raise ValueError("unrecognized armor type durability units")
+        armor_types = armor_durability_units(block)
         armor = {}
         block = inspect("net.minecraft.world.item.equipment.ArmorMaterials").split("  static {};")[1]
         pieces = re.split(

@@ -9,7 +9,8 @@ use super::distortion::Distortion;
 use crate::inventory::{Inventory, Stack};
 use crate::render::hand::Hand;
 use crate::render::ui::Ui;
-use voxelcraft::camera::{FovModifier, fov_target};
+use glam::{DVec3, Vec3};
+use voxelcraft::camera::{CameraMode, FovModifier, fov_target, sleeping_view};
 use voxelcraft::session::PlayerSession;
 use voxelcraft::text::Text;
 
@@ -38,6 +39,9 @@ pub(super) struct View {
     pub bar: ActionBar,
     pub pops: Pops,
     pub activation: Option<Activation>,
+    /// Client tick of this view's GUARDIAN_ELDER_EFFECT. The particle
+    /// expires even if this player stops being followed for a while.
+    elder_curse: Option<u64>,
     /// `totems_used` last tick, once there was one.
     totems: Option<u32>,
     portal_cooldown: u8,
@@ -52,6 +56,20 @@ pub(super) struct Options {
 }
 
 impl View {
+    /// ClientPacketListener.handleGameEvent plays the sound at this
+    /// player only. Never relay it to nearby players as a world sound.
+    pub fn show_elder_curse(&mut self, tick: u64, audio: &mut crate::audio::Audio, at: glam::DVec3, sound: bool) {
+        self.elder_curse = Some(tick);
+        if sound {
+            audio.local_only(|a| a.play_event(voxelcraft::event_cues::Cue::ElderGuardianCurse, Some(at), None));
+        }
+    }
+
+    pub fn elder_curse_age(&self, tick: u64) -> Option<u32> {
+        let age = tick.checked_sub(self.elder_curse?)?;
+        (age < u64::from(crate::entity::model::CURSE_TICKS)).then_some(age as u32)
+    }
+
     /// As for Java's block-light flicker, give each eye its own source.
     /// Opening a view must not consume gameplay's enchantment rolls.
     pub fn tick_lightmap(&mut self, darken: bool) {
@@ -105,11 +123,19 @@ impl View {
         self.totems = None;
     }
 
+    /// Discard particles and lighting from the previous level, including
+    /// on the desktop where a portal transition can keep its distortion.
+    pub fn reset_level_effects(&mut self) {
+        self.elder_curse = None;
+        self.lightmap = Default::default();
+    }
+
     /// The player arrives in another level.
     pub fn arrive(&mut self) {
         self.atmosphere = Default::default();
-        self.lightmap = Default::default();
+        self.reset_level_effects();
         self.eye.set(None);
+        self.drawn_fov.set(None);
         self.distortion.reset();
         self.portal_cooldown = PORTAL_COOLDOWN;
     }
@@ -293,6 +319,22 @@ impl Activation {
 }
 
 impl Game {
+    /// `Camera.alignWithEntity` for any local view, given its eased eye
+    /// height and look. A sleeper in first person looks along the bed.
+    pub(super) fn camera_pose(
+        &self,
+        session: &PlayerSession,
+        mode: CameraMode,
+        eye: DVec3,
+        look: Vec3,
+    ) -> (DVec3, Vec3) {
+        if let Some((lift, forward)) = sleeping_view(&session.player, mode.first_person()) {
+            return (eye + lift, forward);
+        }
+        let distance = self.mobs.entities.camera_distance(session.player.vehicle, session.third_person_distance());
+        mode.view_at(&self.world, eye, look, distance)
+    }
+
     /// The view tick of the host and of every split-screen player, once
     /// each has had this tick's gameplay.
     pub(super) fn tick_views(&mut self) {

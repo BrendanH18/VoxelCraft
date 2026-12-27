@@ -174,6 +174,29 @@ fn a_cart_follows_its_rails() {
     assert!((along.x.abs() - 0.4f32.cos()).abs() < 1e-3 && (along.z.abs() - 0.4f32.sin()).abs() < 1e-3, "{along}");
 }
 
+#[test]
+fn blast_rocking_reaches_the_host_and_guest_vehicle_models() {
+    let w = world();
+    let at = DVec3::new(4.5, 140., 8.5);
+    let pose = |cart| drawn(&w, cart, 0.5).skinned().iter().map(|b| b.rows).collect::<Vec<_>>();
+    for kind in [CartKind::Rideable, CartKind::Boat { wood: 0, chest: false }, CartKind::Tnt] {
+        let mut e = Entities::new(7);
+        let id = e.spawn_cart(kind, at);
+        // Ordinary vehicles just catch the edge. A TNT cart survives
+        // even the full 29 damage at the centre, with its fuse lit.
+        let center = if kind == CartKind::Tnt { at } else { at + DVec3::X * 4. };
+        e.explode(&w, center, 2.);
+        let host = e.minecarts.pop().unwrap();
+        let mut guest = Minecart::deserialize(&host.serialize_for_lan()).unwrap();
+        let mut row = serde_json::json!({});
+        host.write_boat_look(&mut row);
+        guest.apply_boat_look(&row);
+        let rocked = pose(host);
+        assert_ne!(rocked, pose(Minecart::new(id, kind, at)), "{kind:?} should rock");
+        assert_eq!(rocked, pose(guest), "{kind:?} should look the same on a guest");
+    }
+}
+
 /// A hit rocks it about its length: `sin(hurt) * hurt * damage / 10`
 /// degrees, the way `hurtDir` says, less each tick.
 #[test]

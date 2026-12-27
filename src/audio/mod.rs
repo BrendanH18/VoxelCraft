@@ -58,6 +58,7 @@ use std::time::Instant;
 use crossbeam_channel::{Sender, TrySendError};
 use glam::{DVec3, IVec3};
 
+use crate::entity::PlayerId;
 use crate::player::{HALF_WIDTH, Player};
 use crate::world::World;
 use crate::world::block::Block;
@@ -85,8 +86,27 @@ pub struct StepState {
 /// `MultiPlayerGameMode.continueDestroyBlock` plays one every fourth tick.
 const HIT_INTERVAL: f64 = 0.2;
 
-/// A sound copied for LAN clients: (sound, position or `None` for the host's own, gain, pitch range).
-pub type Tapped = (Sound, Option<DVec3>, f32, (f32, f32), SoundSource);
+/// The damage packet plays the victim's own pitch. A lethal hit has
+/// no corresponding server cry for other players.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HurtPitch {
+    pub player: PlayerId,
+    pub pitch: f32,
+    pub lethal: bool,
+}
+
+/// Sound, position, gain, pitch range, source and optional hurt details.
+/// Only the chosen pitch goes on the wire.
+pub type Tapped = (Sound, Option<DVec3>, f32, (f32, f32), SoundSource, Option<HurtPitch>);
+
+/// Many callers supply the game's calibrated gain, with Java's full
+/// volume in `Sound::java_loudness`. Others roll a volume for each play.
+#[derive(Clone, Copy)]
+enum Volume {
+    Calibrated(f32),
+    Linear(f32),
+    Unattenuated(f32),
+}
 
 /// v1.0 Track 3: a lazily synthesized sound for the audio thread to
 /// render, and the mixer command to send once it has (`None`: prefetch).
@@ -367,49 +387,41 @@ impl Audio {
     pub fn start_record(&mut self, pos: IVec3, song: &str) -> bool {
         let Some(records) = &self.records else { return false };
         let choice = records.choose(song, &mut self.rng);
+        let (gain, range) = match &choice {
+            record::Choice::File(file) => pack::level(4.0, file.volume, file.attenuation as f32),
+            record::Choice::Own => (1.0, 64.0),
+            record::Choice::Silent => return true,
+        };
         // v1.8 Track 4: a pack's subtitle for the record's event, heard as
         // far as the record (`forJukeboxSong`: volume 4).
         if self.level == self.listeners[0].0
             && self.show_subtitles
             && !self.muted
-            && !matches!(choice, record::Choice::Silent)
             && let Some(key) = records.subtitle(song)
         {
-            let distance = match &choice {
-                record::Choice::File(sound) => sound.attenuation as f32,
-                _ => 16.0,
-            };
             let text = voxelcraft::resource_pack::lang::text(key, key).into_owned();
             let time = self.clock.elapsed().as_secs_f64();
-            self.subtitles.play_record(text, 4.0 * distance, pos.as_dvec3() + DVec3::splat(0.5), time);
+            self.subtitles.play_record(text, range, pos.as_dvec3() + DVec3::splat(0.5), time);
         }
-        match choice {
-            record::Choice::Own => false,
-            record::Choice::Silent => true,
-            record::Choice::File(sound) => {
-                if !self.suppressed
-                    && self.listens_to(self.level)
-                    && let Some(tx) = &self.records_tx
-                {
-                    // `forJukeboxSong`: volume 4, so heard 4 times the
-                    // entry's attenuation distance.
-                    let range = 4.0 * sound.attenuation as f32;
-                    let feed = records.start(sound);
-                    let at = (pos.as_dvec3() + DVec3::splat(0.5)).as_vec3().to_array();
-                    let start = mixer::RecordCommand::Start {
-                        id: (self.level, record::id(pos)),
-                        feed,
-                        gain: 1.0,
-                        pos: at,
-                        range,
-                    };
-                    if tx.try_send(start).is_err() {
-                        log::warn!("the audio thread didn't take a record");
-                    }
-                }
-                true
+        let record::Choice::File(sound) = choice else { return false };
+        if !self.suppressed
+            && self.listens_to(self.level)
+            && let Some(tx) = &self.records_tx
+        {
+            let feed = records.start(sound);
+            let at = (pos.as_dvec3() + DVec3::splat(0.5)).as_vec3().to_array();
+            let start = mixer::RecordCommand::Start {
+                id: (self.level, record::id(pos)),
+                feed,
+                gain: gain.min(1.0),
+                pos: at,
+                range,
+            };
+            if tx.try_send(start).is_err() {
+                log::warn!("the audio thread didn't take a record");
             }
         }
+        true
     }
 
     /// v1.7 Track 4: the record at `pos` stops (level event 1011).
@@ -487,10 +499,28 @@ impl Audio {
     /// note under a record this game's resource packs replaced, which the
     /// guests, with their own packs, still hear.
     pub fn tap_only(&mut self, sound: Sound, pos: Option<DVec3>, gain: f32, pitch: (f32, f32)) {
+        self.copy_for_guests((sound, pos, gain, pitch, sound.source(), None));
+    }
+
+    fn copy_for_guests(&mut self, play: Tapped) {
         if let Some(tap) = &mut self.tap
             && tap.len() < 512
         {
-            tap.push((sound, pos, gain, pitch, sound.source()));
+            tap.push(play);
+        }
+    }
+
+    /// `LivingEntity.handleDamageEvent` rolls the victim's local cry.
+    /// For a nonlethal hit, others hear `Player.getVoicePitch` of 1.
+    pub fn player_hurt(&mut self, sound: Sound, at: DVec3, player: PlayerId, local: bool, lethal: bool) {
+        if self.suppressed {
+            return;
+        }
+        let hurt = HurtPitch { player, pitch: self.spread(0.2), lethal };
+        self.copy_for_guests((sound, Some(at), 1.0, (1.0, 1.0), SoundSource::Players, Some(hurt)));
+        if local || !lethal {
+            let pitch = if local { hurt.pitch } else { 1.0 };
+            self.local_only(|audio| audio.play(sound, Some(at), 1.0, (pitch, pitch)));
         }
     }
 
@@ -498,97 +528,68 @@ impl Audio {
     /// than the sound's own (see [`Sound::source`]), such as a footstep
     /// standing in for a hoe tilling soil (`BLOCKS`).
     pub fn play_in(&mut self, source: SoundSource, sound: Sound, pos: Option<DVec3>, gain: f32, pitch: (f32, f32)) {
-        self.play_ranged(source, sound, pos, gain, pitch, 0.0);
+        self.play_ranged(source, sound, pos, Volume::Calibrated(gain), pitch);
     }
 
-    /// [`Audio::play_in`] heard to `range` blocks (0: the sound's own).
+    /// Resolve a play once for both the mixer and the subtitle overlay.
     fn play_ranged(
         &mut self,
         source: SoundSource,
         sound: Sound,
         pos: Option<DVec3>,
-        gain: f32,
+        volume: Volume,
         pitch: (f32, f32),
-        range: f32,
     ) {
         if self.suppressed {
             return;
         }
-        if let Some(tap) = &mut self.tap
-            && tap.len() < 512
-        {
-            tap.push((sound, pos, gain, pitch, source));
-        }
+        let (gain, instance, range) = match volume {
+            Volume::Calibrated(gain) => {
+                let loudness = sound.java_loudness();
+                (gain, if loudness > 1.0 { loudness } else { gain }, 0.0)
+            }
+            Volume::Linear(v) => (v.min(1.0), v, v.max(1.0) * sound.attenuation_distance()),
+            Volume::Unattenuated(v) => (v.min(1.0), v, f32::INFINITY),
+        };
+        self.copy_for_guests((sound, pos, gain, pitch, source, None));
         // Every attended level has its own LAN tap. Only levels with a
         // local view also send their sounds to this computer's speakers.
-        if !self.listens_to(self.level) {
+        if self.muted || !self.listens_to(self.level) || gain <= 0.0 {
             return;
         }
-        if self.level == self.listeners[0].0 && self.show_subtitles && !self.muted && gain > 0.0 {
+        let choice = self
+            .pack
+            .as_ref()
+            .and_then(|p| p.pick(sound, &mut self.rng))
+            .unwrap_or_else(|| pack::Choice::own(sound, 1.0, 1.0, &mut self.rng));
+        // Preserve the original bank's gain calibration when a pack
+        // appends to an event and the unchanged entry wins.
+        let plain = matches!(choice, pack::Choice::Own { sound: picked, volume: 1.0, pitch: 1.0 } if picked == sound);
+        let (gain, mut range) = if plain { (gain, range) } else { choice.level(instance) };
+        if gain.is_nan() || gain <= 0.0 {
+            return; // EMPTY_SOUND, including a pack replacing an event with silence.
+        }
+        if matches!(volume, Volume::Unattenuated(_)) {
+            range = f32::INFINITY;
+        }
+        if self.level == self.listeners[0].0
+            && self.show_subtitles
+            && let Some(text) =
+                subtitles::event_caption(Some(sound), self.pack.as_ref().and_then(|p| p.subtitle(sound)))
+        {
             let time = self.clock.elapsed().as_secs_f64();
-            // v1.6 Track 4: a pack that registers the event anew gives its
-            // own caption, or none.
-            match self.pack.as_ref().and_then(|p| p.subtitle(sound)) {
-                None => self.subtitles.play(sound, pos.unwrap_or(self.listeners[0].1), pos.is_none(), time),
-                Some(Some(key)) => {
-                    let text = voxelcraft::resource_pack::lang::text(key, key).into_owned();
-                    self.subtitles.play_text(sound, text, pos.unwrap_or(self.listeners[0].1), pos.is_none(), time)
-                }
-                Some(None) => {}
-            }
+            let at = pos.unwrap_or(self.listeners[0].1);
+            let range = if plain && range == 0.0 { sound.java_range() } else { range };
+            self.subtitles.play_line(sound.is_loop(), text, range, at, pos.is_none(), time);
         }
-        if self.muted || self.tx.is_none() {
+        if self.tx.is_none() {
             return;
         }
-        let variant = self.rng.next_u32();
-        let mut pitch = self.rng.range(pitch.0, pitch.1);
-        let mut gain = gain;
-        // v1.6 Track 4 (DEF-05): an event a resource pack changed plays one
-        // of its entries by weight: the game's own sound or a pack's file.
-        if let Some(pick) = self.pack.as_ref().and_then(|p| p.pick(sound, &mut self.rng)) {
-            match pick {
-                pack::Choice::Own { sound: picked, volume, pitch: p } => {
-                    gain *= volume;
-                    pitch *= p;
-                    // v1.13 Track 4: another event's sound, for this one.
-                    if picked != sound {
-                        self.play_own(picked, source, pos, gain, pitch.clamp(0.5, 2.0), range, Some(sound.into()));
-                        return;
-                    }
-                }
-                pack::Choice::Stream(file) => {
-                    self.play_stream(file, source, pos, gain, pitch, sound.into());
-                    return;
-                }
-                pack::Choice::File { buf, volume, pitch: p, attenuation } => {
-                    let generation = self.pack.as_ref().map_or(0, |s| s.generation);
-                    let gain = gain * volume;
-                    // `SoundEngine.play`: the range is the attenuation
-                    // distance times the volume when that is above 1.
-                    let range = gain.max(1.0) * attenuation;
-                    let pos = pos.map(|p| p.as_vec3().to_array());
-                    self.send(Command::PlayPack {
-                        level: self.level,
-                        buf,
-                        generation,
-                        gain,
-                        pitch: pitch * p,
-                        source,
-                        pos,
-                        range,
-                        event: sound.into(),
-                    });
-                    return;
-                }
-            }
-        }
-        let pos = pos.map(|p| p.as_vec3().to_array());
-        let play = Command::Play { level: self.level, sound, variant, gain, pitch, source, pos, range, event: None };
-        if Bank::lazy(sound) && !self.bank.is_ready(sound) {
-            // First use: the audio thread renders it, then plays it.
-            self.request(Synth { sound, play: Some(play) });
+        let pitch = self.rng.range(pitch.0, pitch.1);
+        if plain {
+            self.play_own(sound, source, pos, gain, pitch, range, None);
         } else {
-            self.send(play);
+            self.play_choice(choice, source, pos, (gain, range), pitch, sound.into());
         }
     }
 
@@ -614,31 +615,6 @@ impl Audio {
         }
     }
 
-    /// v1.13 Track 4: plays a pack's file as it is decoded, for `event`.
-    fn play_stream(
-        &mut self,
-        mut file: voxelcraft::resource_pack::sounds::Sound,
-        source: SoundSource,
-        pos: Option<DVec3>,
-        volume: f32,
-        pitch: f32,
-        event: mixer::Event,
-    ) {
-        let (Some(records), Some(tx)) = (&self.records, &self.records_tx) else { return };
-        let gain = volume * file.volume;
-        let range = gain.max(1.0) * file.attenuation as f32;
-        // The mixer's voice has the volume; the decoder keeps the pitch
-        // within 0.5 to 2.
-        file.volume = 1.0;
-        file.pitch *= pitch;
-        let feed = records.start(file);
-        let pos = pos.map(|p| p.as_vec3().to_array());
-        if tx.try_send(mixer::RecordCommand::Play { level: self.level, feed, gain, source, pos, range, event }).is_err()
-        {
-            log::warn!("the audio thread didn't take a sound");
-        }
-    }
-
     /// v1.13 Track 4: plays sound event `event` by name on this computer
     /// alone, as Java's `SoundEngine.play` does: the game's own sound for
     /// it, or an entry of the resource packs' by weight. `volume` above 1
@@ -657,30 +633,21 @@ impl Audio {
         let choice = match self.pack.as_ref().and_then(|p| p.pick_named(&event, &mut self.rng)) {
             Some(choice) => choice,
             None => match own {
-                Some(sound) => pack::Choice::Own { sound, volume: 1.0, pitch: 1.0 },
+                Some(sound) => pack::Choice::own(sound, 1.0, 1.0, &mut self.rng),
                 None => return,
             },
         };
-        // What it plays at 1, and how far that carries.
-        let (scale, distance) = match &choice {
-            pack::Choice::Own { sound, volume, .. } => (*volume, sound.java_range() / sound.java_loudness().max(1.0)),
-            pack::Choice::File { volume, attenuation, .. } => (*volume, *attenuation),
-            pack::Choice::Stream(file) => (file.volume, file.attenuation as f32),
-        };
-        let loudness = volume * scale;
+        let (loudness, range) = choice.level(volume);
         if loudness.is_nan() || loudness <= 0.0 {
             return;
         }
-        let range = loudness.max(1.0) * distance;
-        if self.level == self.listeners[0].0 && self.show_subtitles && !self.muted {
+        if self.level == self.listeners[0].0
+            && self.show_subtitles
+            && !self.muted
+            && let Some(text) = subtitles::event_caption(own, self.pack.as_ref().and_then(|p| p.subtitle_named(&event)))
+        {
             let time = self.clock.elapsed().as_secs_f64();
-            // A pack that registers the event anew gives its caption, or
-            // none.
-            let (text, own) = match self.pack.as_ref().and_then(|p| p.subtitle_named(&event)) {
-                Some(key) => (key.map(|k| voxelcraft::resource_pack::lang::text(k, k).into_owned()), None),
-                None => (None, own),
-            };
-            self.subtitles.play_named(text, own, range, pos.unwrap_or(self.listeners[0].1), pos.is_none(), time);
+            self.subtitles.play_line(false, text, range, pos.unwrap_or(self.listeners[0].1), pos.is_none(), time);
         }
         if self.muted || self.tx.is_none() {
             return;
@@ -688,28 +655,50 @@ impl Audio {
         // What `/stopsound` stops it by.
         let number = || self.pack.as_ref().and_then(|p| p.number(&event)).map(mixer::Event::Named);
         let Some(tag) = own.map(mixer::Event::Own).or_else(number) else { return };
+        self.play_choice(choice, source, pos, (loudness, range), pitch, tag);
+    }
+
+    /// Game events and `/playsound` use the same resolved entry. Keep the
+    /// original event tag on redirects so `/stopsound` still finds them.
+    fn play_choice(
+        &mut self,
+        choice: pack::Choice,
+        source: SoundSource,
+        pos: Option<DVec3>,
+        (gain, range): (f32, f32),
+        pitch: f32,
+        tag: mixer::Event,
+    ) {
         match choice {
             pack::Choice::Own { sound, pitch: p, .. } => {
-                let (gain, pitch) = (loudness.min(1.0), (pitch * p).clamp(0.5, 2.0));
-                self.play_own(sound, source, pos, gain, pitch, range, (own != Some(sound)).then_some(tag));
+                let event = (tag != mixer::Event::Own(sound)).then_some(tag);
+                self.play_own(sound, source, pos, gain.min(1.0), (pitch * p).clamp(0.5, 2.0), range, event);
             }
             pack::Choice::File { buf, pitch: p, .. } => {
                 let generation = self.pack.as_ref().map_or(0, |s| s.generation);
                 let pos = pos.map(|p| p.as_vec3().to_array());
-                let (gain, pitch) = (loudness, pitch * p);
                 self.send(Command::PlayPack {
                     level: self.level,
                     buf,
                     generation,
                     gain,
-                    pitch,
+                    pitch: pitch * p,
                     source,
                     pos,
                     range,
                     event: tag,
                 });
             }
-            pack::Choice::Stream(file) => self.play_stream(file, source, pos, volume, pitch, tag),
+            pack::Choice::Stream(mut file) => {
+                let (Some(records), Some(tx)) = (&self.records, &self.records_tx) else { return };
+                file.pitch *= pitch;
+                let feed = records.start(file);
+                let pos = pos.map(|p| p.as_vec3().to_array());
+                let play = mixer::RecordCommand::Play { level: self.level, feed, gain, source, pos, range, event: tag };
+                if tx.try_send(play).is_err() {
+                    log::warn!("the audio thread didn't take a sound");
+                }
+            }
         }
     }
 
@@ -807,9 +796,8 @@ impl Audio {
         source: Option<SoundSource>,
         pitch: f32,
     ) {
-        let volume = cue.volume_roll(self.rng.f32()).min(1.0);
-        let sound = Sound::Event(cue);
-        self.play_in(source.unwrap_or(sound.source()), sound, pos, volume, (pitch, pitch));
+        let volume = cue.volume_roll(self.rng.f32());
+        self.play_event_with(cue, pos, source, volume, pitch);
     }
 
     /// v1.0 second gap round R16: one of the event cues at a volume and
@@ -824,9 +812,8 @@ impl Audio {
         pitch: f32,
     ) {
         let sound = Sound::Event(cue);
-        let distance = sound.java_range() / sound.java_loudness().max(1.0);
         let source = source.unwrap_or(sound.source());
-        self.play_ranged(source, sound, pos, volume.min(1.0), (pitch, pitch), distance * volume.max(1.0));
+        self.play_ranged(source, sound, pos, Volume::Linear(volume), (pitch, pitch));
     }
 
     /// R16c: an event cue placed at `pos` but heard without falling off
@@ -835,8 +822,7 @@ impl Audio {
     pub fn play_event_unattenuated(&mut self, cue: voxelcraft::event_cues::Cue, pos: DVec3) {
         let pitch = cue.pitch().roll(self.rng.f32(), self.rng.f32());
         let sound = Sound::Event(cue);
-        let volume = cue.volume().min(1.0);
-        self.play_ranged(sound.source(), sound, Some(pos), volume, (pitch, pitch), 1.0e6);
+        self.play_ranged(sound.source(), sound, Some(pos), Volume::Unattenuated(cue.volume()), (pitch, pitch));
     }
 
     /// v1.0 second gap round R16: a uniform roll in `0..1` (Java's
@@ -1247,7 +1233,7 @@ fn ground_block(player: &Player, world: &World) -> Option<Block> {
 }
 
 /// Wind and cave ambience levels (0..1) at the listener, and whether
-/// something overhead shelters it.
+/// rain falls on a roof above it.
 fn ambience(eye: DVec3, world: &World) -> (f32, f32, bool) {
     // Inline types choose their ambient sounds explicitly, including
     // silence. Shelter still changes the sound of the rain.
@@ -1259,19 +1245,22 @@ fn ambience(eye: DVec3, world: &World) -> (f32, f32, bool) {
         return (0.0, 1.0, true);
     }
     let p = eye.floor().as_ivec3();
-    let covered = (1..=32).any(|dy| world.get_block(p + IVec3::Y * dy).is_some_and(|b| b.is_opaque()));
+    // ClientLevel.tickWeatherEffects uses MOTION_BLOCKING for rain above
+    // the camera. A glass roof leaves the wind and cave mix alone.
+    let rain_above = world.weather_surface(p.x, p.z).is_some_and(|h| h >= p.y);
     // Named Nether levels already have their biome loops. A named End
     // type can still have weather outside the End, so keep its shelter.
     if d.visuals().inline || d.skybox() != crate::world::terrain::Dimension::Overworld {
-        return (0.0, 0.0, covered);
+        return (0.0, 0.0, rain_above);
     }
+    let covered = (1..=32).any(|dy| world.get_block(p + IVec3::Y * dy).is_some_and(|b| b.is_opaque()));
     let surface = world.generator.column(p.x, p.z).height;
     let depth = (surface - p.y) as f32;
     let cave = if covered { ((depth - 4.0) / 12.0).clamp(0.0, 1.0) } else { 0.0 };
     let altitude = ((eye.y as f32 - world.generator.sea_level() as f32) / 80.0).clamp(0.0, 1.0);
     let shelter = if covered { 0.5 } else { 1.0 };
     let wind = (1.0 - cave) * (0.35 + 0.65 * altitude) * shelter;
-    (wind, cave, covered)
+    (wind, cave, rain_above)
 }
 
 /// v1.0 R17b: the sound Device option's requests to the audio thread.

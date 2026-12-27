@@ -571,6 +571,14 @@ impl World {
         StructureBlocks::encode(&self.structure_blocks.map)
     }
 
+    /// Only the snapshot changes. Keep pending pulses in the live order index.
+    pub(super) fn filtered_structure_blocks(&mut self, at: &dyn Fn(IVec3) -> bool) -> String {
+        let hidden = self.structure_blocks.map.hide(at);
+        let text = self.structure_blocks_to_string();
+        self.structure_blocks.map.reveal(hidden);
+        text
+    }
+
     pub fn load_structure_blocks(&mut self, text: &str) {
         self.load_structures_after(text, 0);
     }

@@ -97,10 +97,20 @@ them back when a chunk installs, before its block entities register.
 `Entities::sync_chunk_entities` then stores the unloaded chunks' entities
 as batches of the level file's entity keys, appended to the record, and
 brings a loading chunk's batches back. Saves (`World::save_records`) queue
-only the loaded chunks whose blocks changed and the state the level file
-held for chunks that aren't loaded; the level file, written by the I/O
-thread after those records, holds the loaded chunks' state and names them
-(`region_chunks`). Worlds without a region store (tests, benchmarks, LAN
+changed blocks, live fire delays and the state the level file held for
+chunks that are no longer loaded. A fire snapshot carries its save
+generation so it can survive an interrupted write of the level file.
+Before the I/O thread writes the level file, `World::save_region_state`
+matches its block entities and ticks to the ownership list in
+`region_chunks`. A read error can leave an unmodified, regenerated
+row in memory while the record still owns it. Such a row contributes
+neither coordinates nor generated state to the snapshot. A falling
+block passing through can still belong to the level file. Its motion
+stays paired with it until the destination row can take both.
+If an interruption leaves the same fall in both places, region
+recovery uses the entity UUID to prefer the newer record. See
+[interrupted saves](verification/2026-12-27-v1.15-audit.md#interrupted-reads-and-repeated-saves).
+Worlds without a region store (tests, benchmarks, LAN
 replicas) keep unloaded chunks in memory, as before.
 
 Chunk files (`chunks.bin`, before 1.0, and the blocks inside region
@@ -2268,6 +2278,16 @@ materials 14–17 are reserved for display entities. The command-only giant
 uses mob index 89, appended after Frostbite in `MobKind::ALL`. Custom dimension IDs
 are namespaced strings in saves. The built-in dimensions keep their names,
 folders and numeric codes.
+
+The [1.15 audit](verification/2026-12-27-v1.15-audit.md) appends four
+copper trumpet sounds at keys 2038–2041, in oxidation order. The
+previous 2,038 sound keys retain their meanings. New worlds use
+generation 13. The [terrain checks](../src/world/terrain/golden_v5.rs)
+keep the generation 12 baseline alongside the new mansion steps and
+heightmap placement rules. Regenerating an unedited row uses built-in
+heightmap and support tags in generation 13, even after a pack reload.
+See [save compatibility](saves.md) for
+unfinished bubble columns and first trips through End gateways.
 
 ## Assessment branch ID reservations
 

@@ -164,7 +164,7 @@ pub const KILL_RANGE: f64 = 8.0;
 pub const EFFECT_TICKS: u32 = 260;
 /// `updateAndAttackTarget`: 4 magic damage.
 pub const ATTACK_DAMAGE: f32 = 4.0;
-/// `getActiveRotation`'s degrees per tick.
+/// `getActiveRotation`'s radians per active tick.
 pub const ROTATION_SPEED: f32 = -0.0375;
 
 pub const fn owns(id: u16) -> bool {
@@ -250,7 +250,8 @@ pub struct Conduit {
 }
 
 impl Conduit {
-    /// `getActiveRotation(partial)`, in degrees.
+    /// `getActiveRotation(partial)`. Java uses this value as radians for
+    /// the active cage and as degrees for the inactive shell.
     pub fn active_rotation(&self, partial: f32) -> f32 {
         (self.rotation + partial) * ROTATION_SPEED
     }

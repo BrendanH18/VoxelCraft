@@ -13,7 +13,8 @@ use serde_json::Value;
 use voxelcraft::{
     agent::Agent,
     enchant::{self, Enchantment, Enchants},
-    entity::Entities,
+    entity::{Entities, PlayerSound},
+    event_cues::Cue,
     inventory::Stack,
     item::{ArmorMaterial, ArmorPiece, Item},
     rules::{GameMode, GameRules},
@@ -457,6 +458,13 @@ fn agent_environment_damage_is_typed_and_goes_through_armor() {
     let lost = MAX_HEALTH - a.vitals.health;
     assert!((lost - survival::armor_reduce(4.0, points, toughness)).abs() < 1e-5, "lava through armor: {lost}");
     assert!(a.inventory.armor.iter().flatten().all(|s| s.damage > 0), "lava wears the armor");
+    assert_eq!(
+        entities.take_player_sounds(),
+        [
+            (a.player.pos, PlayerSound::Hurt { player: a.session.id, effects: DamageEffects::Burning, lethal: false }),
+            (a.player.pos, PlayerSound::Event(Cue::GenericBurn))
+        ]
+    );
 
     world.set_block(IVec3::new(1, 150, 1), Block::AIR);
     world.set_block(IVec3::new(1, 149, 1), Block::MAGMA);
@@ -468,6 +476,8 @@ fn agent_environment_damage_is_typed_and_goes_through_armor() {
     }
     assert_eq!(a.vitals.death.as_deref(), Some(Cause::HOT_FLOOR.text));
     assert_eq!(a.vitals.killed_by(), Some(DamageType::HotFloor));
+    let own = PlayerSound::Hurt { player: a.session.id, effects: DamageEffects::Burning, lethal: true };
+    assert_eq!(entities.take_player_sounds(), [(a.player.pos, own)]);
 }
 
 /// v1.0 gap Track 8g: the `.player`, `.item` and `death.fell.*` variants

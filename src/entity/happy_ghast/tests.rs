@@ -215,6 +215,41 @@ fn riders_steer_at_javas_flying_speed_and_a_player_on_top_stops_it() {
     assert!(e.mobs[i].vel.length() < 1e-9, "stopInPlace");
 }
 
+/// Java 26.4.1 `HappyGhastLookControl.tick` subtracts `Mth.wrapDegrees90`,
+/// whose interval is [-45, 45). Both halfway cases turn the same way.
+#[test]
+fn a_still_happy_ghast_faces_the_nearest_quarter_turn() {
+    use crate::entity::mob::swim::wrap_degrees;
+    let world = Grid::flat(0);
+    let mut e = Entities::new(1);
+    let i = harnessed(&mut e, DVec3::new(0.5, 80.0, 0.5));
+    e.mobs[i].happy_ghast.as_mut().unwrap().still_timeout = MAX_STILL_TIMEOUT;
+    let c = ctx(vec![Target::new(PlayerId(3), e.mobs[i].pos + DVec3::Y * 4.0, false)]);
+    for (start, expected) in [(75., 90.), (-46., -90.), (-136., -180.), (44., 0.)] {
+        e.mobs[i].set_yrot(start);
+        run(&mut e, &world, &c, 1);
+        let m = &e.mobs[i];
+        assert!(wrap_degrees(m.yrot() - expected).abs() < 1e-4, "{start} became {}", m.yrot());
+        let head = (m.body_yaw + m.head_yaw).to_degrees() - 90.;
+        assert!(wrap_degrees(head - expected).abs() < 1e-4, "{start} left the head at {head}");
+    }
+    // A rider's input is suspended while someone is standing on top.
+    // `HappyGhastBodyRotationControl` also aligns the body in this case.
+    assert!(e.board_happy_ghast(i, PlayerId::HOST));
+    let rider = crate::player::Player::new(e.mobs[i].pos);
+    let mount = e.mobs[i].mount.as_mut().unwrap();
+    mount.input(MobKind::HappyGhast, &rider, Default::default(), None, None);
+    assert!(mount.controlled());
+    e.mobs[i].set_yrot(100.);
+    run(&mut e, &world, &c, 1);
+    let m = &e.mobs[i];
+    assert!(wrap_degrees(m.yrot() - 90.).abs() < 1e-4);
+    assert!((m.yaw - m.body_yaw).abs() < 1e-5 && m.head_yaw.abs() < 1e-5);
+    for halfway in [-135., -45., 45., 135.] {
+        assert_eq!(wrap_degrees_90(halfway), -45.);
+    }
+}
+
 #[test]
 fn healing_and_home_follow_the_harness() {
     let world = Grid::flat(0);
@@ -332,6 +367,9 @@ fn waterlogged_dried_ghasts_hydrate_and_hatch_a_ghastling_facing_their_way() {
     assert_eq!(g.kind, MobKind::HappyGhast);
     assert!(g.baby && g.persistent);
     assert_eq!(g.pos, DVec3::new(12.5, 145.0, 12.5));
+    // DriedGhastBlock.spawnGhastling plays just the spawn cue at the baby's feet.
+    assert_eq!(w.take_cue_sounds(), [(g.pos, crate::event_cues::Cue::GhastlingSpawn)]);
+    assert!(e.pending_sounds.is_empty(), "no second call from the entity");
     // `Direction.getYRot(WEST)` is 90°: facing -X.
     assert!((g.yaw.cos() + 1.0).abs() < 1e-5, "{}", g.yaw);
     // Lower levels step up one at a time.
@@ -343,6 +381,7 @@ fn waterlogged_dried_ghasts_hydrate_and_hatch_a_ghastling_facing_their_way() {
     w.tick_redstone();
     w.tick_redstone();
     assert_eq!(w.get_block(P).and_then(dried_ghast::decode).map(|s| s.hydration), Some(2));
+    assert_eq!(w.take_cue_sounds(), [(P.as_dvec3() + DVec3::splat(0.5), crate::event_cues::Cue::DriedGhastTransition)]);
     // Out of water it dries a level per tick.
     let dry = dried_ghast::block(dried_ghast::State {
         hydration: 2,
@@ -356,6 +395,7 @@ fn waterlogged_dried_ghasts_hydrate_and_hatch_a_ghastling_facing_their_way() {
     w.tick_redstone();
     w.tick_redstone();
     assert_eq!(w.get_block(q).and_then(dried_ghast::decode).map(|s| s.hydration), Some(1));
+    assert!(w.take_cue_sounds().is_empty(), "drying is silent");
 }
 
 /// v1.2 Track 2c: `HappyGhast.registerGoals` (Java 26.3) on the shared
@@ -432,6 +472,30 @@ fn tempt_goal_follows_a_snowball_waits_close_and_calms_down() {
         m.happy_ghast_think(0.05, &world, &c, &mut rng);
     }
     assert!(m.happy_ghast.as_ref().unwrap().running(Goal::Tempt));
+}
+
+/// `Ghast.RandomFloatAroundGoal` returns a suitable target immediately.
+/// Only the fallback can be reflected, and only over a nonempty column.
+#[test]
+fn a_floating_ghast_checks_the_full_height_only_for_its_fallback() {
+    let target = |w: &Grid| {
+        let mut m = Mob::new(MobKind::HappyGhast, DVec3::new(0., 120., 0.), 0.);
+        m.happy_ghast_float(w, &mut Rng::new(4));
+        m.move_ctl.wanted.unwrap().floor().as_ivec3()
+    };
+    // Seed 4's first try and 64th (final) try both go up.
+    let first = IVec3::new(-3, 132, 11);
+    let last = IVec3::new(-2, 127, -5);
+    let mut w = Grid::flat(48);
+    assert_eq!(target(&w), last.with_y(112), "reflected above the open plain");
+    assert_eq!(target(&Grid::flat(-64)), last, "no reflection above the void");
+    let roof = last.with_y(211);
+    w.set(roof, Block::LEAVES.with_water(true));
+    assert_eq!(target(&w), last, "the roof is more than 64 above the target");
+    w.set(roof, crate::world::overworld_blocks::snow_layer(8));
+    assert_eq!(target(&w), last.with_y(112), "thick snow is not in the tag");
+    w.set(first - IVec3::X, Block::STONE);
+    assert_eq!(target(&w), first, "a suitable first target isn't reflected");
 }
 
 /// `HappyGhastFloatGoal`: in water deeper than its jump threshold it jumps

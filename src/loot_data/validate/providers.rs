@@ -9,12 +9,6 @@ use crate::loot_data::number::{Float, FloatRange, Int, IntRange, Score};
 use crate::loot_data::slot::{SlotHolder, SlotSource};
 
 impl Validator<'_> {
-    fn environment(&mut self, path: &str, attribute: &str) {
-        if !matches!(attribute, "minecraft:gameplay/sky_light_level" | "minecraft:gameplay/fast_lava") {
-            self.require(path, ORIGIN);
-        }
-    }
-
     fn aggregate<T: Member>(&mut self, path: &str, inputs: &HolderSet<T>, check: fn(&mut Self, &str, &T)) {
         let at = format!("{path}.inputs");
         let list = self.members(&at, inputs);
@@ -52,7 +46,6 @@ impl Validator<'_> {
         match value {
             Int::Constant(_) => {}
             Int::Reference(id) => self.reference(path, Int::REGISTRY, id, Int::lookup(self.registries, id), Self::int),
-            Int::Environment(id) => self.environment(path, id),
             Int::Abs(input) | Int::Negate(input) => self.int(&format!("{path}.input"), input),
             Int::FromFloat(input) => self.float(&format!("{path}.input"), input),
             Int::Binomial(n, p) => {
@@ -91,7 +84,11 @@ impl Validator<'_> {
             Float::Reference(id) => {
                 self.reference(path, Float::REGISTRY, id, Float::lookup(self.registries, id), Self::float)
             }
-            Float::Environment(id) => self.environment(path, id),
+            Float::Environment(attribute) => {
+                if attribute.positional() {
+                    self.require(path, ORIGIN);
+                }
+            }
             Float::EnchantmentLevel(_) => self.require(path, ENCHANTMENT_LEVEL),
             Float::FromInt(input) => self.int(&format!("{path}.input"), input),
             Float::Abs(input)
@@ -204,6 +201,11 @@ impl Validator<'_> {
             Kind::SetCount(n, _) => self.int(&format!("{path}.count"), n),
             Kind::EnchantedCountIncrease(_, n, _) => self.float(&format!("{path}.count"), n),
             Kind::SetDamage(n, _) => self.float(&format!("{path}.damage"), n),
+            Kind::SetAttributes(modifiers, _) => {
+                for (i, modifier) in modifiers.iter().enumerate() {
+                    self.float(&format!("{path}.modifiers[{i}].amount"), &modifier.amount);
+                }
+            }
             Kind::EnchantWithLevels(n, _) => self.int(&format!("{path}.levels"), n),
             Kind::SetOminousBottleAmplifier(n) => self.int(&format!("{path}.amplifier"), n),
             Kind::LimitCount(limit) => self.bounds(&format!("{path}.limit"), &limit.0, &limit.1, Self::int),

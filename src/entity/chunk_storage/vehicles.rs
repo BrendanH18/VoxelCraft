@@ -99,6 +99,7 @@ impl Entities {
         }
         self.tell_mods(false);
         self.capture_mob_references();
+        self.capture_boat_holders(None);
         let mut parked = ChunkEntities {
             mobs: self.mobs.extract_if(.., |m| tree.contains(&(MOB_VEHICLE | m.uid))).collect(),
             minecarts: self.minecarts.extract_if(.., |c| tree.contains(&c.id)).collect(),

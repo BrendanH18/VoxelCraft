@@ -34,6 +34,20 @@ mod tests {
     }
 
     #[test]
+    fn bulb_windows_shade_towards_the_corners() {
+        for stage in Stage::ALL {
+            for state in 0..4 {
+                let layer = t::layer(stage, t::BULB + state);
+                let centre = pixel(layer, 7, 7);
+                for (x, y) in [(4, 4), (4, 11), (11, 4), (11, 11)] {
+                    let corner = pixel(layer, x, y);
+                    assert!((0..3).all(|c| corner[c] < centre[c]), "{stage:?} state {state} at ({x}, {y})");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_copper_layer_is_drawn_and_the_stages_differ() {
         for stage in Stage::ALL {
             for kind in 0..t::PER_STAGE {

@@ -1,40 +1,64 @@
-//! Java 26.3 `ServerLevel.tickChunk/tickPrecipitation` snow accumulation.
-use super::{World, block::Block, overworld_blocks as snow};
+//! Weather heights and Java's `ServerLevel.tickChunk/tickPrecipitation` snow accumulation.
+use super::{
+    World,
+    block::Block,
+    chunk::{CHUNK_SIZE, chunk_of, local_of},
+    column_of,
+    heightmap::Heightmap,
+    overworld_blocks as snow,
+};
+use crate::mesh::NO_HEIGHT;
 use glam::{IVec2, IVec3};
-
-/// `Heightmap.Types.MOTION_BLOCKING`: [`blocks_motion`], or any fluid.
-pub(crate) fn motion_blocking(b: Block) -> bool {
-    b.holds_water() || b.is_lava() || blocks_motion(b)
-}
-
-/// 26.3 uses an explicit block tag (`#blocks_motion_in_heightmap`), not
-/// collision or light opacity. Resolve the reference names once and use
-/// bounded state lookups on sampled columns.
-pub(crate) fn blocks_motion(b: Block) -> bool {
-    static STATES: std::sync::OnceLock<Box<[bool; super::block::STATE_CAPACITY]>> = std::sync::OnceLock::new();
-    let states = STATES.get_or_init(|| {
-        crate::mods::content::seal();
-        let data: serde_json::Value =
-            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/lightning_weather.min.json")))
-                .expect("pinned weather tags");
-        let names: rustc_hash::FxHashSet<&str> = data["motion_blocking"]
-            .as_array()
-            .expect("motion tag")
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .collect();
-        (0..super::block::STATE_CAPACITY)
-            .map(|i| names.contains(crate::content::mining::reference_name(Block(i as u16).base())))
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
-            .try_into()
-            .unwrap()
-    });
-    states.get(usize::from(b.0)).copied().unwrap_or(false)
-}
+use std::sync::Mutex;
 
 /// The most collision slices queued between two [`World::take_block_pushes`].
 pub const MAX_BLOCK_PUSHES: usize = 4096;
+
+/// Sheets and splashes sample the same columns every frame. Allocate the
+/// 2 KiB table on first use and scan only the requested (x, z) on a miss.
+/// Both sentinels are outside the build limits, even in custom dimensions.
+#[derive(Default)]
+pub(super) struct WeatherHeights(Mutex<Option<Box<CachedHeights>>>);
+
+struct CachedHeights {
+    tags: u64,
+    heights: [i16; CHUNK_SIZE * CHUNK_SIZE],
+}
+
+const UNKNOWN: i16 = i16::MAX;
+
+impl WeatherHeights {
+    fn get(&self, i: usize, scan: impl FnOnce() -> Option<i32>) -> Option<i32> {
+        let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let tags = crate::datapack::generation();
+        let table =
+            cache.get_or_insert_with(|| Box::new(CachedHeights { tags, heights: [UNKNOWN; CHUNK_SIZE * CHUNK_SIZE] }));
+        if table.tags != tags {
+            table.heights.fill(UNKNOWN);
+            table.tags = tags;
+        }
+        let height = &mut table.heights[i];
+        if *height == UNKNOWN {
+            *height = scan().map_or(NO_HEIGHT, |y| y as i16);
+        }
+        (*height != NO_HEIGHT).then_some(i32::from(*height))
+    }
+
+    /// A new top is known immediately. Only removing the current top
+    /// requires another scan, deferred until the next query.
+    pub(super) fn update(&mut self, i: usize, y: i32, block: Block) {
+        let Some(table) = self.0.get_mut().unwrap_or_else(|e| e.into_inner()) else { return };
+        let height = &mut table.heights[i];
+        if y < i32::from(*height) {
+            return; // Also skips entries never queried (UNKNOWN).
+        }
+        if Heightmap::MotionBlocking.includes(block) {
+            *height = y as i16;
+        } else if y == i32::from(*height) {
+            *height = UNKNOWN;
+        }
+    }
+}
 
 impl World {
     /// Loaded block-ticking Java chunk columns, once each despite overlapping players.
@@ -75,12 +99,16 @@ impl World {
         chunks
     }
 
-    /// MOTION_BLOCKING for the sampled weather column; bounded by the build
-    /// height, and only queried after a rare weather roll succeeds.
+    /// Highest MOTION_BLOCKING block (including fluids) in a fully loaded
+    /// column, or `None` when empty or incomplete. Java's getHeight adds one.
     pub fn weather_surface(&self, x: i32, z: i32) -> Option<i32> {
-        let top = self.world_surface_height(x, z)?;
-        (self.min_y()..=top).rev().find(|&y| self.get_block(IVec3::new(x, y, z)).is_some_and(motion_blocking))
+        let p = IVec3::new(x, 0, z);
+        let col = self.columns.get(&column_of(chunk_of(p))).filter(|col| col.loaded == self.column_chunks())?;
+        let l = local_of(p);
+        let i = l.x as usize + l.z as usize * CHUNK_SIZE;
+        col.weather.get(i, || self.top_matching(x, z, |b| Heightmap::MotionBlocking.includes(b)))
     }
+
     /// One attempt per random tick at 1/48 odds per Java 16×16 chunk.
     pub fn tick_precipitation(&mut self, random_tick_speed: u32) {
         if !self.raining || !self.generator.dimension.can_have_weather() || self.rules.max_snow_accumulation_height == 0
@@ -187,6 +215,112 @@ mod tests {
         w.set_block(IVec3::new(8, 140, 8), Block::STONE);
         w
     }
+
+    #[test]
+    fn repeated_weather_queries_skip_scans_even_when_the_column_is_empty() {
+        let mut heights = WeatherHeights::default();
+        assert_eq!(heights.get(0, || None), None);
+        assert_eq!(heights.get(1, || Some(-32)), Some(-32));
+        heights.update(1, -33, Block::GLASS);
+        assert_eq!(heights.get(1, || panic!("edit below the surface")), Some(-32));
+        heights.update(1, -32, Block::AIR);
+        assert_eq!(heights.get(1, || Some(-33)), Some(-33));
+        assert_eq!(heights.get(0, || panic!("neighbouring edit")), None);
+        heights.update(0, -64, Block::GLASS);
+        heights.update(0, 319, Block::TORCH);
+        assert_eq!(heights.get(0, || panic!("new top already known")), Some(-64));
+    }
+
+    #[test]
+    fn rain_stops_at_the_motion_surface_and_uses_its_snow_line() {
+        use crate::simulation::weather::{Weather, rain_at};
+        use crate::world::redstone_order::flags::STRICT;
+        let mut w = world();
+        w.columns.get_mut(&IVec2::ZERO).unwrap().snow.as_mut().unwrap().fill(160);
+        let mut weather = Weather::new(7);
+        weather.set(true, true);
+        let p = IVec3::new(8, 141, 8);
+        let empty = IVec3::new(9, w.min_y(), 8);
+        assert!(w.rains_on(empty));
+        assert!(!w.rains_on(empty - IVec3::Y));
+        let roof = p.with_y(159);
+        assert!(w.rains_on(p));
+        assert!(w.edit_exact_flags(roof, Block::GLASS, STRICT));
+        assert_eq!(w.surface_height(p.x, p.z), Some(140));
+        assert!(w.sky_exposed(p));
+        assert!(!w.rains_on(p) && !w.rains_on(roof));
+        assert!(w.rains_on(roof + IVec3::Y));
+        assert_eq!(rain_at(&w, &weather, p.as_dvec3()), 1.0, "rain on the roof is audible");
+        let cold = roof + IVec3::Y;
+        assert!(w.edit_exact_flags(cold, Block::GLASS, STRICT));
+        assert!(!w.rains_on(cold + IVec3::Y), "snow on a high glass roof");
+        assert_eq!(rain_at(&w, &weather, p.as_dvec3()), 0.0);
+        assert!(w.edit_exact_flags(cold, Block::AIR, STRICT));
+        assert!(w.rains_on(cold));
+
+        for (block, stops_rain) in [
+            (Block::LEAVES, true),
+            (Block::LIGHT, false),
+            (Block::LIGHT.with_water(true), true),
+            (Block::WATER, true),
+            (Block::TORCH, false),
+            (Block::AIR, false),
+        ] {
+            assert!(w.edit_exact_flags(roof, block, STRICT));
+            let expected = if stops_rain { 159 } else { 140 };
+            assert_eq!(w.weather_surface(p.x, p.z), Some(expected), "{block:?}");
+            assert_eq!(w.rains_on(p), !stops_rain, "{block:?}");
+        }
+    }
+
+    #[test]
+    fn weather_heights_follow_edits_at_seams_and_replaced_chunks() {
+        use crate::world::chunk::index;
+        let mut w = World::new_remote(Arc::new(Generator::new(7)), 2);
+        let left = IVec2::new(-1, 0);
+        for c in [left, IVec2::ZERO] {
+            w.load_test_column(c, -33);
+        }
+        let row = IVec3::new(-1, 2, 0);
+        let i = index(31, 0, 31) as u16;
+        assert_eq!(w.weather_surface(-1, 31), Some(-33));
+        w.receive_edits(row, &[(i, Block::GLASS)]);
+        assert_eq!(w.weather_surface(-1, 31), Some(64));
+        assert_eq!(w.weather_surface(0, 31), Some(-33));
+        assert_eq!(w.weather_surface(-1, 32), None);
+        w.receive_chunk(row, Arc::new(ChunkData::Uniform(Block::AIR)));
+        assert_eq!(w.weather_surface(-1, 31), Some(-33));
+        w.remove_chunk(row);
+        assert_eq!(w.weather_surface(-1, 31), None, "incomplete column");
+        w.receive_chunk(row, Arc::new(ChunkData::Uniform(Block::LEAVES)));
+        assert_eq!(w.weather_surface(-1, 31), Some(95));
+        assert_eq!(w.weather_surface(0, 31), Some(-33));
+    }
+
+    #[test]
+    fn weatherless_levels_stay_dry_even_with_a_warm_snow_line() {
+        use crate::simulation::weather::{Weather, rain_at};
+        use crate::world::custom_dimension::Visuals;
+        use crate::world::terrain::Dimension;
+        let mut weather = Weather::new(7);
+        weather.set(true, true);
+        let ceiling = Visuals::test_level(serde_json::json!({"has_ceiling":true}));
+        for d in [Dimension::Nether, Dimension::End, ceiling] {
+            let mut w = World::new_headless(Arc::new(Generator::for_dimension(7, d)), Default::default(), 2);
+            w.load_test_column(IVec2::ZERO, 64);
+            w.columns.get_mut(&IVec2::ZERO).unwrap().snow = Some(Box::new([160; CHUNK_SIZE * CHUNK_SIZE]));
+            w.raining = true;
+            let p = IVec3::new(8, 65, 8);
+            assert!(!w.rains_on(p));
+            assert_eq!(rain_at(&w, &weather, p.as_dvec3()), 0.0);
+            // Other consumers still need a live height in dimensions
+            // without weather, even when they have no skylight layer.
+            assert_eq!(w.weather_surface(8, 8), Some(64));
+            assert!(w.set_block(p, Block::GLASS));
+            assert_eq!(w.weather_surface(8, 8), Some(65));
+        }
+    }
+
     #[test]
     fn snowfall_obeys_default_zero_and_eight_and_persists_as_existing_states() {
         let mut w = world();

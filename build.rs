@@ -2,6 +2,7 @@
 fn main() {
     embed_assets();
     embed_mining_tags();
+    embed_block_properties();
     embed_recipe_book();
     embed_tagged_recipes();
     embed_minified_json();
@@ -28,6 +29,61 @@ fn main() {
             .compile()
             .expect("compile Windows icon and version resources");
     }
+}
+
+/// Bake just the palette and note assignments into the game. Grouping by
+/// rule keeps block ids together and avoids parsing JSON during play.
+fn embed_block_properties() {
+    use std::{collections::BTreeMap, fs, path::PathBuf};
+    const PATH: &str = "tests/fixtures/java/26.4.1/block_properties.json";
+    println!("cargo:rerun-if-changed={PATH}");
+    let fixture: serde_json::Value = serde_json::from_str(&fs::read_to_string(PATH).expect("read block properties"))
+        .expect("parse block properties");
+    let above = fixture["works_above_note_block"].as_array().unwrap();
+    let mut voices = BTreeMap::<&str, Vec<&str>>::new();
+    let mut colors = BTreeMap::<String, Vec<&str>>::new();
+    for group in fixture["groups"].as_array().unwrap() {
+        let blocks = || group["blocks"].as_array().unwrap().iter().map(|b| b.as_str().unwrap());
+        let voice = group["instrument"].as_str().unwrap();
+        if voice != "harp" && !above.contains(&group["instrument"]) {
+            voices.entry(voice).or_default().extend(blocks());
+        }
+        let states = group["states"].as_object().unwrap();
+        let first = states.values().next().unwrap()[0].as_u64().unwrap();
+        // Light also has a level property, which never affects its colour.
+        let color = |key: &str| {
+            let mut cases = states.iter().filter(|(k, _)| k.split(',').any(|s| s == key));
+            let c = cases.next().expect("map colour property").1[0].as_u64().unwrap();
+            assert!(cases.all(|(_, row)| row[0] == c));
+            c
+        };
+        let rule = if states.values().all(|row| row[0] == first) {
+            format!("Fixed({first})")
+        } else if states.contains_key("axis=y") {
+            assert_eq!(color("axis=x"), color("axis=z"));
+            format!("Axis({}, {})", color("axis=y"), color("axis=x"))
+        } else if states.contains_key("part=head") {
+            format!("Bed({}, {})", color("part=foot"), color("part=head"))
+        } else if states.contains_key("age=0") {
+            let ages = std::array::from_fn::<_, 8, _>(|i| color(&format!("age={i}")));
+            format!("Crop({ages:?})")
+        } else {
+            format!("Waterlogged({}, {})", color("waterlogged=false"), color("waterlogged=true"))
+        };
+        colors.entry(rule).or_default().extend(blocks());
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let mut names = String::new();
+    for (voice, blocks) in voices {
+        names.push_str(&format!("{voice} {}\n", blocks.join(" ")));
+    }
+    fs::write(out.join("note_instruments.txt"), names).expect("write note instruments");
+    let mut rules = String::from("&[\n");
+    for (rule, blocks) in colors {
+        rules.push_str(&format!("    (Rule::{rule}, {:?}),\n", blocks.join(" ")));
+    }
+    rules.push_str("]\n");
+    fs::write(out.join("map_colors.rs"), rules).expect("write map colours");
 }
 
 /// Emit static reference names at build time; gameplay never parses fixture JSON.
@@ -115,9 +171,10 @@ fn embed_assets() {
         let full = root.join(path);
         assert!(full.is_file(), "asset {key}: missing resource {path}");
         println!("cargo:rerun-if-changed={path}");
+        // A restored Cargo target directory can come from a different
+        // checkout path. Resolve the root when rustc reads the catalogue.
         generated.push_str(&format!(
-            "EmbeddedResource {{ key: {key:?}, bytes: include_bytes!({:?}) }},\n",
-            full.to_str().expect("UTF-8 asset path")
+            "EmbeddedResource {{ key: {key:?}, bytes: include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/\", {path:?})) }},\n"
         ));
     }
     generated.push_str("];\n");

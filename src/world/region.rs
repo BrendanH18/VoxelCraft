@@ -76,6 +76,23 @@ const OPEN_FILES: usize = 64;
 /// One `key=value` list: a block entity system's text or an entity batch.
 pub type Props = Vec<(String, String)>;
 
+/// The chunk's own save generation and its deliberately idle fires. The
+/// region header dates the newest write to *any* chunk in the file.
+pub(super) const FIRE_STATE: &str = "fire_state";
+
+fn fire_header(text: &str) -> Option<(u64, &str)> {
+    let (generation, cells) = text.split_once('|')?;
+    Some((generation.parse().ok()?, cells))
+}
+
+pub(super) fn fire_state(props: &Props) -> Option<(u64, &str)> {
+    props
+        .iter()
+        .filter(|(key, _)| key == FIRE_STATE)
+        .filter_map(|(_, text)| fire_header(text))
+        .max_by_key(|&(generation, _)| generation)
+}
+
 /// Everything a chunk keeps on disk.
 #[derive(Clone, Default)]
 pub struct ChunkRecord {
@@ -83,8 +100,8 @@ pub struct ChunkRecord {
     pub blocks: Option<Arc<ChunkData>>,
     /// v1.13 Track 1: the names of its cells without a placeholder.
     pub unnamed: Unnamed,
-    /// Its block entities, as the level file's keys hold them (one entry
-    /// per system with anything in this chunk).
+    /// Its block entities and optional chunk properties, including the
+    /// generation and idle cells for `fires`.
     pub state: Props,
     /// Scheduled fluid ticks: water, lava and bubble-column cells.
     pub water: Vec<IVec3>,
@@ -131,6 +148,32 @@ impl StateParts {
     }
 }
 
+/// A loaded chunk can save just its blocks and fires. Conversely, when
+/// moving the level file's state to an unloaded chunk, its own fire data
+/// may already be as recent as the level file, or newer.
+#[derive(Clone, Default)]
+pub enum FirePatch {
+    /// Replace fires with the other state on eviction.
+    #[default]
+    WithState,
+    /// Refresh only the fire property and timers on a loaded save.
+    Save { markers: String, ticks: Vec<(IVec3, u32)> },
+    /// Preserve any snapshot at least as recent as this level generation.
+    FromLevel(u64),
+}
+
+impl FirePatch {
+    fn carried_markers(level: u64, save: u64, previous: Option<(u64, &str)>) -> Option<String> {
+        let (generation, cells) = previous?;
+        (generation >= level).then(|| format!("{}|{cells}", generation.max(save)))
+    }
+
+    fn carry(level: u64, save: u64, previous: Option<(u64, &str)>, ticks: &[(IVec3, u32)]) -> Option<Self> {
+        let markers = Self::carried_markers(level, save, previous)?;
+        Some(Self::Save { markers, ticks: ticks.to_vec() })
+    }
+}
+
 /// A change to one chunk's record. Fields left `None` keep what the record
 /// has; `append` adds entity batches after the (kept or replaced) ones.
 /// `generation` is the level file save the change belongs to (see
@@ -141,6 +184,7 @@ pub struct Patch {
     /// v1.13 Track 1: belongs to `blocks`, and is only read with it.
     pub unnamed: Unnamed,
     pub state: Option<StateParts>,
+    pub fire: FirePatch,
     pub entities: Option<Vec<Props>>,
     pub append: Vec<Props>,
     pub generation: u64,
@@ -154,6 +198,7 @@ impl Patch {
             blocks: Some(blocks),
             unnamed,
             state: Some(StateParts { state, water, lava, bubbles, fires }),
+            fire: FirePatch::WithState,
             entities: Some(entities),
             append: Vec::new(),
             generation: 0,
@@ -166,11 +211,44 @@ impl Patch {
     }
 
     /// `later` applied after this one.
-    fn then(&mut self, later: Patch) {
+    fn then(&mut self, mut later: Patch) {
         self.generation = self.generation.max(later.generation);
         if later.blocks.is_some() {
             self.blocks = later.blocks;
             self.unnamed = later.unnamed;
+        }
+        // A queued fire snapshot has the same precedence as one the
+        // writer already put on disk. Resolve it before replacing state.
+        if let FirePatch::FromLevel(level) = later.fire {
+            let carried = match (&self.fire, &mut self.state) {
+                (FirePatch::Save { markers, ticks }, _) => {
+                    FirePatch::carry(level, later.generation, fire_header(markers), ticks)
+                }
+                (FirePatch::WithState, Some(s)) => {
+                    FirePatch::carry(level, later.generation, fire_state(&s.state), &s.fires)
+                }
+                (FirePatch::FromLevel(_), Some(earlier)) => {
+                    // Both transfers use the same level generation, so a current
+                    // disk schedule wins both. Merge only their fallbacks here.
+                    let previous = fire_state(&earlier.state);
+                    if let Some(markers) = FirePatch::carried_markers(level, later.generation, previous) {
+                        let ticks = std::mem::take(&mut earlier.fires);
+                        let fallback = later.state.as_mut().unwrap_or(earlier);
+                        fallback.state.retain(|(key, _)| key != FIRE_STATE);
+                        fallback.state.push((FIRE_STATE.into(), markers));
+                        fallback.fires = ticks;
+                    }
+                    Some(later.fire)
+                }
+                (_, None) => Some(later.fire),
+            };
+            if let Some(fire) = carried {
+                self.fire = fire;
+            } else if later.state.is_some() {
+                self.fire = FirePatch::WithState;
+            }
+        } else if later.state.is_some() || matches!(later.fire, FirePatch::Save { .. }) {
+            self.fire = later.fire;
         }
         if later.state.is_some() {
             self.state = later.state;
@@ -188,12 +266,25 @@ impl Patch {
             record.blocks = blocks.clone();
             record.unnamed = self.unnamed.clone();
         }
+        let carried = match self.fire {
+            FirePatch::FromLevel(level) => {
+                FirePatch::carry(level, self.generation, fire_state(&record.state), &record.fires)
+            }
+            _ => None,
+        };
         if let Some(s) = &self.state {
             record.state = s.state.clone();
             record.water = s.water.clone();
             record.lava = s.lava.clone();
             record.bubbles = s.bubbles.clone();
             record.fires = s.fires.clone();
+        }
+        if let FirePatch::Save { markers, ticks } = carried.as_ref().unwrap_or(&self.fire) {
+            record.state.retain(|(key, _)| key != FIRE_STATE);
+            if !markers.is_empty() {
+                record.state.push((FIRE_STATE.into(), markers.clone()));
+            }
+            record.fires = ticks.clone();
         }
         if let Some(e) = &self.entities {
             record.entities = e.clone();
@@ -584,7 +675,9 @@ impl RegionFile {
         let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
         self.file.seek(SeekFrom::Start(u64::from(off) * SECTOR))?;
         let mut frame = vec![0u8; size as usize];
-        self.file.read_exact(&mut frame).map_err(|_| bad("it is cut off"))?;
+        // Only a short read is evidence of truncation. Keep other I/O
+        // errors distinct so a reader won't discard a healthy slot.
+        self.file.read_exact(&mut frame)?;
         if frame.len() < 16 || &frame[..4] != RECORD_MAGIC {
             return Err(bad("a chunk record is malformed"));
         }
@@ -845,7 +938,9 @@ impl RegionStore {
             }
             if let Some((reason, saved, kept)) = hurt {
                 let kept_as = if writable { keep_damaged(&dir, region) } else { None };
-                files.kept.insert(region);
+                if kept_as.is_some() {
+                    files.kept.insert(region);
+                }
                 damage.push(RegionDamage { file: file_name(region), reason, saved, kept, kept_as });
             }
             if files.open.len() < OPEN_FILES {
@@ -927,12 +1022,25 @@ impl RegionStore {
     /// since the last call, if any.
     pub fn flush(&self) -> io::Result<()> {
         let mut q = lock(&self.shared.queue);
+        // A background Overworld save can flush with no new records or
+        // level callback. Retry previously reported failures once, without
+        // letting a persistent error spin the writer.
+        if !q.busy && q.errors.is_empty() && q.pending.is_empty() && !q.failed.is_empty() {
+            q.pending = std::mem::take(&mut q.failed);
+        }
         self.shared.work.notify_one();
         while !q.pending.is_empty() || !q.writing.is_empty() || !q.after.is_empty() || q.busy {
             q = self.shared.done.wait(q).unwrap_or_else(|e| e.into_inner());
         }
         let errors = std::mem::take(&mut q.errors);
-        if errors.is_empty() { Ok(()) } else { Err(io::Error::other(errors.join("; "))) }
+        if !errors.is_empty() {
+            Err(io::Error::other(errors.join("; ")))
+        } else if !q.failed.is_empty() {
+            // Another reader may have already drained the messages.
+            Err(io::Error::other("some chunk records are still unwritten"))
+        } else {
+            Ok(())
+        }
     }
 
     /// The newest level file save generation any region file held a record
@@ -1071,11 +1179,8 @@ impl Files {
 
     fn get(&mut self, dir: &Path, region: IVec2, create: bool) -> io::Result<Option<Arc<Mutex<RegionFile>>>> {
         if self.broken.contains(&region) {
-            return if create {
-                Err(io::Error::other("the file couldn't be read and is kept unchanged"))
-            } else {
-                Ok(None)
-            };
+            // Only a missing file can provide an empty base for a patch.
+            return Err(io::Error::other("the file couldn't be read and is kept unchanged"));
         }
         if !self.open.contains_key(&region) {
             // A pack's namespace or any prefix below it may have changed
@@ -1087,8 +1192,9 @@ impl Files {
             let Some((file, damage)) = RegionFile::open(&dir.join(file_name(region)), create)? else {
                 return Ok(None);
             };
-            if damage.is_some() && self.writable && self.kept.insert(region) {
-                keep_damaged(dir, region);
+            if damage.is_some() && self.writable && !self.kept.contains(&region) && keep_damaged(dir, region).is_some()
+            {
+                self.kept.insert(region);
             }
             // A file whose table can't be written yet stays open (over the
             // limit if need be), so the next level file still waits for it.
@@ -1122,6 +1228,12 @@ impl RegionReader {
     /// read as none, so the chunk regenerates, as Java's `ChunkMap` does
     /// with a chunk it fails to read.
     pub fn read(&self, pos: IVec3) -> Option<ChunkRecord> {
+        self.read_for_load(pos).ok().flatten()
+    }
+
+    /// A missing record is safe to replace, an unreadable one is not.
+    /// Damage that was successfully backed up and cleared counts as missing.
+    pub(crate) fn read_for_load(&self, pos: IVec3) -> io::Result<Option<ChunkRecord>> {
         let shared = &*self.0;
         let region = region_of(pos);
         let slot = slot_of(pos);
@@ -1130,7 +1242,7 @@ impl RegionReader {
             if patch.is_total() {
                 let mut record = ChunkRecord::default();
                 patch.apply(&mut record);
-                return (!record.is_empty()).then_some(record);
+                return Ok((!record.is_empty()).then_some(record));
             }
 
             let mut record = ChunkRecord::default();
@@ -1141,12 +1253,19 @@ impl RegionReader {
                     drop(files);
                 }
                 Err(e) => {
-                    log::error!("failed to open the region of chunk {pos}: {e}");
                     patch = queued_patch(shared, pos);
-                    lock(&shared.queue)
-                        .notices
-                        .push(format!("A region file couldn't be read ({e}); its chunks regenerate."));
+                    // Damage known at open was already reported for the
+                    // whole file. Don't repeat the warning for each chunk.
+                    if !files.broken.contains(&region) {
+                        log::error!("failed to open the region of chunk {pos}: {e}");
+                        lock(&shared.queue)
+                            .notices
+                            .push(format!("A region file couldn't be read ({e}); its chunks regenerate."));
+                    }
                     drop(files);
+                    if !patch.is_total() {
+                        return Err(e);
+                    }
                 }
                 Ok(Some(region_file)) => {
                     drop(files);
@@ -1164,7 +1283,9 @@ impl RegionReader {
                                     if e.kind() == io::ErrorKind::InvalidData
                                         || e.kind() == io::ErrorKind::UnexpectedEof =>
                                 {
-                                    damaged(shared, &mut file, region, pos, &e.to_string());
+                                    if !damaged(shared, &mut file, region, pos, &e.to_string()) {
+                                        return Err(e);
+                                    }
                                     None
                                 }
                                 Err(e) => {
@@ -1172,7 +1293,8 @@ impl RegionReader {
                                     lock(&shared.queue)
                                         .notices
                                         .push(format!("A saved chunk couldn't be read ({e}); it regenerates."));
-                                    None
+                                    // A queued partial patch isn't a complete record.
+                                    return Err(e);
                                 }
                             }
                         }
@@ -1186,16 +1308,18 @@ impl RegionReader {
                                 if file.revisions[slot] != revision {
                                     continue;
                                 }
-                                damaged(shared, &mut file, region, pos, why);
+                                if !damaged(shared, &mut file, region, pos, why) {
+                                    return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+                                }
                             }
                         }
                     }
                     patch.apply(&mut record);
-                    return (!record.is_empty()).then_some(record);
+                    return Ok((!record.is_empty()).then_some(record));
                 }
             }
             patch.apply(&mut record);
-            return (!record.is_empty()).then_some(record);
+            return Ok((!record.is_empty()).then_some(record));
         }
     }
 }
@@ -1213,13 +1337,28 @@ fn queued_patch(shared: &Shared, pos: IVec3) -> Patch {
 /// A record that doesn't read: Java's "Failed to read chunk". The region
 /// file is copied aside once, the entry is dropped so the chunk can be
 /// written again, and the player is told.
-fn damaged(shared: &Shared, file: &mut RegionFile, region: IVec2, pos: IVec3, why: &str) {
+/// Return false if a writable store could not preserve the original.
+fn damaged(shared: &Shared, file: &mut RegionFile, region: IVec2, pos: IVec3, why: &str) -> bool {
     log::error!("failed to read chunk {pos} from {}: {why}", file_name(region));
     let keep = {
-        let mut files = lock(&shared.files);
-        files.writable && files.kept.insert(region)
+        let files = lock(&shared.files);
+        files.writable && !files.kept.contains(&region)
     };
-    let kept = if keep { keep_damaged(&shared.dir, region) } else { None };
+    let kept = if keep {
+        let Some(copy) = keep_damaged(&shared.dir, region) else {
+            // Do not turn a failed read into a missing slot for a queued
+            // partial update. A later read can retry the recovery copy.
+            lock(&shared.queue).notices.push(format!(
+                "A saved chunk in {} couldn't be read ({why}) or backed up. Its record was kept.",
+                file_name(region)
+            ));
+            return false;
+        };
+        lock(&shared.files).kept.insert(region);
+        Some(copy)
+    } else {
+        None
+    };
     let slot = slot_of(pos);
     let (off, size) = file.table[slot];
     if size > 0 {
@@ -1238,6 +1377,7 @@ fn damaged(shared: &Shared, file: &mut RegionFile, region: IVec2, pos: IVec3, wh
         file_name(region),
         kept.map(|k| format!(" The damaged file was kept as {k}.")).unwrap_or_default()
     ));
+    true
 }
 
 /// The I/O thread: takes every queued patch (and every failed one again),
@@ -1330,21 +1470,28 @@ fn write_loop(shared: &Shared) {
     }
 }
 
+/// Only a missing slot or a complete replacement can start from an empty
+/// record. Decode and encode outside the file lock, as on the read path.
+fn patched_payload(file: &Mutex<RegionFile>, pos: IVec3, patch: &Patch) -> io::Result<Option<Vec<u8>>> {
+    let base = if patch.is_total() { None } else { lock(file).read(slot_of(pos))? };
+    let mut record = match base {
+        Some(payload) => decode(pos, &payload).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?,
+        None => ChunkRecord::default(),
+    };
+    patch.apply(&mut record);
+    Ok((!record.is_empty()).then(|| encode(pos, &record)))
+}
+
 /// Writes one region's patches; whether all of them are on disk. Those that
 /// failed go back to the queue's failed patches.
 fn write_region(shared: &Shared, region: IVec2, patches: &[(IVec3, Arc<Patch>)]) -> bool {
     let mut errors = Vec::new();
-    let generation = patches.iter().map(|(_, p)| p.generation).max().unwrap_or(0);
     let file = {
         let mut files = lock(&shared.files);
         files
             .get(&shared.dir, region, true)
             .and_then(|file| file.ok_or_else(|| io::Error::other("region files are created on write")))
-    }
-    .and_then(|file| {
-        lock(&file).mark(generation)?;
-        Ok(file)
-    });
+    };
     let file = match file {
         Ok(file) => file,
         Err(e) => {
@@ -1361,31 +1508,25 @@ fn write_region(shared: &Shared, region: IVec2, patches: &[(IVec3, Arc<Patch>)])
         }
     };
     for (pos, patch) in patches {
-        let mut record = ChunkRecord::default();
-        if !patch.is_total() {
-            // A partial patch builds on the record on disk; one that
-            // doesn't read is replaced (the reader already said so).
-            let read = lock(&file).read(slot_of(*pos));
-            if let Ok(Some(payload)) = read
-                && let Ok(r) = decode(*pos, &payload)
-            {
-                record = r;
-            }
-        }
-        patch.apply(&mut record);
-        let payload = (!record.is_empty()).then(|| encode(*pos, &record));
+        let payload = patched_payload(&file, *pos, patch);
         let mut file = lock(&file);
-        let result = file.write(slot_of(*pos), payload.as_deref());
+        let result = payload.and_then(|payload| {
+            // A failed read must not make an old record look newer than
+            // the level file during recovery.
+            file.mark(patch.generation)?;
+            file.write(slot_of(*pos), payload.as_deref())?;
+            Ok(payload.map_or(0, |p| p.len() as u64))
+        });
         let mut q = lock(&shared.queue);
         q.writing.remove(pos);
         match result {
-            Ok(()) => {
+            Ok(bytes) => {
                 q.written += 1;
-                q.bytes += payload.map_or(0, |p| p.len() as u64);
+                q.bytes += bytes;
             }
             Err(e) => {
                 q.failed.insert(*pos, (**patch).clone());
-                errors.push(format!("{}: {e}", file_name(region)));
+                errors.push(format!("{} (chunk {pos}): {e}", file_name(region)));
             }
         }
     }

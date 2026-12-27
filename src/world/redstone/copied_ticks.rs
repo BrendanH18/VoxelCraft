@@ -2,7 +2,7 @@
 //! Capture before a move can clear the source and install after all the
 //! normal placement callbacks. Template files contain no scheduled ticks.
 
-use super::{Block, IVec3, PendingTick, World, family, priority};
+use super::{Block, IVec3, PendingTick, TickKey, World, family, priority};
 use crate::world::fire;
 
 #[derive(Default)]
@@ -23,14 +23,15 @@ impl World {
         if next.fire_age().is_some() {
             self.fire.pending.get(&p).copied().map(ExistingTick::Fire)
         } else {
-            self.redstone.pending.get(&p).copied().filter(|t| t.family == family(next).0).map(ExistingTick::Block)
+            let key = TickKey::of(p, next.0);
+            self.redstone.pending.get(&key).copied().filter(|t| t.family == family(next).0).map(ExistingTick::Block)
         }
     }
 
     fn retain_tick(&mut self, p: IVec3, tick: ExistingTick) {
         match tick {
             ExistingTick::Block(tick) => {
-                self.redstone.pending.insert(p, tick);
+                self.redstone.pending.insert(TickKey::of(p, tick.family), tick);
             }
             ExistingTick::Fire(tick) => {
                 self.fire.pending.insert(p, tick);
@@ -86,6 +87,7 @@ impl CopiedTicks {
     /// block filter skips. Look up each cell during the existing traversal.
     pub(crate) fn capture(&mut self, world: &World, from: IVec3, to: IVec3, block: Block) {
         let ticks = &world.redstone;
+        let key = TickKey::of(from, block.0);
         let tick = if block.fire_age().is_some() {
             let Some(fire) = world.fire.pending.get(&from) else { return };
             CopiedTick {
@@ -95,9 +97,9 @@ impl CopiedTicks {
                 delay: fire.due.saturating_sub(world.fire.tick),
                 sequence: fire.sequence,
             }
-        } else if let Some(&collected) = ticks.order.this_tick.get(&from) {
+        } else if let Some(&collected) = ticks.order.this_tick.get(&key) {
             CopiedTick { to, block: Block(collected), priority: priority::NORMAL, delay: 0, sequence: 0 }
-        } else if let Some(tick) = ticks.pending.get(&from) {
+        } else if let Some(tick) = ticks.pending.get(&key) {
             CopiedTick {
                 to,
                 block: Block(tick.family),

@@ -154,7 +154,10 @@ impl<'a> View<'a> {
         }
         (0..=top)
             .rev()
-            .find(|&y| crate::world::precipitation::motion_blocking(self.block(IVec3::new(x, y, z))))
+            .find(|&y| {
+                crate::world::heightmap::Heightmap::MotionBlocking
+                    .generated(self.end.generation, self.block(IVec3::new(x, y, z)))
+            })
             .map_or(0, |y| y + 1)
     }
 }

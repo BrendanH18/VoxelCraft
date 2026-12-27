@@ -310,6 +310,86 @@ fn the_host_leaves_other_views_and_locators_while_reading_the_credits() {
 }
 
 #[test]
+fn each_locator_bar_projects_from_its_rendered_camera() {
+    use crate::app::screen_effects::Eye;
+    use glam::{IVec3, Vec3};
+    use voxelcraft::camera::CameraMode;
+    use voxelcraft::entity::{MobKind, mounts::MOB_VEHICLE};
+    use voxelcraft::waypoints::{self, Kind, Op, Packet};
+    use voxelcraft::world::block::Block;
+
+    desktop("split-locator-eye", |g, seat| {
+        g.session.player.pos = DVec3::new(16.5, 200.0, 8.5);
+        g.session.player.yaw = 0.0;
+        g.session.player.pitch = 0.0;
+        g.camera = CameraMode::Third;
+        let id = player_uuid("Scout");
+        g.locator.here.apply(&Packet {
+            op: Op::Track,
+            id,
+            icon: Default::default(),
+            kind: Kind::Position(IVec3::new(16, 201, 18)),
+        });
+        let dot = |g: &Game| {
+            let bar = g.host_bar_view();
+            waypoints::layout(320, 240, bar.waypoints, &Default::default(), &bar.camera, bar.own, bar.feet, &|_| None)
+                .into_iter()
+                .find(|d| d.id == id)
+                .map(|d| d.x)
+        };
+        // The dot is inside Java's 60-degree limit at eight blocks, but
+        // outside it at four or when a wall clips the mount's camera.
+        assert_eq!(g.host_bar_view().camera.pos.x, 12.5);
+        assert_eq!(dot(g), None);
+        g.mobs.entities.spawn(MobKind::HappyGhast, g.session.player.pos);
+        g.mobs.entities.ensure_mob_ids();
+        g.session.player.vehicle = Some(MOB_VEHICLE | g.mobs.entities.mobs.last().unwrap().uid);
+        assert_eq!(g.host_bar_view().camera.pos.x, 8.5, "the mount's camera distance");
+        assert!(dot(g).is_some());
+        let wall = IVec3::new(12, 201, 8);
+        assert!(g.world.set_block(wall, Block::STONE));
+        assert_eq!(dot(g), None);
+        assert!(g.world.set_block(wall, Block::AIR));
+
+        // The mounted camera partway through a step.
+        let eye = Eye {
+            camera: g.session.player.eye() - DVec3::X * 8.25,
+            forward: Vec3::X,
+            fov: 87.0,
+            hud_fov: 70.0,
+            time: 1.0,
+            alpha: 0.5,
+        };
+        g.view.eye.set(Some(eye));
+        let bar = g.host_bar_view();
+        assert!(dot(g).is_some());
+        assert_eq!((bar.camera.pos, bar.camera.fov), (eye.camera, eye.fov));
+        assert_eq!(bar.feet, g.session.player.pos, "style distance still uses the entity");
+
+        // Looking due south, a point straight ahead stays centred.
+        g.session.player.yaw = std::f32::consts::FRAC_PI_2;
+        g.view.eye.set(Some(Eye { camera: g.session.player.eye(), forward: g.session.player.forward(), ..eye }));
+        assert_eq!(dot(g), Some(160 - waypoints::DOT / 2));
+
+        // Front view reverses the seat's look. Its HUD needs the clipped
+        // camera, the rendered pitch and its own field of view.
+        let bot = g.agents.players.get_mut(seat).unwrap();
+        bot.camera = CameraMode::Front;
+        let front = Eye {
+            camera: bot.agent.player.eye() + DVec3::new(2.3, -1.1, 0.0),
+            forward: Vec3::new(-3f32.sqrt() / 2.0, 0.5, 0.0),
+            fov: 65.0,
+            ..eye
+        };
+        bot.view.eye.set(Some(front));
+        g.locator.seats.entry(seat.to_owned()).or_default();
+        let camera = g.seat_bar_view(seat, &g.agents.players[seat]).unwrap().camera;
+        assert_eq!((camera.pos, camera.fov), (front.camera, front.fov));
+        assert!((camera.yaw - 90.0).abs() < 1e-4 && (camera.pitch + 30.0).abs() < 1e-4, "{camera:?}");
+    });
+}
+
+#[test]
 fn locator_connections_are_local_even_when_two_players_travel_together() {
     desktop("split-level-waypoints", |g, seat| {
         add_agent(g, Dimension::Overworld);

@@ -53,6 +53,12 @@ impl Game {
         self.saving.begin();
         self.before_mod_save();
         self.settle_crystal_hits();
+        // A head placed between ticks already consumed its build. Save
+        // its mob with the changed blocks, even on immediate shutdown.
+        crate::entity::golem::finish_golems(&mut self.world, &mut self.mobs.entities);
+        for level in &mut self.levels {
+            crate::entity::golem::finish_golems(&mut level.world, &mut level.entities);
+        }
         self.settle_conversion_scores();
         let mut props = std::collections::BTreeMap::new();
         let mods = self.save_mods(&mut props);
@@ -155,6 +161,9 @@ impl Game {
                 super::portal_travel::PORTAL_ARRIVALS_KEY.to_string(),
                 super::portal_travel::arrivals_text(&arrivals),
             );
+        }
+        if let Some(gateway) = self.saved_host_gateway() {
+            props.insert(super::portal_travel::HOST_GATEWAY_KEY.into(), gateway);
         }
         if let Some(b) = self.session.spawn_bed {
             props.insert("bed".to_string(), format!("{},{},{}", b.x, b.y, b.z));
@@ -304,6 +313,7 @@ pub(super) const HOST_KEYS: &[&str] = &[
     "health",
     "air",
     "portal_cooldown",
+    super::portal_travel::HOST_GATEWAY_KEY,
     "xp",
     "effects",
     "attributes",
@@ -521,6 +531,43 @@ mod release_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_golem_built_just_before_shutdown_survives_in_each_level() {
+        use crate::app::server::tests::{open_test_server, start_test_server};
+        use glam::IVec3;
+        use voxelcraft::entity::MobKind;
+        use voxelcraft::world::block::Block;
+
+        let (mut game, dir) = open_test_server("golem-before-save");
+        let other = game.open_level(super::Dimension::Nether);
+        let head = game.world_spawn.with_y(100);
+        for world in [&mut game.world, &mut game.levels[other].world] {
+            world.load_ground_now(head, 0);
+            world.set_block(head - IVec3::Y * 2, Block::SNOW);
+            world.set_block(head - IVec3::Y, Block::SNOW);
+            assert!(world.set_block_by_command(head, Block::CARVED_PUMPKIN));
+            assert_eq!(world.get_block(head), Some(Block::AIR));
+        }
+        assert!(game.stop_server());
+        drop(game);
+
+        let mut game = start_test_server(&dir);
+        let other = game.open_level(super::Dimension::Nether);
+        let level = &mut game.levels[other];
+        for (world, entities) in [(&mut game.world, &mut game.mobs.entities), (&mut level.world, &mut level.entities)] {
+            world.load_ground_now(head, 0);
+            entities.sync_chunk_entities(world);
+            assert_eq!(world.get_block(head - IVec3::Y), Some(Block::AIR));
+            let mut golems = entities.mobs.iter().filter(|m| m.kind == MobKind::SnowGolem);
+            let golem = golems.next().unwrap();
+            assert!(golem.built);
+            assert_eq!(golem.pos.floor().as_ivec3(), head - IVec3::Y * 2);
+            assert!(golems.next().is_none());
+        }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn conversion_scores_settle_before_commands_and_before_saving_between_ticks() {
         use crate::app::server::tests::{open_test_server, start_test_server};

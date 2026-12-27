@@ -65,7 +65,8 @@ pub(super) fn draw_page(game: &Game, ui: &mut Ui, sw: f32, page: &str, index: us
     for (i, line) in lines.iter().take(books::PAGE_LINES).enumerate() {
         ui.text_flat(left + TEXT_X, TEXT_Y + i as f32 * LINE, line, INK);
     }
-    if caret {
+    // A saved or command-written page can exceed the editor's line limit.
+    if caret && lines.len() <= books::PAGE_LINES {
         let last = lines.last().map_or("", String::as_str);
         let row = lines.len().saturating_sub(1) as f32;
         ui.text_flat(left + TEXT_X + Ui::text_width(last), TEXT_Y + row * LINE, "_", INK);
@@ -315,7 +316,8 @@ impl Screen<Game> for BookEdit {
     }
 
     fn title(&self, _: &Game) -> String {
-        if self.signing.is_some() { String::new() } else { "Edit Book".into() }
+        // The painted page already uses the title row for its counter.
+        String::new()
     }
 
     fn widgets(&self, _: &Game, (sw, _): Size) -> Vec<Widget<EditId>> {
@@ -470,8 +472,12 @@ impl Screen<Game> for BookEdit {
             let cx = (sw / 2.0).floor();
             let label = "Enter Book Title:";
             ui.text_flat(cx - Ui::text_width(label) / 2.0, 46.0, label, INK);
-            let by = "by Player";
-            ui.text_flat(cx - Ui::text_width(by) / 2.0, 80.0, by, [0.3, 0.3, 0.3, 1.0]);
+            // BookSignScreen shows the plain profile name. Local profiles
+            // can be longer than Java's, so fit the entire byline on the page.
+            let by = format!("by {}", game.lan.profile);
+            let width = Ui::text_width(&by);
+            let scale = (books::PAGE_WIDTH / width).min(1.0);
+            ui.text_flat_scaled(cx - width * scale / 2.0, 80.0, &by, [0.3, 0.3, 0.3, 1.0], scale);
             let note = "Note! When you sign the book, it";
             ui.text_flat(cx - Ui::text_width(note) / 2.0, 108.0, note, INK);
             let note = "will no longer be editable.";
@@ -734,7 +740,7 @@ impl Game {
             return;
         }
         let result = match title {
-            Some(t) => self.session.sign_book(slot, &pages, &t, "Player"),
+            Some(t) => self.session.sign_book(slot, &pages, &t, &self.lan.profile),
             None => self.session.edit_book(slot, &pages),
         };
         if let Err(e) = result {
@@ -780,6 +786,64 @@ mod cursor_tests {
             caret: text.len(),
             anchor: text.len(),
         }
+    }
+
+    #[test]
+    fn the_keyboard_signs_with_the_local_profile() {
+        use crate::app::server::tests::open_test_server;
+        use crate::inventory::Stack;
+
+        let (mut game, dir) = open_test_server("keyboard-book");
+        game.server = None;
+        let name = "Rae_7_Wide_Wide_Wide_123";
+        game.lan.profile = name.into();
+        let quill = Stack::new(books::WRITABLE_BOOK, 1);
+        game.session.inventory.slots[0] = Some(quill);
+        let mut e = editor("");
+        assert!(e.title(&game).is_empty(), "leave the page counter clear");
+        assert!(e.typed(&mut game, &Key { text: Some("Ça va".into()), ..Key::new(KeyCode::KeyC) }));
+        e.activate(&mut game, EditId::Sign);
+        // Find the byline by its glyphs, including the end of a long name.
+        let mut screen = Ui::with_scale(960., 720., 3.);
+        e.background(&game, &mut screen, (320., 240.));
+        let mut label = Ui::with_scale(960., 720., 3.);
+        label.text_flat(0., 0., &format!("by {name}"), INK);
+        let byline = screen
+            .verts
+            .windows(label.verts.len())
+            .find(|line| line.iter().zip(&label.verts).all(|(a, b)| a.uv == b.uv))
+            .expect("the sign screen shows the author's full profile");
+        assert!(byline.iter().all(|v| v.pos[0].abs() * 320. <= books::PAGE_WIDTH + 0.01));
+        e.field(EditId::Title).unwrap().insert("  ");
+        assert!(matches!(e.activate(&mut game, EditId::Finalize), Step::Stay));
+        assert_eq!(game.book_in_slot(0), Some(quill));
+        e.field(EditId::Title).unwrap().insert("Été ");
+        assert!(matches!(e.activate(&mut game, EditId::Title), Step::Close));
+        let book = books::written(&game.book_in_slot(0).unwrap()).unwrap();
+        assert_eq!((book.title.as_str(), book.author.as_str()), ("Été", name));
+        assert_eq!(book.pages, ["Ça va"]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_editor_counts_every_wrapped_line_of_a_long_word() {
+        // Nineteen six-pixel glyphs fill a line. The space after the
+        // first word breaks before the long word's first character.
+        let row = "é".repeat(19);
+        let page = format!("A {}", row.repeat(books::PAGE_LINES - 1));
+        let mut e = editor("");
+        e.insert(&page);
+        e.insert("é");
+        assert_eq!(e.pages[0], page, "the next letter would need a fifteenth line");
+        let spans = line_spans(&page);
+        assert_eq!(spans.len(), books::PAGE_LINES);
+        assert_eq!(spans[0], (0, 1));
+        for &(start, end) in &spans[1..] {
+            assert_eq!(&page[start..end], row);
+        }
+        e.seek(spans[1].0 + "é".len(), false);
+        assert_eq!(e.line_step(true), spans[2].0 + "é".len());
     }
 
     /// R15c (AUT-04c): `MultiLineEditBox` types at its cursor, over a

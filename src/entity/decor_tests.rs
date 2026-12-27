@@ -1,6 +1,7 @@
 //! Placement, use, breaking and saving of item frames, paintings and
 //! armor stands.
 use super::*;
+use crate::physics::test_util::Grid;
 use crate::world::{World, terrain::Generator};
 use glam::IVec2;
 use std::sync::Arc;
@@ -127,7 +128,7 @@ fn paintings_take_the_largest_placeable_variant_that_fits() {
     let (min, max) = e.decor[0].aabb();
     assert!((max - min - DVec3::new(0.0625, 4.0, 4.0)).abs().max_element() < 1e-9);
     // Every cell behind it is wall.
-    assert!(e.decor[0].survives(&Wrapped(&w), &[]));
+    assert!(e.decor[0].survives(&w, &[]));
     // Paintings never go on floors or ceilings.
     assert_eq!(e.place_decor(&w, Item::PAINTING, IVec3::new(2, GROUND, 2), IVec3::Y, 0.0, &[]), Some(None));
     // A one-block niche takes a 1x1 painting.
@@ -140,6 +141,52 @@ fn paintings_take_the_largest_placeable_variant_that_fits() {
     assert!(e.place_decor(&w, Item::PAINTING, IVec3::new(7, GROUND + 2, 2), IVec3::X, 0.0, &[]).unwrap().is_some());
     let Kind::Painting(v) = e.decor[0].kind else { panic!() };
     assert_eq!((PAINTINGS[v as usize].1, PAINTINGS[v as usize].2), (1, 1));
+}
+
+#[test]
+fn moving_stone_blocks_placement_and_pops_a_frame_before_the_piston_finishes() {
+    use crate::world::redstone_blocks as r;
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let cell = IVec3::new(5, GROUND + 1, 4);
+    let wall = cell - IVec3::Z;
+    let piston = cell - 2 * IVec3::X;
+    w.set_block(wall, Block::STONE);
+    w.set_block(piston, r::piston(2, false, false)); // east
+    w.set_block(piston + IVec3::X, Block::STONE);
+    e.place_decor(&w, Item::ITEM_FRAME, wall, IVec3::Z, 0., &[]).unwrap().unwrap();
+    e.decor[0].check = CHECK_TICKS - 1;
+    w.set_block(piston - IVec3::Z, r::REDSTONE_BLOCK);
+    w.tick_redstone();
+    assert_eq!(w.get_block(cell), Some(r::MOVING));
+    assert_eq!(e.place_decor(&w, Item::ARMOR_STAND, cell - IVec3::Y, IVec3::Y, 0., &[]), Some(None));
+    e.tick_decor(&w);
+    assert!(e.decor.is_empty());
+    assert_eq!(e.items[0].stack.item, Item::ITEM_FRAME);
+    assert_eq!(e.place_decor(&w, Item::PAINTING, wall, IVec3::Z, 0., &[]), Some(None));
+    // Blocks.MOVING_PISTON itself can back a frame on a clear face.
+    e.place_decor(&w, Item::ITEM_FRAME, cell, IVec3::X, 0., &[]).unwrap().unwrap();
+}
+
+#[test]
+fn an_open_shulker_lid_reaches_into_the_decoration_cell_above_it() {
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let lid = IVec3::new(4, GROUND + 1, 4);
+    w.set_block(lid, crate::world::shulker_box::item_state(None));
+    e.place_decor(&w, Item::ITEM_FRAME, lid, IVec3::Y, 0., &[]).unwrap().unwrap();
+    e.decor[0].check = CHECK_TICKS - 1;
+    w.set_shulker_viewers(&[lid]);
+    w.tick_shulker_boxes();
+    assert!(w.shulker_lid(lid, 1.) > 0.);
+    e.tick_decor(&w);
+    assert!(e.decor.is_empty());
+    for item in [Item::ITEM_FRAME, Item::ARMOR_STAND] {
+        assert_eq!(e.place_decor(&w, item, lid, IVec3::Y, 0., &[]), Some(None));
+    }
+    w.set_shulker_viewers(&[]);
+    w.tick_shulker_boxes();
+    e.place_decor(&w, Item::ARMOR_STAND, lid, IVec3::Y, 0., &[]).unwrap().unwrap();
 }
 
 #[test]
@@ -269,8 +316,9 @@ fn lan_clients_mirror_nearby_decor_and_frame_comparator_output() {
 fn fly(e: &mut Entities, w: &World, arrow: crate::entity::Arrow, survival: bool) -> Vec<crate::entity::EntityEvent> {
     use crate::entity::{Ctx, PlayerId, Target};
     e.arrows.push(arrow);
-    let ctx =
-        Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(9.5, GROUND as f64 + 1.0, 40.0), survival)], 1.0);
+    let mut player = Target::new(PlayerId::HOST, DVec3::new(9.5, GROUND as f64 + 1.0, 40.0), survival);
+    player.invulnerable = !survival;
+    let ctx = Ctx::overworld(vec![player], 1.0);
     (0..20).flat_map(|_| e.update(0.05, w, &ctx)).collect()
 }
 
@@ -278,6 +326,156 @@ fn fly(e: &mut Entities, w: &World, arrow: crate::entity::Arrow, survival: bool)
 fn arrow_at(y: f64) -> crate::entity::Arrow {
     let (eye, dir) = aim(y);
     crate::entity::Arrow::shot(eye, dir, 1.0, true)
+}
+
+#[test]
+fn invulnerable_mannequins_refuse_arrows_before_fire_damage_or_hurt_feedback() {
+    use crate::entity::{Ctx, EntityEvent, PlayerId, Target};
+    let w = Grid::flat(0);
+    for creative in [false, true] {
+        let mut e = Entities::new(5);
+        let mut d = Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y);
+        d.map_data.flags.set(Flag::Invulnerable, true);
+        let mut arrow = crate::entity::Arrow::shot(d.pos + DVec3::Y - DVec3::X * 2., DVec3::X, 1., true);
+        arrow.fire = 100;
+        e.arrows.push(arrow);
+        e.decor.push(d);
+        let mut player = Target::new(PlayerId::HOST, DVec3::NEG_X * 5., !creative);
+        player.invulnerable = creative;
+        let ctx = Ctx::overworld(vec![player], 1.);
+        let events = e.update(0.05, &w, &ctx);
+        let d = &e.decor[0];
+        assert_eq!(d.health < STAND_HEALTH, creative);
+        assert_eq!(d.wobble > 0, creative);
+        assert_eq!(d.burning(), creative);
+        assert_eq!(events.iter().any(|ev| matches!(ev, EntityEvent::EntityShot { .. })), creative);
+        if !creative {
+            assert!(e.arrows[0].velocity().x < 0.);
+        }
+    }
+}
+
+/// Same speed and path for each shot. Power 0, I, II and III deal 6, 9, 11 and 12.
+fn mannequin_arrow(feet: DVec3, power: u8) -> crate::entity::Arrow {
+    use crate::enchant::{Enchantment, Enchants};
+    let mut arrow = crate::entity::Arrow::shot(feet + DVec3::Y - DVec3::X * 2., DVec3::X, 1., true);
+    arrow.map_data.flags.set(Flag::NoGravity, true);
+    arrow.critical = false;
+    arrow.enchants = Enchants::NONE.with(Enchantment::Power, power);
+    arrow
+}
+
+#[test]
+fn a_second_arrow_in_the_same_tick_bounces_instead_of_igniting_the_mannequin() {
+    use crate::entity::{Ctx, EntityEvent};
+    let mut e = Entities::new(3);
+    let d = Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y);
+    for fire in [0, 100] {
+        let mut arrow = mannequin_arrow(d.pos, 0);
+        arrow.fire = fire;
+        e.arrows.push(arrow);
+    }
+    e.decor.push(d);
+    let events = e.update(0.05, &Grid::flat(0), &Ctx::overworld(Vec::new(), 1.));
+    assert_eq!(events.iter().filter(|ev| matches!(ev, EntityEvent::EntityShot { .. })).count(), 1);
+    assert_eq!(e.decor[0].health, 14.);
+    assert!(!e.decor[0].burning());
+    assert_eq!(e.arrows.len(), 1);
+    assert!(e.arrows[0].velocity().x < 0.);
+}
+
+#[test]
+fn an_arrow_passes_a_mannequin_killed_earlier_in_the_same_tick() {
+    use crate::entity::{Ctx, EntityEvent, MobSound, projectile::Struck};
+    use crate::event_cues::Cue;
+    let mut e = Entities::new(3);
+    let mut front = Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y);
+    front.health = 6.;
+    front.settings_mut().hands[0] = Some(Stack::new(Item::DIAMOND, 1));
+    e.arrows.push(mannequin_arrow(front.pos, 0));
+    let mut second = mannequin_arrow(front.pos, 1);
+    second.fire = 100;
+    e.arrows.push(second);
+    e.decor.push(front);
+    e.decor.push(Decor::new(Kind::Mannequin, IVec3::X, IVec3::Y));
+    let events = e.update(0.05, &Grid::flat(0), &Ctx::overworld(Vec::new(), 1.));
+    let mut hits = Vec::new();
+    let mut sounds = Vec::new();
+    for event in events {
+        match event {
+            EntityEvent::EntityShot { struck, damage, .. } => hits.push((struck, damage)),
+            EntityEvent::Sound { sound: MobSound::Event(Cue::ArrowHit), pos } => sounds.push(pos.x.floor() as i32),
+            _ => {}
+        }
+    }
+    assert_eq!(hits, [(Struck::Decor(0), 6.), (Struck::Decor(1), 9.)]);
+    assert_eq!(sounds, [0, 1]);
+    assert_eq!(e.decor.len(), 1);
+    assert_eq!(e.decor[0].health, 11.);
+    assert!(e.decor[0].burning());
+    assert!(e.arrows.is_empty() && e.items.is_empty());
+    let cells = |event| {
+        e.sculk
+            .events
+            .iter()
+            .filter(|(_, kind, ..)| *kind == event)
+            .map(|(pos, ..)| pos.x.floor() as i32)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(cells(GameEvent::ProjectileLand), [0, 1]);
+    assert_eq!(cells(GameEvent::EntityDie), [0]);
+    assert_eq!(cells(GameEvent::EntityDamage), [1]);
+
+    let mut back = Entities::new(4);
+    back.load_decor(&e.decor_to_string());
+    assert_eq!(back.decor.len(), 1);
+    assert_eq!((back.decor[0].pos.x, back.decor[0].health, back.decor[0].fire), (1.5, 11., 100));
+}
+
+#[test]
+fn a_mannequin_blocks_arrows_until_armor_and_cooldown_leave_a_lethal_hit() {
+    use crate::enchant::{Enchantment, Enchants};
+    use crate::entity::{Ctx, EntityEvent, MobSound};
+    use crate::event_cues::Cue;
+    let mut e = Entities::new(4);
+    let mut d = Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y);
+    d.armor[ArmorPiece::Chestplate as usize] = Some(Stack {
+        enchants: Enchants::NONE.with(Enchantment::ProjectileProtection, 4),
+        ..Stack::new(Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Diamond), 1)
+    });
+    // Java 26.4.1 LivingEntity.hurtServer applies armor to the excess.
+    // CombatRules reduces 6, 3 and 2 to 3.16608, 1.48512 and 0.96832.
+    d.health = 4.75;
+    e.arrows.extend((0..=3).map(|power| mannequin_arrow(d.pos, power)));
+    e.decor.push(d);
+    let events = e.update(0.05, &Grid::flat(0), &Ctx::overworld(Vec::new(), 1.));
+    let hits: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            EntityEvent::EntityShot { damage, .. } => Some(*damage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hits, [6., 9., 11.]);
+    assert!(e.decor.is_empty() && e.items.is_empty());
+    assert_eq!(e.arrows.len(), 1);
+    assert!(e.arrows[0].pos.x > 1. && e.arrows[0].velocity().x > 0.);
+    let hit_sound = |e: &&EntityEvent| matches!(e, EntityEvent::Sound { sound: MobSound::Event(Cue::ArrowHit), .. });
+    assert_eq!(events.iter().filter(hit_sound).count(), 3);
+    assert_eq!(e.sculk.events.iter().filter(|e| e.1 == GameEvent::ProjectileLand).count(), 3);
+}
+
+#[test]
+fn a_mob_arrow_can_hurt_a_mannequin_without_mob_griefing() {
+    let mut e = Entities::new(1);
+    e.villager_griefing = false;
+    e.decor.push(Decor::new(Kind::Mannequin, IVec3::new(6, GROUND + 1, 2), IVec3::Y));
+    let mut arrow = arrow_at(f64::from(GROUND) + 2.);
+    arrow.from_player = false;
+    arrow.owner = None;
+    arrow.shooter = Some(9);
+    fly(&mut e, &world(), arrow, true);
+    assert!(e.decor[0].health < STAND_HEALTH);
 }
 
 #[test]
@@ -471,15 +669,369 @@ fn mob_stabs_wobble_and_break_armor_stands_only_with_mob_griefing() {
     assert!(e.place_decor(&w, Item::ARMOR_STAND, ground, IVec3::Y, 0.0, &[]).unwrap().is_some());
     let source = EventSource::mob(1);
     e.villager_griefing = false;
-    e.mob_hurt_decor(0, source);
+    e.mob_hurt_decor(0, 6., source);
     assert_eq!((e.decor.len(), e.decor[0].wobble), (1, 0), "refused without mobGriefing");
     e.villager_griefing = true;
-    e.mob_hurt_decor(0, source);
+    e.mob_hurt_decor(0, 6., source);
     assert_eq!((e.decor.len(), e.decor[0].wobble), (1, WOBBLE_TICKS), "a first hit wobbles");
     e.tick_decor(&w);
-    e.mob_hurt_decor(0, source);
+    e.mob_hurt_decor(0, 6., source);
     assert!(e.decor.is_empty(), "a second within five ticks breaks it");
     assert!(e.items.iter().any(|i| i.stack.item == Item::ARMOR_STAND));
+}
+
+#[test]
+fn stands_use_block_drops_for_burns_blasts_and_mob_stabs() {
+    use crate::enchant::{Enchantment, Enchants};
+    let w = Grid::flat(0);
+    let helmet = Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron);
+    for block_drops in [false, true] {
+        for hit in ["fire", "blast", "stab"] {
+            let mut e = Entities::new(1);
+            e.block_drops = block_drops;
+            e.entity_drops = !block_drops;
+            let mut d = Decor::dispensed_stand(IVec3::ZERO, 0.);
+            d.map_data.name = crate::inventory::StackName::new("Dressed").unwrap();
+            d.armor[0] = Some(Stack::new(helmet, 1));
+            d.settings_mut().hands[0] = Some(Stack {
+                enchants: Enchants::NONE.with(Enchantment::VanishingCurse, 1),
+                ..Stack::new(Item::BOW, 1)
+            });
+            d.settings_mut().hands[1] = Some(Stack::new(Item::SHIELD, 1));
+            e.decor.push(d);
+            match hit {
+                "fire" => {
+                    e.decor[0].fire = 20;
+                    e.decor[0].health = 4.5;
+                    e.tick_decor(&w);
+                }
+                "blast" => e.explode(&w, DVec3::Y, 1.),
+                _ => {
+                    for _ in 0..2 {
+                        e.mob_hurt_decor(0, 6., EventSource::mob(1));
+                    }
+                }
+            }
+            assert!(e.decor.is_empty(), "{hit}");
+            let items: Vec<_> = e.items.iter().map(|i| i.stack.item).collect();
+            assert_eq!(items.contains(&helmet), block_drops, "{hit}");
+            assert_eq!(items.contains(&Item::SHIELD), block_drops, "{hit}");
+            assert_eq!(items.contains(&Item::ARMOR_STAND), block_drops && hit == "stab", "{hit}");
+            assert!(!items.contains(&Item::BOW), "vanishing on {hit}");
+            for drop in &e.items {
+                let stand = drop.stack.item == Item::ARMOR_STAND;
+                assert_eq!(drop.stack.name.as_str(), stand.then_some("Dressed"));
+                assert_eq!(drop.pos.floor().as_ivec3(), if stand { IVec3::ZERO } else { IVec3::Y });
+            }
+        }
+    }
+}
+
+#[test]
+fn mannequins_take_living_fire_damage_and_only_the_excess_during_cooldown() {
+    use crate::world::{
+        block::Facing,
+        nether_biome_blocks::SOUL_FIRE,
+        utilities::{Campfire, campfire},
+    };
+    let soul_campfire = campfire(Campfire { soul: true, lit: true, signal: false, wet: false, facing: Facing::North });
+    for (block, damage, fire) in
+        [(Block::FIRE, 1., 160), (SOUL_FIRE, 2., 160), (soul_campfire, 2., -1), (Block::LAVA, 4., 300)]
+    {
+        let mut w = Grid::flat(0);
+        w.set(IVec3::ZERO, block);
+        let mut e = Entities::new(1);
+        e.decor.push(Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y));
+        e.tick_decor(&w);
+        assert_eq!((e.decor[0].health, e.decor[0].fire), (20. - damage, fire), "{block:?}");
+        for _ in 0..9 {
+            e.tick_decor(&w);
+        }
+        assert_eq!(e.decor[0].health, 20. - damage, "{block:?}");
+        e.tick_decor(&w);
+        assert_eq!(e.decor[0].health, 20. - 2. * damage, "{block:?}");
+    }
+    let mut e = Entities::new(2);
+    let mut d = Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y);
+    d.fire = 20;
+    d.health = 1.25;
+    e.decor.push(d);
+    e.tick_decor(&Grid::flat(0));
+    assert_eq!(e.decor[0].health, 0.25, "one point on fire, alive below a stand's threshold");
+}
+
+#[test]
+fn fire_protection_shortens_a_mannequins_burn_before_the_timer_is_saved() {
+    use crate::enchant::{Enchantment, Enchants};
+    use crate::entity::{Arrow, Ctx, EntityEvent, MobSound};
+    let chest = Stack {
+        enchants: Enchants::NONE.with(Enchantment::FireProtection, 4),
+        ..Stack::new(Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Iron), 1)
+    };
+    for (block, duration) in [(Block::FIRE, 64), (Block::LAVA, 120), (Block::AIR, 40)] {
+        let mut w = Grid::flat(0);
+        let mut e = Entities::new(2);
+        let mut d = Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y);
+        d.armor[1] = Some(chest);
+        if block == Block::AIR {
+            let mut arrow = Arrow::shot(d.pos + DVec3::Y - DVec3::X * 2., DVec3::X, 1., true);
+            arrow.fire = 100;
+            e.arrows.push(arrow);
+        }
+        e.decor.push(d);
+        w.set(IVec3::ZERO, block);
+        let events = e.update(0.05, &w, &Ctx::overworld(Vec::new(), 1.));
+        assert_eq!(e.decor[0].fire, duration, "{block:?}");
+        assert!(e.decor[0].health < 20.);
+        let burn = |ev: &EntityEvent| {
+            matches!(ev, EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::GenericBurn), .. })
+        };
+        assert_eq!(events.iter().chain(&e.pending_sounds).any(burn), block == Block::LAVA);
+        let mut back = Entities::new(3);
+        back.load_decor(&e.decor_to_string());
+        assert_eq!((back.decor[0].fire, back.decor[0].health), (duration, e.decor[0].health));
+        assert_eq!(back.decor[0].wobble, 0, "temporary hurt time is not persisted");
+    }
+}
+
+#[test]
+fn mannequins_take_fall_damage_without_an_armor_stand_landing_sound() {
+    use crate::entity::{EntityEvent, MobSound};
+    for (block, damage, sound) in [
+        (Block::STONE, 6., Some("entity.generic.big_fall")),
+        (Block::HAY_BALE, 1., Some("entity.generic.small_fall")),
+        (Block::WATER, 0., None),
+    ] {
+        let mut w = Grid::flat(0);
+        w.set(if block == Block::WATER { IVec3::ZERO } else { IVec3::NEG_Y }, block);
+        let mut e = Entities::new(2);
+        e.decor.push(Decor::new(Kind::Mannequin, IVec3::Y * 9, IVec3::Y));
+        for _ in 0..24 {
+            e.tick_decor(&w);
+        }
+        assert_eq!(e.decor[0].health, 20. - damage, "{block:?}");
+        assert_eq!(e.pending_sounds.len(), usize::from(sound.is_some()));
+        if let Some(expected) = sound {
+            assert!(matches!(
+                e.pending_sounds[0],
+                EntityEvent::Sound { sound: MobSound::NamedNeutral(actual), .. } if actual == expected
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_blast_names_the_damage_source_only_for_the_frames_block_change() {
+    use crate::entity::{BlastOrigin, PlayerId, trident::Owner};
+    let world = Grid::flat(0);
+    let player = PlayerId(6);
+    let ordinary = BlastOrigin::Ordinary;
+    let cart = BlastOrigin::Cart { spares_rails: true };
+    let mob = Cause::PLAYER_EXPLOSION.by(Some(Owner::Mob(8)));
+    for (cause, origin, source) in [
+        (Cause::TNT.by(Some(Owner::Player(player))), ordinary, EventSource::player(player, false)),
+        (mob, ordinary, EventSource::mob(8)),
+        (Cause::EXPLOSION, ordinary, EventSource::NONE),
+        // End crystals and TNT carts can have an explicit damage source
+        // even though the explosion itself has no indirect source.
+        (Cause::PLAYER_EXPLOSION.naming(player), ordinary, EventSource::player(player, false)),
+        (mob, cart, EventSource::mob(8)),
+    ] {
+        for (glow, drops) in [(false, true), (true, false)] {
+            let mut e = Entities::new(1);
+            e.entity_drops = drops;
+            let mut frame = Decor::new(Kind::Frame { glow }, IVec3::Y, IVec3::X);
+            if glow {
+                frame.item = Some(Stack::new(Item::DIAMOND, 1));
+            }
+            e.decor.push(frame);
+            let mut fixed = Decor::new(Kind::Frame { glow }, IVec3::Y + IVec3::Z, IVec3::X);
+            fixed.settings_mut().fixed = true;
+            e.decor.push(fixed);
+            let at = DVec3::new(0.03125, 1.5, 0.5);
+            e.explode_from(&world, at + DVec3::X, 1., (false, true), cause, origin);
+            assert!(e.decor.len() == 1 && e.decor[0].settings().fixed);
+            assert_eq!(e.items.len(), usize::from(drops));
+            assert_eq!(
+                e.sculk.events,
+                [(at, GameEvent::EntityDie, EventSource::NONE, None), (at, GameEvent::BlockChange, source, None)]
+            );
+        }
+    }
+}
+
+#[test]
+fn decorations_emit_their_own_blast_damage_and_death_events() {
+    use crate::entity::{PlayerId, trident::Owner};
+    let world = Grid::flat(0);
+    let by = Some(Owner::Player(PlayerId(6)));
+    let dead = EventSource { untargetable: true, ..EventSource::NONE };
+    for kind in [Kind::Mannequin, Kind::Stand, Kind::Painting(0)] {
+        let mut e = Entities::new(1);
+        let d = Decor::new(kind, IVec3::Y, IVec3::X);
+        let pos = if d.is_hanging() { DVec3::new(0.03125, 1.5, 0.5) } else { d.pos };
+        e.decor.push(d);
+        if kind == Kind::Mannequin {
+            for _ in 0..2 {
+                e.explode_by(&world, pos + DVec3::X, 1., (true, true), by);
+            }
+            assert_eq!(e.sculk.events, [(pos, GameEvent::EntityDamage, EventSource::NONE, None)]);
+            e.sculk.events.clear();
+        }
+        e.explode_by(&world, pos, 3., (true, true), by);
+        assert!(e.decor.is_empty());
+        match kind {
+            Kind::Mannequin => assert_eq!(
+                e.sculk.events,
+                [(pos, GameEvent::EntityDamage, dead, None), (pos, GameEvent::EntityDie, dead, None)]
+            ),
+            Kind::Stand => assert_eq!(e.sculk.events, [(pos, GameEvent::EntityDie, dead, None)]),
+            _ => assert_eq!(e.sculk.events, [(pos, GameEvent::EntityDie, EventSource::NONE, None)]),
+        }
+    }
+}
+
+#[test]
+fn blasts_use_a_mannequins_feet_and_exposure_and_do_not_drop_its_equipment() {
+    let mut w = Grid::flat(0);
+    let mut e = Entities::new(1);
+    let mut d = Decor::new(Kind::Mannequin, IVec3::new(3, 1, 0), IVec3::Y);
+    d.settings_mut().hands[1] = Some(Stack::new(Item::SHIELD, 1));
+    let centre = d.pos - DVec3::X * 3.;
+    e.decor.push(d.clone());
+    e.explode(&w, centre, 2.);
+    assert_eq!(e.decor[0].health, 20. - 5.375);
+    assert!(e.decor[0].vel.x > 0.);
+    for y in 0..4 {
+        w.set(IVec3::new(2, y, 0), Block::STONE);
+    }
+    e.decor[0] = d;
+    e.wither_blast_mobs(&w, centre, 2., false, &mut Vec::new());
+    assert_eq!(e.decor[0].health, 19., "a fully shielded blast still deals one");
+    assert_eq!(e.decor[0].vel, DVec3::ZERO);
+    e.explode(&w, e.decor[0].pos, 4.);
+    assert!(e.decor.is_empty() && e.items.is_empty());
+}
+
+#[test]
+fn a_blast_that_spares_blocks_still_hurts_a_mannequin_with_armor_but_respects_invulnerability() {
+    use crate::enchant::{Enchantment, Enchants};
+    let w = Grid::flat(0);
+    let mut e = Entities::new(1);
+    e.villager_griefing = false;
+    let cell = IVec3::new(3, 1, 0);
+    let mut d = Decor::new(Kind::Mannequin, cell, IVec3::Y);
+    d.armor[1] = Some(Stack {
+        enchants: Enchants::NONE.with(Enchantment::BlastProtection, 4),
+        ..Stack::new(Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Diamond), 1)
+    });
+    let center = d.pos - DVec3::X * 3.;
+    e.decor.push(d.clone());
+    d.map_data.flags.set(Flag::Invulnerable, true);
+    e.decor.push(d);
+    e.decor.push(Decor::dispensed_stand(cell, 0.));
+    e.explode_by(&w, center, 2., (false, false), None);
+    assert_eq!(e.decor.len(), 3);
+    assert!(e.decor[0].health > 20. - 5.375 && e.decor[0].health < 20.);
+    // Impact 0.25, reduced by 4 × 0.15. Invulnerability only refuses damage.
+    for d in &e.decor[..2] {
+        assert!((d.vel.length() - 0.1).abs() < 1e-6);
+    }
+    assert_eq!((e.decor[1].health, e.decor[1].wobble), (20., 0));
+    assert_eq!(e.decor[2].kind, Kind::Stand);
+}
+
+#[test]
+fn a_sweep_posts_damage_only_when_the_mannequin_accepts_the_hit() {
+    let mut e = Entities::new(3);
+    e.decor.push(Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y));
+    let pos = e.decor[0].pos;
+    let target = (pos + DVec3::X * 0.5, pos + DVec3::ONE);
+    let source = EventSource::player(crate::entity::PlayerId(7), false);
+    e.sweep_stands_by(target, pos + DVec3::Z, false, source);
+    assert_eq!(e.decor[0].health, 19.);
+    assert_eq!(e.sculk.events, [(pos, GameEvent::EntityDamage, source, None)]);
+    e.sculk.events.clear();
+    e.pending_sounds.clear();
+    e.sweep_stands_by(target, pos + DVec3::Z, false, source);
+    assert_eq!(e.decor[0].health, 19.);
+    assert!(e.sculk.events.is_empty());
+    assert!(e.pending_sounds.is_empty());
+}
+
+#[test]
+fn a_stronger_hit_only_deals_the_excess_and_does_not_restart_the_mannequins_cooldown() {
+    let w = Grid::flat(0);
+    let mut e = Entities::new(3);
+    e.decor.push(Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y));
+    e.mob_hurt_decor(0, 3., EventSource::mob(1));
+    for _ in 0..9 {
+        e.tick_decor(&w);
+    }
+    e.mob_hurt_decor(0, 2., EventSource::mob(1));
+    assert_eq!(e.decor[0].health, 17.);
+    e.mob_hurt_decor(0, 5., EventSource::mob(1));
+    assert_eq!(e.decor[0].health, 15.);
+    e.tick_decor(&w);
+    e.mob_hurt_decor(0, 2., EventSource::mob(1));
+    assert_eq!(e.decor[0].health, 13.);
+}
+
+#[test]
+fn dispensers_respect_base_slot_locks_and_arms_but_not_player_swap_locks() {
+    let mut e = Entities::new(1);
+    let cell = IVec3::ZERO;
+    e.decor.push(Decor::dispensed_stand(cell, 0.));
+    for (piece, bit) in
+        [(ArmorPiece::Helmet, 4), (ArmorPiece::Chestplate, 3), (ArmorPiece::Leggings, 2), (ArmorPiece::Boots, 1)]
+    {
+        let gear = Stack::new(Item::armor(piece, ArmorMaterial::Iron), 1);
+        e.decor[0].settings_mut().disabled_slots = 1 << bit;
+        assert!(!e.equip_dispensed(cell, gear, &mut []));
+        e.decor[0].settings_mut().disabled_slots = (1 << (bit + 8)) | (1 << (bit + 16));
+        assert!(e.equip_dispensed(cell, gear, &mut []));
+        assert_eq!(e.decor[0].armor[piece as usize], Some(gear));
+        assert!(!e.equip_dispensed(cell, gear, &mut []));
+    }
+    let shield = Stack::new(Item::SHIELD, 1);
+    assert!(!e.equip_dispensed(cell, shield, &mut []));
+    e.decor[0].settings_mut().show_arms = true;
+    e.decor[0].settings_mut().disabled_slots = 1 << 5;
+    assert!(!e.equip_dispensed(cell, shield, &mut []));
+    e.decor[0].settings_mut().disabled_slots = 1;
+    assert!(e.equip_dispensed(cell, shield, &mut []));
+    assert!(!e.equip_dispensed(cell, shield, &mut []));
+    let mut back = Entities::new(2);
+    back.load_decor(&e.decor_to_string());
+    assert_eq!(back.decor[0].settings().hands, [None, Some(shield)]);
+    assert_eq!(back.decor[0].settings().disabled_slots, 1);
+}
+
+#[test]
+fn dispensers_follow_the_stacks_own_hand_and_allowed_entity_type() {
+    let mut e = Entities::new(1);
+    let cell = IVec3::ZERO;
+    let mut stand = Decor::dispensed_stand(cell, 0.);
+    stand.settings_mut().show_arms = true;
+    stand.settings_mut().disabled_slots = 1;
+    e.decor.push(stand);
+    e.decor.push(Decor::new(Kind::Mannequin, cell, IVec3::Y));
+    let custom = |allowed: &str, dispensable: bool| {
+        let components = serde_json::json!({
+            "minecraft:equippable": {"slot":"mainhand","allowed_entities":[allowed],"dispensable":dispensable}
+        });
+        crate::datapack::recipes::with_components(Stack::new(Item::STICK, 4), components.as_object())
+    };
+    let gear = custom("minecraft:armor_stand", true);
+    assert!(!e.equip_dispensed(cell, gear, &mut []));
+    e.decor[0].settings_mut().disabled_slots = 0;
+    assert!(!e.equip_dispensed(cell, custom("minecraft:armor_stand", false), &mut []));
+    let mannequin_gear = custom("minecraft:mannequin", true);
+    assert!(e.equip_dispensed(cell, mannequin_gear, &mut []));
+    assert!(e.decor[0].settings().hands[0].is_none());
+    assert_eq!(e.decor[1].settings().hands[0], Some(Stack { count: 1, ..mannequin_gear }));
+    assert!(e.equip_dispensed(cell, gear, &mut []));
+    assert_eq!(e.decor[0].settings().hands[0], Some(Stack { count: 1, ..gear }));
 }
 
 /// v1.0 R15b (AUT-01b): `ArmorStand.hurtServer` for fire. Standing in fire

@@ -61,7 +61,7 @@ fn statue_placement_pick_and_mining_keep_name_pose_and_water() {
     s.mode = GameMode::Creative;
     s.pick_block(0, &w).unwrap();
     assert_eq!(s.inventory.get(0), Some(input));
-    assert_eq!(s.pick_hotbar_slot(&w), Some(0));
+    assert_eq!(s.pick_hotbar_slot(0, &w), Some(0));
     s.mode = GameMode::Survival;
     s.inventory.slots[0] = Some(Stack::new(Item::tool(ToolKind::Pickaxe, Tier::Diamond), 1));
     for _ in 0..200 {

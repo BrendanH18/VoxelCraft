@@ -513,6 +513,16 @@ fn a_place_tells_its_biome_light_and_height() {
     assert_eq!(s.ok(map("motion_blocking_no_leaves")), 60);
     assert_eq!(s.ok(map("world_surface")), 73);
     assert_eq!(s.ok(map("ocean_floor")), 71);
+    // World operations and `/execute positioned over` share Level.getHeight.
+    let p = IVec3::new(5, 70, 5);
+    s.world().set_block(p, Block::LEAVES.with_water(true));
+    assert_eq!(s.ok(map("motion_blocking_no_leaves")), 71);
+    s.world().set_block(p, Block::WATER);
+    assert_eq!(s.ok(map("motion_blocking")), 71);
+    assert_eq!(s.ok(map("ocean_floor")), 60);
+    s.world().set_block(p, crate::world::overworld_blocks::snow_layer(8));
+    assert_eq!(s.ok(map("motion_blocking")), 60);
+    assert_eq!(s.ok(map("ocean_floor")), 60);
     s.no(map("roof"), "\"map\"");
     s.no(with(&height, "x", json!(1000)), "isn't loaded");
     s.no(with(&height, "x", json!(i32::MIN)), "\"x\": that is outside");

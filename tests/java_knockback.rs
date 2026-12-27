@@ -6,13 +6,17 @@
 //! The reference cases are computed by the extractor, not by VoxelCraft. The scenarios
 //! below build an independent evaluator from the fixture's constants, check it against
 //! those cases first, and then compare whole-game outcomes with it.
+//! The nautilus, spear, Riptide, sulfur cube and Wind Burst cases also use
+//! the Java 26.4.1 server's attributes, enchantments and attack methods.
 use glam::{DVec3, IVec3};
 use serde_json::Value;
 use std::sync::{Arc, OnceLock};
 use voxelcraft::{
     agent::{Agent, Command},
     enchant::{Enchantment, Enchants},
-    entity::{Ctx, Entities, EntityEvent, MobKind, PlayerId, PlayerMelee, Target as MobTarget},
+    entity::{
+        Ctx, Entities, EntityEvent, MobKind, PlayerId, PlayerMelee, Target as MobTarget, attributes, equipment::Slot,
+    },
     inventory::Stack,
     item::{ArmorMaterial, ArmorPiece, Item, Tier, ToolKind},
     knockback::{self, AttackSound, Hit, Push, Throw},
@@ -21,6 +25,7 @@ use voxelcraft::{
         combat::{Outcome, Target},
     },
     simulation::{effects::Effect, lighting::SpawnLight},
+    weapons,
     world::{World, block::Block, chunk::ChunkData, terrain::Dimension, terrain::Generator},
 };
 
@@ -443,11 +448,20 @@ fn a_hit_pushes_from_the_attacker_position_not_along_the_view() {
 }
 
 #[test]
-fn sprint_and_the_knockback_enchantment_add_a_second_push_along_the_facing() {
+fn attack_knockback_enchantment_and_sprint_add_a_second_push_along_the_facing() {
     let r = Reference::new();
     let (fx, fz) = facing_east();
-    for (sprint, level) in [(false, 1u8), (false, 2), (true, 0), (true, 1), (true, 2)] {
+    for case in fixture()["cases"]["attack_knockback"].as_array().unwrap() {
+        let strength = num(&case["strength"]);
+        if strength == 0.0 {
+            continue;
+        }
+        let sprint = case["sprint_bonus"].as_bool().unwrap();
+        let level = num(&case["knockback_level"]) as u8;
         let (w, mut s, mut e) = scene();
+        s.vitals
+            .attributes
+            .set_base(attributes::by_id("attack_knockback").unwrap(), num(&case["attack_knockback_attribute"]));
         s.inventory.slots[0] =
             Some(enchanted(Item::tool(ToolKind::Sword, Tier::Diamond), &[(Enchantment::Knockback, level)]));
         let i = spawn(&mut e, MobKind::Zombie, 6.5, 4.75);
@@ -455,10 +469,9 @@ fn sprint_and_the_knockback_enchantment_add_a_second_push_along_the_facing() {
         charge(&mut s, 20);
         s.player.vel = DVec3::new(4.0, 0.0, 2.0);
         let out = s.attack(0, &w, &mut e, sprint).unwrap();
-        let strength = attack_strength_case(u32::from(level), sprint);
         let mut expected = r.knock(DVec3::ZERO, knockback::DEFAULT_STRENGTH, 0.0, 4.5 - 6.5, 4.5 - 4.75, true);
         expected = r.knock(expected, strength, 0.0, fx, fz, true);
-        near(mob_motion(&e, i), expected, 1e-9, &format!("sprint {sprint} knockback {level}"));
+        near(mob_motion(&e, i), expected, 1e-9, &case.to_string());
         let Outcome::Hit { sprint_knockback, sprint_cancelled, .. } = out else { panic!("{out:?}") };
         assert_eq!(sprint_knockback, sprint, "only a sprinting strong attack gets the sprint bonus");
         assert!(sprint_cancelled, "causeExtraKnockback stops the sprint");
@@ -534,7 +547,14 @@ fn knockback_resistant_mobs_take_the_reference_share() {
     let golem = num(&attributes["iron_golem"]["knockback_resistance"]);
     let hoglin = num(&attributes["hoglin"]["knockback_resistance"]);
     assert_eq!(golem, 1.0);
-    for (kind, resistance) in [(MobKind::IronGolem, golem), (MobKind::Hoglin, hoglin), (MobKind::Zoglin, hoglin)] {
+    // Java 26.4.1 AbstractNautilus.createAttributes gives both species 0.3F.
+    for (kind, resistance) in [
+        (MobKind::IronGolem, golem),
+        (MobKind::Hoglin, hoglin),
+        (MobKind::Zoglin, hoglin),
+        (MobKind::Nautilus, f64::from(0.3_f32)),
+        (MobKind::ZombieNautilus, f64::from(0.3_f32)),
+    ] {
         let (w, mut s, mut e) = scene();
         let i = spawn(&mut e, kind, 6.5, 4.5);
         aim(&mut s, &e, i);
@@ -547,6 +567,412 @@ fn knockback_resistant_mobs_take_the_reference_share() {
             assert_eq!(e.mobs[i].vel, DVec3::ZERO, "a resistance of 1 cancels every push");
         }
     }
+}
+
+#[test]
+fn impaling_hits_both_nautiluses_in_melee() {
+    for kind in [MobKind::Nautilus, MobKind::ZombieNautilus] {
+        let (w, mut s, mut e) = scene();
+        s.inventory.slots[0] = Some(enchanted(weapons::TRIDENT, &[(Enchantment::Impaling, 2)]));
+        let i = spawn(&mut e, kind, 6.5, 4.5);
+        aim(&mut s, &e, i);
+        charge(&mut s, 24);
+        let out = s.attack(0, &w, &mut e, false).unwrap();
+        assert!(matches!(out, Outcome::Hit { hurt: true, strength: 1., .. }), "{kind:?}: {out:?}");
+        assert_eq!(lost_kind(&e, i), 9.0 + 2.5 * 2.0, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_sulfur_cube_with_a_block_adds_the_effect_push_at_quarter_power() {
+    let motion = |attribute| {
+        let (w, mut s, mut e) = scene();
+        s.inventory.slots[0] = None;
+        s.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), attribute);
+        let i = spawn(&mut e, MobKind::SulfurCube, 6.5, 4.5);
+        assert!(e.sulfur_swallow(i, Stack::new(Block::IRON_BLOCK, 1)));
+        aim(&mut s, &e, i);
+        charge(&mut s, 20);
+        assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Hit { hurt: true, .. })));
+        mob_motion(&e, i)
+    };
+    let ordinary = motion(0.0);
+    assert!(ordinary.x > 0.0);
+    near(motion(2.0), ordinary * 1.25, 1e-6, "SulfurCube.knockback");
+}
+
+fn stab(s: &mut PlayerSession, w: &World, e: &mut Entities, charging: bool, speed: f64) {
+    charge(s, 20);
+    s.player.vel = DVec3::X * speed;
+    if charging {
+        s.start_draw(0, w, e).unwrap();
+        for _ in 0..weapons::spear::kinetic(Tier::Wood).delay_ticks {
+            assert!(s.tick_draw(0, true, w, e).is_none());
+        }
+        assert!(s.tick_draw(0, true, w, e).is_some());
+    } else {
+        assert!(matches!(s.attack(0, w, e, false), Ok(Outcome::Jab { hits, .. }) if hits == e.mobs.len() as u8));
+    }
+}
+
+#[test]
+fn spear_jab_and_charge_apply_attack_knockback_after_the_fixed_push() {
+    for charging in [false, true] {
+        let (w, mut s, mut e) = scene();
+        s.inventory.slots[0] = Some(Stack::new(weapons::spear(Tier::Wood), 1));
+        s.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), 1.5);
+        let i = spawn(&mut e, MobKind::Zombie, 7.5, 4.75);
+        stab(&mut s, &w, &mut e, charging, 6.0);
+        assert!(lost(&e, i) > 0.0);
+        // Java 26.4.1: spear is in #no_knockback. Only Player.stabAttack's
+        // two facing pushes apply, even with the target off the centre line.
+        let expected = knockback::DEFAULT_STRENGTH / 2.0 + 0.75;
+        near(mob_motion(&e, i), DVec3::new(expected, 0.4, 0.0), 1e-9, "stab");
+        near(s.player.vel, DVec3::X * (6.0 * 0.6 * 0.6), 1e-9, "two extra pushes");
+    }
+}
+
+fn spear_scene() -> (World, PlayerSession, Entities) {
+    let (w, mut s, e) = scene();
+    s.inventory.slots[0] = Some(Stack::new(weapons::spear(Tier::Wood), 1));
+    charge(&mut s, 20);
+    (w, s, e)
+}
+
+fn lower_wooden_spear(s: &mut PlayerSession, w: &World, e: &mut Entities) {
+    s.start_draw(0, w, e).unwrap();
+    for _ in 0..weapons::spear::kinetic(Tier::Wood).delay_ticks {
+        assert!(s.tick_draw(0, true, w, e).is_none());
+    }
+}
+
+#[test]
+fn mounted_spear_jabs_extend_only_by_the_mounts_forward_movement() {
+    use voxelcraft::entity::mounts::MOB_VEHICLE;
+
+    for (velocity, extension) in [(DVec3::new(6., 0., 8.), 0.3), (-DVec3::X * 6., 0.), (DVec3::Z * 8., 0.)] {
+        let (w, mut s, mut e) = spear_scene();
+        e.spawn(MobKind::Horse, s.player.pos);
+        e.ensure_mob_ids();
+        e.mobs[0].mount.as_mut().unwrap().rider = Some(s.id);
+        e.mobs[0].vel = velocity;
+        s.player.vehicle = Some(MOB_VEHICLE | e.mobs[0].uid);
+        e.seat_player(&w, &mut s.player, s.id);
+        assert_eq!(s.player.vel, DVec3::ZERO);
+        // The skeleton's near face, even with the 0.125 margin, is beyond 4.5.
+        e.spawn(MobKind::Skeleton, s.player.pos + DVec3::X * 5.1);
+        let eye = s.player.eye();
+        let Outcome::Jab { hits, reach: Some(ray), .. } = s.attack(0, &w, &mut e, false).unwrap() else { panic!() };
+        near(ray.from, eye + DVec3::X * 2., 1e-8, "minimum reach");
+        near(ray.from + ray.span, eye + DVec3::X * (4.5 + extension), 1e-8, "jab endpoint");
+        assert_eq!(hits, u8::from(extension > 0.));
+        assert_eq!(e.mobs[1].health < MobKind::Skeleton.max_health(), extension > 0.);
+    }
+}
+
+#[test]
+fn spear_reach_caps_each_horizontal_axis_on_minecarts_only() {
+    use voxelcraft::entity::minecart::CartKind;
+
+    let diagonal = DVec3::new(1., 0., 1.);
+    for (kind, per_axis) in [(CartKind::Rideable, 0.4), (CartKind::Boat { wood: 0, chest: false }, 0.6)] {
+        let (w, mut s, mut e) = spear_scene();
+        s.player.vehicle = Some(e.spawn_cart(kind, s.player.pos));
+        s.player.yaw = std::f32::consts::FRAC_PI_4;
+        e.minecarts[0].rider = Some(s.id);
+        e.minecarts[0].vel = diagonal * 0.6;
+        e.seat_player(&w, &mut s.player, s.id);
+        let Outcome::Jab { reach: Some(jab), .. } = s.attack(0, &w, &mut e, false).unwrap() else { panic!() };
+        lower_wooden_spear(&mut s, &w, &mut e);
+        let (_, Some(charge)) = s.tick_draw_with_reach(0, true, &w, &mut e) else { panic!() };
+        // ProjectileUtil uses getKnownMovement. OldMinecartBehavior clamps
+        // horizontal components before projecting them onto the look.
+        near(jab.span, diagonal.normalize() * 2.5 + diagonal * per_axis, 1e-6, "jab span");
+        assert_eq!((jab.from, jab.span), (charge.from, charge.span));
+    }
+}
+
+#[test]
+fn spear_skips_invulnerable_mobs_even_in_creative_without_spending_a_contact() {
+    use voxelcraft::{entity::flags::Flag, rules::GameMode};
+
+    for mode in [GameMode::Survival, GameMode::Creative] {
+        let (w, mut s, mut e) = spear_scene();
+        s.set_mode(mode);
+        let flagged = spawn(&mut e, MobKind::Skeleton, 7.5, 4.5);
+        let protected = spawn(&mut e, MobKind::Skeleton, 8.5, 4.5);
+        e.ensure_mob_ids();
+        e.mobs[flagged].flags.set(Flag::Invulnerable, true);
+        e.mobs[protected].undead_mount.protection = 3.;
+        s.player.vel = DVec3::X * 6.;
+        s.player.sprinting = true;
+        let jab = s.attack(0, &w, &mut e, true).unwrap();
+        assert!(matches!(jab, Outcome::Jab { hits: 0, hit: None, .. }), "{mode:?}: {jab:?}");
+        lower_wooden_spear(&mut s, &w, &mut e);
+        assert!(s.tick_draw(0, true, &w, &mut e).is_none());
+        assert!(s.player.sprinting);
+        assert_eq!(s.player.vel, DVec3::X * 6.);
+        assert_eq!(s.inventory.get(0).unwrap().damage, 0);
+        assert!(e.mobs.iter().all(|m| m.vel == DVec3::ZERO && m.health == MobKind::Skeleton.max_health()));
+        // The same charge can hit on the very next tick after protection ends.
+        e.mobs[flagged].flags.set(Flag::Invulnerable, false);
+        e.mobs[protected].undead_mount.protection = 0.;
+        assert!(s.tick_draw(0, true, &w, &mut e).is_some());
+        assert!(e.mobs.iter().all(|m| m.health < MobKind::Skeleton.max_health()));
+    }
+}
+
+#[test]
+fn a_primed_sulfur_cube_is_still_a_spear_target() {
+    use voxelcraft::entity::flags::Flag;
+
+    let (w, mut s, mut e) = spear_scene();
+    let i = spawn(&mut e, MobKind::SulfurCube, 7.5, 4.5);
+    assert!(e.sulfur_swallow(i, Stack::new(Block::TNT, 1)));
+    e.mobs[i].flags.set(Flag::Invulnerable, true);
+    aim(&mut s, &e, i);
+    assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Jab { hits: 0, .. })));
+    assert!(e.use_sulfur_cube(i, Some(Stack::new(Item::FLINT_AND_STEEL, 1))).is_some());
+    charge(&mut s, 20);
+    assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Jab { hits: 1, .. })));
+}
+
+#[test]
+fn spear_checks_dragon_parts_before_the_parents_invulnerability() {
+    use voxelcraft::{entity::flags::Flag, rules::GameMode};
+
+    for mode in [GameMode::Survival, GameMode::Creative] {
+        for kinetic in [false, true] {
+            let (w, mut s, mut e) = spear_scene();
+            s.set_mode(mode);
+            s.player.vel = DVec3::X * 6.;
+            // Head and neck both cross the ray. Only the parent carries the flag.
+            e.wild_dragons.spawn(s.player.pos + DVec3::new(10., 2., 0.), -90.);
+            let dragon = &mut e.wild_dragons.dragons[0].dragon;
+            dragon.map_data.flags.set(Flag::Invulnerable, true);
+            let before = dragon.health;
+            let contacts = if kinetic {
+                lower_wooden_spear(&mut s, &w, &mut e);
+                assert!(s.tick_draw(0, true, &w, &mut e).is_some());
+                1
+            } else {
+                let jab = s.attack(0, &w, &mut e, false).unwrap();
+                assert!(matches!(jab, Outcome::Jab { hits: 2, .. }), "{jab:?}");
+                2
+            };
+            assert_eq!(s.inventory.get(0).unwrap().damage, if mode.is_creative() { 0 } else { contacts });
+            assert_eq!(e.wild_dragons.dragons[0].dragon.health < before, mode.is_creative());
+        }
+    }
+}
+
+#[test]
+fn a_spear_still_pushes_on_hurt_cooldown_and_during_the_withers_charge() {
+    let r = Reference::new();
+    let (x, z) = facing_east();
+    for charging in [false, true] {
+        for wither in [false, true] {
+            for level in [0, 1] {
+                let (w, mut s, mut e) = scene();
+                s.inventory.slots[0] = Some(enchanted(weapons::spear(Tier::Wood), &[(Enchantment::Knockback, level)]));
+                if wither {
+                    e.spawn_wither(DVec3::new(7.5, 145.0, 4.75), 0.0);
+                } else {
+                    let i = spawn(&mut e, MobKind::Zombie, 7.5, 4.75);
+                    e.attack(i, DVec3::X, 10.0);
+                }
+                let health = e.mobs[0].health;
+                e.mobs[0].vel = DVec3::new(-2.0, 2.0, 4.0);
+                let ground = e.mobs[0].on_ground;
+                let first = r.knock(mob_motion(&e, 0), knockback::DEFAULT_STRENGTH, 0.0, x, z, ground);
+                let expected = r.knock(first, 0.5 * f64::from(level), 0.0, x, z, ground);
+                stab(&mut s, &w, &mut e, charging, 6.0);
+                assert_eq!(e.mobs[0].health, health);
+                assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+                near(mob_motion(&e, 0), expected, 1e-9, "fixed push before Knockback, with no hurt push");
+                near(s.player.vel, DVec3::X * (6.0 * 0.6_f64.powi(1 + i32::from(level))), 1e-9, "attacker");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_liked_players_spear_pushes_the_allay_without_hurting_or_igniting_it() {
+    for charging in [false, true] {
+        for liked in [false, true] {
+            let (w, mut s, mut e) = scene();
+            s.inventory.slots[0] = Some(enchanted(
+                weapons::spear(Tier::Wood),
+                &[(Enchantment::Knockback, 1), (Enchantment::FireAspect, 1)],
+            ));
+            let i = spawn(&mut e, MobKind::Allay, 7.5, 4.5);
+            e.mobs[i].pos.y = s.player.eye().y - e.mobs[i].shape().height * 0.5;
+            let allay = e.mobs[i].allay.as_mut().unwrap();
+            allay.liked = Some(Stack::new(Item::STICK, 1));
+            allay.player = Some(if liked { s.id } else { PlayerId(9) });
+            stab(&mut s, &w, &mut e, charging, 6.0);
+            assert_eq!(e.mobs[i].health < MobKind::Allay.max_health(), !liked);
+            assert_eq!(e.mobs[i].burning, !liked);
+            assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+            near(mob_motion(&e, i), DVec3::new(knockback::DEFAULT_STRENGTH / 2.0 + 0.5, 0.4, 0.0), 1e-9, "allay");
+            near(s.player.vel, DVec3::X * (6.0 * 0.6 * 0.6), 1e-9, "attacker");
+        }
+    }
+}
+
+#[test]
+fn a_damage_only_spear_charge_has_no_hurt_push() {
+    let (w, mut s, mut e) = scene();
+    s.inventory.slots[0] = Some(enchanted(weapons::spear(Tier::Wood), &[(Enchantment::Knockback, 2)]));
+    let i = spawn(&mut e, MobKind::Zombie, 7.5, 4.5);
+    stab(&mut s, &w, &mut e, true, 5.0);
+    assert!(lost(&e, i) > 0.0);
+    assert_eq!(e.mobs[i].vel, DVec3::ZERO);
+    assert_eq!(s.player.vel, DVec3::X * 5.0);
+}
+
+#[test]
+fn a_loaded_sulfur_cube_adds_angled_spear_pushes_from_total_damage() {
+    // Dirt (regular archetype) has powers 0.4125 and 0.09, resistance -1.
+    // Aiming below the centre of the bottom face saturates the angle
+    // transfer: one third horizontal power, full vertical power. A quarter
+    // block off the centre line turns the facing push by 1.6 times the angle.
+    let (sin, cos) = (1.6 * (0.25_f64 / 3.0).atan()).sin_cos();
+    let horizontal = 0.4125 / 3.0 * 0.4 * 2.0;
+    let unit = DVec3::new(horizontal * cos, 0.09 * 1.2 * 2.0, horizontal * sin);
+    // A wooden jab deals 1 plus Sharpness I. At this pitch, speed 7 gives
+    // 1 + floor(6.06 * 0.7) + 1. A cube moving with the charge only gets
+    // knockback, so Player.stabAttack passes zero to SulfurCube.knockback.
+    for (charging, speed, total) in [(false, 0.0, 2.0_f64), (true, 0.0, 6.0), (true, 4.0, 0.0)] {
+        for level in [0, 2] {
+            let (w, mut s, mut e) = scene();
+            s.inventory.slots[0] = Some(enchanted(
+                weapons::spear(Tier::Wood),
+                &[(Enchantment::Sharpness, 1), (Enchantment::Knockback, level)],
+            ));
+            let i = spawn(&mut e, MobKind::SulfurCube, 7.5, 4.75);
+            assert!(e.sulfur_swallow(i, Stack::new(Block::DIRT, 1)));
+            s.player.pitch = -30_f32.to_radians();
+            let health = e.mobs[i].health;
+            let incoming = DVec3::new(speed, 0.0, 1.0);
+            e.mobs[i].vel = incoming;
+            stab(&mut s, &w, &mut e, charging, 7.0);
+            let added = unit * total.sqrt() * (1.0 + 0.25 * 0.5 * f64::from(level));
+            near(mob_motion(&e, i), incoming / 20.0 + added, 1e-6, "SulfurCube.knockback");
+            assert_eq!(e.mobs[i].health, health);
+            assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+        }
+    }
+}
+
+#[test]
+fn breaking_a_spear_restores_the_hurt_push_only_for_later_targets() {
+    let r = Reference::new();
+    let (x, z) = facing_east();
+    for charging in [false, true] {
+        let (w, mut s, mut e) = scene();
+        let mut spear = Stack::new(weapons::spear(Tier::Wood), 1);
+        spear.damage = spear.durability().unwrap() - 1;
+        s.inventory.slots[0] = Some(spear);
+        let first = spawn(&mut e, MobKind::Zombie, 7.0, 4.75);
+        let next = spawn(&mut e, MobKind::Zombie, 8.5, 4.75);
+        e.ensure_mob_ids();
+        stab(&mut s, &w, &mut e, charging, 6.0);
+        assert!(s.inventory.get(0).is_none());
+        assert!(lost(&e, first) > 0.0 && lost(&e, next) > 0.0);
+        let fixed = knockback::DEFAULT_STRENGTH;
+        near(mob_motion(&e, first), r.knock(DVec3::ZERO, fixed, 0.0, x, z, true), 1e-9, "spear");
+        let hurt = r.knock(DVec3::ZERO, fixed, 0.0, -4.0, -0.25, true);
+        near(mob_motion(&e, next), r.knock(hurt, fixed, 0.0, x, z, true), 1e-9, "empty hand");
+    }
+}
+
+#[test]
+fn spear_jabs_and_charges_apply_bane_after_a_direct_hit() {
+    for charging in [false, true] {
+        for kind in [MobKind::Spider, MobKind::CaveSpider, MobKind::Zombie] {
+            let (w, mut s, mut e) = scene();
+            s.inventory.slots[0] = Some(enchanted(weapons::spear(Tier::Wood), &[(Enchantment::BaneOfArthropods, 1)]));
+            let i = spawn(&mut e, kind, 7.5, 4.5);
+            aim(&mut s, &e, i);
+            stab(&mut s, &w, &mut e, charging, 6.0);
+            assert!(lost_kind(&e, i) > 0.0);
+            let slow = e.mobs[i].effects.get(Effect::Slowness).map(|a| (a.amplifier, a.ticks));
+            assert_eq!(slow, (kind != MobKind::Zombie).then_some((3, 30)), "{kind:?}, charging={charging}");
+        }
+    }
+}
+
+#[test]
+fn riptide_uses_the_players_attack_knockback_before_bouncing_back() {
+    let (w, mut s, mut e) = scene();
+    s.inventory.slots[0] = Some(enchanted(weapons::TRIDENT, &[(Enchantment::Riptide, 1)]));
+    s.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), 1.0);
+    s.player.in_water = true;
+    s.player.on_ground = false;
+    s.start_draw(0, &w, &mut e).unwrap();
+    for _ in 0..10 {
+        s.tick_draw(0, true, &w, &mut e);
+    }
+    s.release_draw(0, &w, &mut e).unwrap();
+    let velocity = s.player.vel;
+    let i = spawn(&mut e, MobKind::Zombie, 5.0, 4.5);
+    assert!(s.tick_weapons(&mut e).is_some());
+    let expected = knockback::DEFAULT_STRENGTH / 2.0 + 0.5;
+    near(mob_motion(&e, i), DVec3::new(expected, 0.4, 0.0), 1e-9, "spin attack");
+    near(s.player.vel, velocity * 0.6 * -0.2, 1e-6, "slowed before rebound");
+}
+
+#[test]
+fn wind_burst_uses_explosion_resistance_independently_of_the_mace_smash() {
+    let mut e = Entities::new(7);
+    let center = DVec3::new(3.0, 145.0, 4.5);
+    let golem = spawn(&mut e, MobKind::IronGolem, 6.5, 4.5);
+    let cow = spawn(&mut e, MobKind::Cow, 6.5, 4.5);
+    let resistance = attributes::by_id("explosion_knockback_resistance").unwrap();
+    e.mobs[cow].attributes.get_or_insert_with(Default::default).set_base(resistance, 1.0);
+    let armored = spawn(&mut e, MobKind::Nautilus, 6.5, 4.5);
+    let armor = enchanted(voxelcraft::equipment::NETHERITE_NAUTILUS_ARMOR, &[(Enchantment::BlastProtection, 2)]);
+    e.mobs[armored].set_worn(Slot::Body, Some(armor));
+    e.mobs[armored].attributes.get_or_insert_with(Default::default).set_base(resistance, 0.25);
+
+    e.smash_knockback_at(center + DVec3::X, None, PlayerId::HOST, false);
+    assert_eq!(e.mobs[golem].vel, DVec3::ZERO);
+    assert!(e.mobs[cow].vel.x > 0.0);
+    let before = [golem, cow, armored].map(|i| mob_motion(&e, i));
+
+    // ServerExplosion.hurtEntities at half of Wind Burst II's diameter.
+    e.wind_burst_mobs(center, 1.75, |_, _| 1.0);
+    let full = 0.5 * 1.75;
+    let blast = 0.25 + f64::from(0.3_f32);
+    for ((i, old), expected) in [golem, cow, armored].into_iter().zip(before).zip([full, 0.0, full * (1.0 - blast)]) {
+        let change = (mob_motion(&e, i) - old).length();
+        assert!((change - expected).abs() < 1e-9, "{:?}: {change} vs {expected}", e.mobs[i].kind);
+    }
+    let ordinary = f64::from(0.3_f32) + f64::from(0.1_f32);
+    assert!((before[2].x / before[1].x - (1.0 - ordinary)).abs() < 1e-9);
+}
+
+#[test]
+fn wind_burst_respects_cube_modifiers_and_explosion_exemptions() {
+    let mut e = Entities::new(5);
+    let center = DVec3::new(3.0, 145.0, 4.5);
+    let cube = spawn(&mut e, MobKind::SulfurCube, 6.5, 4.5);
+    assert!(e.sulfur_swallow(cube, Stack::new(Block::IRON_BLOCK, 1)));
+    let dirt = spawn(&mut e, MobKind::SulfurCube, 6.5, 4.5);
+    assert!(e.sulfur_swallow(dirt, Stack::new(Block::DIRT, 1)));
+    let resistance = attributes::by_id("explosion_knockback_resistance").unwrap();
+    e.mobs[dirt].attributes.get_or_insert_with(Default::default).set_base(resistance, 0.5);
+    let rider = spawn(&mut e, MobKind::Cow, 6.5, 4.5);
+    e.mobs[rider].riding = Some(1);
+    e.spawn_emerging_warden(center + DVec3::X);
+    e.wind_burst_mobs(center, 1.75, |_, _| 1.0);
+    // Iron gives a slow_flat cube 0.5 explosion resistance.
+    assert!((mob_motion(&e, cube).length() - 0.5 * 1.75 * 0.5).abs() < 1e-9);
+    // Dirt's -1 offsets the command's 0.5 before the lower bound is applied.
+    assert!((mob_motion(&e, dirt).length() - 0.5 * 1.75).abs() < 1e-9);
+    assert_eq!(e.mobs[rider].vel, DVec3::ZERO);
+    assert_eq!(e.mobs.last().unwrap().vel, DVec3::ZERO);
 }
 
 // --- Sweeping ---------------------------------------------------------------------------
@@ -642,6 +1068,25 @@ fn swept_victims_take_their_own_enchantment_bonus_scaled_by_the_charge() {
     assert!(smite > 0.0);
     let expected = knockback::sweep_damage(7.0, 2, smite, strength);
     assert!((lost(&e, c.beside) - expected).abs() < 1e-4, "{} vs {expected}", lost(&e, c.beside));
+}
+
+#[test]
+fn a_sweep_checks_impaling_against_each_victim() {
+    let (w, mut s, mut e) = scene();
+    // A command can put Impaling on a sword. Player.doSweepAttack
+    // evaluates damage for each neighbour, independently of the target.
+    s.inventory.slots[0] = Some(enchanted(Item::tool(ToolKind::Sword, Tier::Diamond), &[(Enchantment::Impaling, 2)]));
+    let target = spawn(&mut e, MobKind::Zombie, 6.5, 4.5);
+    let left = spawn(&mut e, MobKind::Nautilus, 6.5, 3.5);
+    let right = spawn(&mut e, MobKind::ZombieNautilus, 6.5, 5.5);
+    let other = spawn(&mut e, MobKind::Drowned, 5.5, 5.5);
+    aim(&mut s, &e, target);
+    charge(&mut s, 20);
+    assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Hit { sweep: true, .. })));
+    for i in [left, right] {
+        assert_eq!(lost_kind(&e, i), 1.0 + 2.5 * 2.0, "{:?}", e.mobs[i].kind);
+    }
+    assert_eq!(lost_kind(&e, other), 1.0, "drowned are not in #aquatic");
 }
 
 #[test]
@@ -835,6 +1280,95 @@ fn a_hit_with_extra_knockback_stops_an_agent_sprinting() {
 }
 
 #[test]
+fn a_cli_spear_jab_clears_held_sprint_only_when_it_pushes() {
+    use voxelcraft::player::MoveInput;
+    // Even full resistance leaves the attacker's causeExtraKnockback in effect.
+    for (distance, hit) in [(1.0, false), (3.0, true)] {
+        let (mut w, s, mut e) = scene();
+        let mut a = Agent::new(s.player.pos);
+        a.player.yaw = 0.0;
+        a.player.pitch = 0.0;
+        a.inventory.slots[0] = Some(Stack::new(weapons::spear(Tier::Wood), 1));
+        let i = spawn(&mut e, MobKind::IronGolem, s.player.pos.x + distance, s.player.pos.z);
+        charge(&mut a.session, 20);
+        a.hold(MoveInput { forward: 1.0, sprint: true, ..Default::default() }, false, false);
+        a.player.sprinting = true;
+        a.player.vel = DVec3::X * 5.0;
+        a.execute(Command::Attack, &mut w, &mut e, &[]).unwrap();
+        assert_eq!(lost_kind(&e, i) > 0.0, hit);
+        assert_eq!(e.mobs[i].vel, DVec3::ZERO);
+        assert_eq!(a.player.vel.x, if hit { 3.0 } else { 5.0 });
+        assert_eq!(a.player.sprinting, !hit);
+        assert_eq!(a.movement_input().sprint, !hit);
+        assert_eq!(a.movement_input().forward, 1.0);
+    }
+}
+
+#[test]
+fn a_cli_spear_charge_releases_held_sprint_only_on_a_push() {
+    use voxelcraft::player::MoveInput;
+    for (distance, speed, hurt, pushed) in [(8.0, 8.0, false, false), (3.5, 0.0, true, false), (3.5, 8.0, true, true)] {
+        let (mut w, s, mut e) = scene();
+        let mut a = Agent::new(s.player.pos);
+        a.player.on_ground = true;
+        a.player.yaw = 0.0;
+        a.player.pitch = 0.0;
+        a.inventory.slots[0] = Some(Stack::new(weapons::spear(Tier::Wood), 1));
+        let delay = weapons::spear::kinetic(Tier::Wood).delay_ticks;
+        a.execute(Command::Draw(delay + 3), &mut w, &mut e, &[]).unwrap();
+        for _ in 0..delay {
+            a.tick(&mut w, &mut e);
+        }
+        // A mob running toward a slow attacker takes damage without a facing push.
+        let i = spawn(&mut e, MobKind::IronGolem, a.player.pos.x + distance, a.player.pos.z);
+        e.mobs[i].vel = -DVec3::X * 6.0;
+        a.player.vel = DVec3::X * speed;
+        a.player.on_ground = false;
+        let input = MoveInput { forward: 1.0, sprint: true, ..Default::default() };
+        a.execute(Command::Run(input, 3, false), &mut w, &mut e, &[]).unwrap();
+        a.tick(&mut w, &mut e);
+        assert_eq!(lost_kind(&e, i) > 0.0, hurt);
+        assert_eq!(a.movement_input().forward, 1.0);
+        assert_eq!(a.movement_input().sprint, !pushed);
+        assert_eq!(a.player.sprinting, !pushed);
+        a.tick(&mut w, &mut e);
+        assert_eq!(a.player.sprinting, !pushed);
+    }
+}
+
+#[test]
+fn a_cli_riptide_push_releases_held_sprint_before_movement() {
+    use voxelcraft::entity::flags::Flag;
+    use voxelcraft::player::MoveInput;
+    for (distance, extra, immune) in [(3.0, 1.0, false), (0.5, 1.0, true), (0.5, 0.0, false), (0.5, 1.0, false)] {
+        let (mut w, s, mut e) = scene();
+        let mut a = Agent::new(s.player.pos);
+        a.inventory.slots[0] = Some(enchanted(weapons::TRIDENT, &[(Enchantment::Riptide, 1)]));
+        a.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), extra);
+        a.player.in_water = true;
+        a.player.on_ground = false;
+        a.start_draw(0, &w, &mut e).unwrap();
+        for _ in 0..weapons::trident::THROW_THRESHOLD {
+            a.tick_draw(0, true, &w, &mut e);
+        }
+        a.release_draw(0, &w, &mut e).unwrap();
+        assert!(a.spinning());
+        let i = spawn(&mut e, MobKind::Zombie, a.player.pos.x + distance, a.player.pos.z);
+        e.mobs[i].flags.set(Flag::Invulnerable, immune);
+        let input = MoveInput { forward: 1.0, sprint: true, ..Default::default() };
+        a.execute(Command::Run(input, 3, false), &mut w, &mut e, &[]).unwrap();
+        assert!(!a.player.sprinting);
+        a.tick(&mut w, &mut e);
+        let hurt = distance == 0.5 && !immune;
+        let pushed = hurt && extra > 0.0;
+        assert_eq!(lost_kind(&e, i) > 0.0, hurt);
+        assert_eq!(a.movement_input().forward, 1.0);
+        assert_eq!(a.movement_input().sprint, !pushed);
+        assert_eq!(a.player.sprinting, !pushed);
+    }
+}
+
+#[test]
 fn a_critical_hit_never_sweeps() {
     let (w, mut s, mut e) = scene();
     let c = crowd(&mut e);
@@ -888,14 +1422,17 @@ fn the_cli_agent_attacks_through_the_same_knockback_path() {
     let mut a = Agent::new(DVec3::new(4.5, 145., 4.5));
     a.player.on_ground = true;
     a.player.yaw = 0.0;
-    a.session.inventory.slots[0] =
-        Some(enchanted(Item::tool(ToolKind::Sword, Tier::Diamond), &[(Enchantment::Knockback, 1)]));
+    let sword = voxelcraft::agent::item_argument::parse(
+        r#"diamond_sword[enchantments={knockback:1},attribute_modifiers=[{type:"attack_knockback",amount:1.5,operation:"add_value",id:"test:push",slot:"mainhand"}]]"#,
+    )
+    .unwrap();
+    a.session.inventory.slots[0] = Some(sword);
     let i = spawn(&mut e, MobKind::Zombie, 6.5, 4.5);
     aim(&mut a.session, &e, i);
     charge(&mut a.session, 20);
     a.execute(Command::Attack, &mut w, &mut e, &[]).unwrap();
     let hurt = r.knock(DVec3::ZERO, knockback::DEFAULT_STRENGTH, 0.0, -2.0, 0.0, true);
-    let expected = r.knock(hurt, attack_strength_case(1, false), 0.0, fx, fz, true);
+    let expected = r.knock(hurt, (1.5 + 1.0) / 2.0, 0.0, fx, fz, true);
     near(mob_motion(&e, i), expected, 1e-9, "agent attack");
 }
 

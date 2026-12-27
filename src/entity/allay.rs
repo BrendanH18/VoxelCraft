@@ -5,6 +5,7 @@
 use super::{Ctx, Entities, EntityEvent, ItemEntity, Mob, MobKind, MobWorld, PlayerId, Rng};
 use crate::particles::{Burst, Detail, Kind, Request};
 use crate::session::events::Trigger;
+use crate::world::vibration::{ALLAY_LISTENER_RADIUS, block_center};
 use crate::{
     inventory::{Stack, stack_from_str, stack_to_string},
     physics,
@@ -148,18 +149,18 @@ impl Entities {
             // VibrationSelector chooses the nearest eligible note this tick.
             let selected = notes
                 .iter()
-                .filter(|&&p| {
-                    s.note.is_none_or(|liked| liked == p)
-                        && eye.distance_squared(p.as_dvec3() + DVec3::splat(0.5)) <= 256.
-                        && !occluded(world, p, eye)
+                .copied()
+                .filter(|&p| s.note.is_none_or(|liked| liked == p))
+                .filter_map(|p| {
+                    let source = block_center(p);
+                    let dist2 = eye.distance_squared(source);
+                    (dist2 <= f64::from(ALLAY_LISTENER_RADIUS.pow(2)) && !world.vibration_occluded(source, eye))
+                        .then_some((p, dist2))
                 })
-                .min_by(|a, b| {
-                    eye.distance_squared(a.as_dvec3() + DVec3::splat(0.5))
-                        .total_cmp(&eye.distance_squared(b.as_dvec3() + DVec3::splat(0.5)))
-                });
-            if let Some(&p) = selected {
-                let source = p.as_dvec3() + DVec3::splat(0.5);
-                let ticks = eye.distance(source).floor() as u16;
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((p, dist2)) = selected {
+                let source = block_center(p);
+                let ticks = dist2.sqrt().floor() as u16;
                 s.vibration = Some((p, ticks + 1));
                 // v1.14 Track 8: `VibrationParticleOption`, as a sculk
                 // listener's ([`crate::world::vibration::VibrationData::signal`]).
@@ -489,55 +490,6 @@ pub(super) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish
         } else {
             0.91
         } * 20.;
-}
-/// VibrationSystem.Listener: six rays between cell centers, each offset
-/// 1e-5 toward one face. Block tags, rather than collision shapes, occlude.
-fn occluded<W: MobWorld + ?Sized>(world: &W, p: IVec3, to: DVec3) -> bool {
-    let to = to.floor() + DVec3::splat(0.5);
-    [DVec3::X, DVec3::NEG_X, DVec3::Y, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z]
-        .into_iter()
-        .all(|side| wool_in_line(world, p.as_dvec3() + DVec3::splat(0.5) + side * f64::from(1e-5_f32), to))
-}
-fn wool_in_line<W: MobWorld + ?Sized>(world: &W, from: DVec3, to: DVec3) -> bool {
-    let delta = to - from;
-    let step = IVec3::from_array(delta.to_array().map(|v| {
-        if v > 0. {
-            1
-        } else if v < 0. {
-            -1
-        } else {
-            0
-        }
-    }));
-    let inv = DVec3::from_array(delta.to_array().map(|v| if v == 0. { f64::INFINITY } else { 1. / v.abs() }));
-    let mut cell = from.floor().as_ivec3();
-    let end = to.floor().as_ivec3();
-    let mut next = DVec3::ZERO;
-    for axis in 0..3 {
-        next[axis] =
-            if step[axis] > 0 { f64::from(cell[axis] + 1) - from[axis] } else { from[axis] - f64::from(cell[axis]) }
-                * inv[axis];
-    }
-    // A listener is at most 16 blocks away: even diagonal voxel traversal
-    // visits fewer than 96 cells. Keep the event hot path explicitly bounded.
-    for _ in 0..96 {
-        if world.block(cell).is_some_and(|b| b.wool_color().is_some()) {
-            return true;
-        }
-        if cell == end {
-            return false;
-        }
-        let axis = if next.x < next.y && next.x < next.z {
-            0
-        } else if next.y < next.z {
-            1
-        } else {
-            2
-        };
-        cell[axis] += step[axis];
-        next[axis] += inv[axis];
-    }
-    false
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]

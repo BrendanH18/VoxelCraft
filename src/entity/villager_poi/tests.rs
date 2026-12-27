@@ -313,6 +313,217 @@ fn potential_job_sites_and_foreign_memories_survive_a_save() {
     assert_eq!(l.job, Some(IVec3::new(1, 64, 2)));
 }
 
+#[test]
+fn local_villager_tickets_do_not_require_a_background_level() {
+    let mut e = Entities::new(13);
+    let i = villager(&mut e, DVec3::ZERO);
+    let owner = e.mobs[i].villager.as_mut().unwrap();
+    owner.home = Some(IVec3::X);
+    owner.meeting = Some(IVec3::Z);
+    let props = std::collections::BTreeMap::from([
+        ("villagers".to_owned(), e.villagers_to_string()),
+        ("stored_index".to_owned(), "b2,0,0x1|j3,0,0x1|m0,0,1x2".to_owned()),
+    ]);
+    assert!(!Entities::has_saved_away_claims(&props));
+}
+
+/// Java 26.4.1 `Raids.createOrExtendRaid` counts each occupied record
+/// once, including a bell with several tickets and a potential job site.
+#[test]
+fn raid_center_uses_occupied_pois_of_this_dimension_after_reload() {
+    use crate::entity::PlayerId;
+
+    let at = IVec3::new(0, 64, 0);
+    let bed = at - IVec3::X * 6;
+    let job = at + IVec3::X * 8;
+    let potential = at + IVec3::X * 2;
+    let shared = at - IVec3::X * 11;
+    let stored = at + IVec3::Z * 6;
+    let edge = at - IVec3::Z * 64;
+    let outside = edge + IVec3::X;
+    let w = village(&[
+        (bed, Block::BED_HEAD),
+        (job, Block::LECTERN),
+        (potential, Block::BARREL),
+        (shared, Block::BELL),
+        (stored, Block::BELL),
+        (edge, Block::BED_HEAD),
+        (outside, Block::BELL),
+        (at, Block::BELL),
+    ]);
+    let mut e = Entities::new(1);
+    let a = villager(&mut e, at.as_dvec3());
+    let b = villager(&mut e, at.as_dvec3() + DVec3::X);
+    let first = e.mobs[a].villager.as_mut().unwrap();
+    first.home = Some(bed);
+    first.job = Some(job);
+    first.meeting = Some(shared);
+    let second = e.mobs[b].villager.as_mut().unwrap();
+    second.potential_job = Some(potential);
+    second.meeting = Some(shared);
+
+    let mut back = Entities::new(2);
+    back.load_villagers(&e.villagers_to_string());
+    back.load_stored_index("m0,64,6x1|m1,64,-64x1");
+    // A villager in the Nether still holds this level's bed at exactly
+    // 64 blocks. The other occupied bell one block east is out of range.
+    let mut nether = Entities::new(3);
+    nether.dimension = Dimension::Nether;
+    nether.load_stored_index("A0,0,0,64,-64x1");
+    back.set_foreign_claims(nether.away_claims().into_iter().map(|(_, claim)| claim));
+    let id = back.create_or_extend_raid(&w, PlayerId::HOST, at, 0, true).unwrap();
+    // The six included POIs sum to (-7, 384, -58). Round down as BlockPos does.
+    let center = IVec3::new(-2, 64, -10);
+    assert_eq!(back.raids.get(id).unwrap().center, center);
+    let mut restored = Entities::new(4);
+    restored.raids.load(&back.raids.save());
+    assert_eq!(restored.raids.get(id).unwrap().center, center);
+}
+
+#[test]
+fn raid_center_falls_back_to_the_omen_for_foreign_or_replaced_pois() {
+    use crate::entity::PlayerId;
+
+    let home = IVec3::new(2, 0, 0);
+    let job = IVec3::new(3, 0, 0);
+    let bell = IVec3::new(4, 0, 0);
+    let w = village(&[(home, Block::BED_HEAD), (job, Block::LECTERN), (bell, Block::BELL)]);
+    let mut e = Entities::new(5);
+    let i = villager(&mut e, DVec3::ZERO);
+    let visitor = e.mobs[i].villager.as_mut().unwrap();
+    visitor.home = Some(home);
+    visitor.job = Some(job);
+    visitor.meeting = Some(bell);
+    visitor.tag_memories(Dimension::Nether);
+    // The stored villager's bed was replaced by the bell.
+    e.load_stored_index("b4,0,0x1");
+    let id = e.create_or_extend_raid(&w, PlayerId::HOST, IVec3::ZERO, 0, true).unwrap();
+    assert_eq!(e.raids.get(id).unwrap().center, IVec3::ZERO);
+    assert!(e.raids.villages.occupied.is_empty());
+}
+
+/// A 26.4.1 PoiSection with these two nearby beds has buckets 15 and 0
+/// through twelve homes, then 15 and 16. The other homes are outside
+/// both LocateHidingPlace searches, but still size the section's HOME set.
+#[test]
+fn hiding_uses_all_beds_in_the_section_to_order_nearby_homes() {
+    let west = IVec3::new(8, 64, 7);
+    let east = west + IVec3::X;
+    let mut e = Entities::new(6);
+    let i = villager(&mut e, DVec3::new(9.0, 64.5, 7.5));
+    for (size, expected) in [(12, east), (13, west)] {
+        let mut w = village(&[(west, Block::BED_HEAD), (east, Block::BED_HEAD)]);
+        for x in 0..size - 2 {
+            w.blocks.insert(IVec3::new(x, 64, 1), Block::BED_HEAD);
+        }
+        // Other POI types and other sections don't size this set.
+        w.blocks.insert(IVec3::new(1, 64, 15), Block::BELL);
+        w.blocks.insert(IVec3::new(16, 64, 1), Block::BED_HEAD);
+        for raid in [false, true] {
+            let s = e.mobs[i].villager.as_mut().unwrap();
+            s.bell_hide = 15.0;
+            s.raid_hide = raid;
+            s.hide_at = None;
+            e.villager_hiding(&w);
+            assert_eq!(v(&e, i).hide_at, Some(expected), "raid = {raid}");
+            assert!(!v(&e, i).hide_walk);
+        }
+    }
+}
+
+#[test]
+fn parked_passengers_keep_bed_and_bell_tickets_in_the_original_level() {
+    use crate::entity::{PlayerId, minecart::CartKind};
+
+    let home = IVec3::new(2, 0, 0);
+    let bell = IVec3::new(6, 0, 0);
+    let w = village(&[(home, Block::BED_HEAD), (bell, Block::BELL)]);
+    let mut here = Entities::new(11);
+    let mut away = Entities::new(12);
+    away.dimension = Dimension::Nether;
+    let boat = here.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::ZERO);
+    here.cart_mut(boat).unwrap().rider = Some(PlayerId::HOST);
+    let i = villager(&mut here, DVec3::ZERO);
+    here.mobs[i].riding = Some(boat);
+    let owner = here.mobs[i].villager.as_mut().unwrap();
+    owner.home = Some(home);
+    owner.meeting = Some(bell);
+    owner.map_variant = Some("taiga".into());
+    owner.hide_at = Some(home);
+    let check = |here: &mut Entities, away: &mut Entities| {
+        let claims = away.away_claims();
+        here.set_foreign_claims(claims.iter().filter(|(d, _)| *d == Dimension::Overworld).map(|(_, c)| *c));
+        here.refresh_villages(&w, true);
+        assert!(here.bed_claimed(home));
+        assert_eq!(here.meeting_claims(bell), 1);
+        assert_eq!(here.raids.villages.occupied, [home, bell]);
+        away.refresh_villages(&w, true);
+        assert!(away.raids.villages.occupied.is_empty());
+    };
+    check(&mut here, &mut away);
+    assert!(here.park_riders(boat, &[PlayerId::HOST]));
+    check(&mut here, &mut away);
+    let arrived = away.transfer_vehicle(&mut here, PlayerId::HOST, DVec3::Y, DVec3::ZERO, 0.0).unwrap();
+    assert_eq!(v(&away, 0).map_variant.as_deref(), Some("taiga"));
+    assert_eq!(v(&away, 0).hide_at, None, "hiding is a transient memory");
+    check(&mut here, &mut away);
+    assert!(away.park_riders(arrived, &[PlayerId::HOST]));
+    check(&mut here, &mut away);
+    here.transfer_vehicle(&mut away, PlayerId::HOST, DVec3::ZERO, DVec3::ZERO, 0.0).unwrap();
+    check(&mut here, &mut away);
+}
+
+#[test]
+fn newborn_respects_bed_tickets_in_both_directions_after_reload() {
+    use crate::inventory::Stack;
+    use crate::item::Item;
+
+    let taken = IVec3::new(2, 0, 0);
+    let free = IVec3::new(4, 0, 0);
+    let parent_bed = IVec3::new(-2, 0, 0);
+    let mut w = village(&[(taken, Block::BED_HEAD), (parent_bed, Block::BED_HEAD)]);
+    let mut away = Entities::new(7);
+    away.dimension = Dimension::Nether;
+    let i = villager(&mut away, DVec3::ZERO);
+    let owner = away.mobs[i].villager.as_mut().unwrap();
+    owner.home = Some(taken);
+    owner.tag_memories(Dimension::Overworld);
+    let mut nether = Entities::new(8);
+    nether.dimension = Dimension::Nether;
+    nether.load_villagers(&away.villagers_to_string());
+
+    let mut e = Entities::new(9);
+    e.village_time = 0.05; // Idle package.
+    e.set_foreign_claims(nether.away_claims().into_iter().map(|(_, claim)| claim));
+    let a = villager(&mut e, DVec3::ZERO);
+    let b = villager(&mut e, DVec3::X);
+    let visitor = e.mobs[a].villager.as_mut().unwrap();
+    visitor.home = Some(free);
+    visitor.tag_memories(Dimension::Nether);
+    e.mobs[b].villager.as_mut().unwrap().home = Some(parent_bed);
+    let try_breeding = |e: &mut Entities, w: &Village| {
+        for i in [a, b] {
+            let s = e.mobs[i].villager.as_mut().unwrap();
+            s.food[0] = Some(Stack::new(Item::BREAD, 3));
+            s.courtship = 1;
+        }
+        e.village_upkeep(1.0, w);
+    };
+    try_breeding(&mut e, &w);
+    assert_eq!(e.mobs.len(), 2, "no local ticket was free");
+    assert_eq!(v(&e, a).food_points(), 0, "the parents tried to breed");
+    // The visitor's home in the Nether doesn't claim this Overworld bed.
+    w.blocks.insert(free, Block::BED_HEAD);
+    try_breeding(&mut e, &w);
+    assert_eq!(e.mobs.len(), 3);
+    let mut back = Entities::new(10);
+    back.load_villagers(&e.villagers_to_string());
+    assert!(back.mobs[2].baby);
+    assert_eq!(v(&back, 2).home, Some(free));
+    assert!(v(&back, 2).local(Memory::Home));
+    assert!(!v(&back, a).local(Memory::Home));
+}
+
 /// v1.2 Track 6 (MOB-05a): `PoiTypes` registers every state of each job
 /// site block (`getBlockStates`), so a lectern holding a book or powered is
 /// still the librarian's job site, as are wall and ceiling grindstones,

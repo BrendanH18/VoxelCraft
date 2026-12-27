@@ -46,7 +46,7 @@ fn title_from_json(v: &Value) -> Option<TitleChange> {
     })
 }
 
-fn sound_to_json(s: &PlayedSound) -> Value {
+pub(super) fn sound_to_json(s: &PlayedSound) -> Value {
     json!(["sound", s.sound, s.source, s.pos.to_array(), s.volume, s.pitch])
 }
 
@@ -139,6 +139,7 @@ impl Game {
         // v1.11 Track 0: a dedicated server has no host among its players,
         // so no selector finds one.
         let no_host = !self.has_host();
+        let day_time = self.day_ticks();
         // v1.13 Track 7: what a mod sees when a command calls it.
         let view = voxelcraft::commands::modded::any().then(|| self.mod_view());
         // Each new level occupies one stable slot until all borrowed
@@ -158,6 +159,7 @@ impl Game {
                 &self.storage,
                 &self.overworld_props,
                 &self.agents.offline,
+                &self.portal_arrivals,
                 dimension,
             )));
             let level = &mut loaded.0;
@@ -232,6 +234,9 @@ impl Game {
         if let Some((max_players, function_level)) = limits {
             server.max_players = Some(max_players);
             server.function_level = function_level;
+        } else if self.lan.host.is_some() {
+            // Include the host, as the LAN advertisement does.
+            server.max_players = Some(voxelcraft::lan::MAX_PLAYERS);
         }
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
         server.difficulty = Some(self.difficulty);
@@ -264,8 +269,12 @@ impl Game {
         server.loot.registries = Some(&self.loot_registries);
         // v1.8 Track 7: what `/dialog show` finds by id.
         server.dialogs = Some(&self.dialogs.registry);
-        server.loot.day_time = Some(self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64);
-        server.loot.thundering = self.weather.thundering;
+        server.loot.day_time = Some(day_time);
+        server.loot.weather = Some(voxelcraft::atmosphere::Weather {
+            rain: self.weather.rain_level(),
+            thunder: self.weather.thunder_level(),
+        });
+        server.loot.thundering = self.weather.is_thundering();
         // v1.13 Track 7.
         server.mods = self.mods.server.clone();
         server.mod_view = view;
@@ -324,6 +333,7 @@ impl Game {
         // `#minecraft:load` runs again on the next tick.
         self.functions.replace_library(resources.functions);
         self.loot_registries = resources.loot;
+        self.update_all_level_environments();
         self.dialogs.registry = resources.dialogs;
         self.toasts.forget_advancements();
         for toasts in self.split.toasts.values_mut() {
@@ -543,20 +553,14 @@ impl Game {
                         bot.agent.heard_xp(Some(volume));
                     }
                 }
-                Output::Hurt(PlayerId::HOST, dead) => {
-                    if dead {
-                        self.audio.play_event(voxelcraft::event_cues::Cue::PlayerDeath, None, None);
-                        self.on_death();
-                    } else {
-                        self.audio.play(Sound::Hurt, None, 0.9, (0.92, 1.05));
-                    }
+                // The hit already queued its cry in the target's level.
+                Output::Hurt(_, false) => {}
+                Output::Hurt(PlayerId::HOST, true) => {
+                    self.audio.play_event(voxelcraft::event_cues::Cue::PlayerDeath, None, None);
+                    self.on_death();
                 }
                 // v1.12 Track 1: into the player's own level.
-                Output::Hurt(id, dead) => {
-                    if dead {
-                        self.command_death(id);
-                    }
-                }
+                Output::Hurt(id, true) => self.command_death(id),
                 Output::SilentWorld(_, line) => {
                     if let Ok(c) = Command::parse(&line.0)
                         && world_only(&c)
@@ -701,7 +705,7 @@ impl Game {
     /// `/playsound` on this computer alone. v1.13 Track 4: of any event the
     /// game or a loaded resource pack has; others are silent, as an unknown
     /// event is in Java.
-    fn play_command_sound(&mut self, s: &PlayedSound) {
+    pub(super) fn play_command_sound(&mut self, s: &PlayedSound) {
         let source = SoundSource::ALL.get(s.source).copied().unwrap_or(SoundSource::Master);
         self.audio.play_named(source, &s.sound, Some(s.pos), s.volume, s.pitch);
     }
@@ -862,6 +866,153 @@ mod sound_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_and_block_loot_share_the_clock_and_reloaded_enchantments() {
+        use crate::app::server::tests::{open_test_server, start_test_server};
+        use std::fs;
+        use voxelcraft::datapack::repository::new_pack_mcmeta;
+        use voxelcraft::enchant::Enchantment::{Mending, SilkTouch};
+        use voxelcraft::world::block::Block;
+
+        if !crate::app::isolated_pack_test() {
+            return;
+        }
+        let (mut game, dir) = open_test_server("loot-environment");
+        assert_eq!(game.world.loot_day_time, Some(game.day_ticks()));
+        let pack = game.data_packs.dir().unwrap().join("test");
+        let write = |name: &str, data: &str| {
+            let file = pack.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, data).unwrap();
+        };
+        write("pack.mcmeta", &new_pack_mcmeta("loot environment"));
+        write(
+            "data/demo/predicate/moon.json",
+            r#"{"type":"environment_attribute_check","attribute":"visual/moon_phase","value":"third_quarter"}"#,
+        );
+        write("data/demo/predicate/storm.json", r#"{"type":"weather_check","thundering":true}"#);
+        write(
+            "data/minecraft/loot_table/blocks/dirt.json",
+            r##"{"type":"block","pools":[{"rolls":1,"condition":"demo:moon","entries":[
+              {"type":"item","name":"book","modifier":{"type":"enchant_randomly","options":"#demo:gift"}}
+            ]}]}"##,
+        );
+        let gift = "data/demo/tags/enchantment/gift.json";
+        write(gift, r#"{"values":["mending"]}"#);
+        assert_eq!(game.run_console_command("reload"), ["Reloading!"]);
+        let check = |game: &mut Game, expected| {
+            assert_eq!(game.world.loot_day_time, Some(game.day_ticks()));
+            let reply = game.run_console_command("execute if predicate demo:moon");
+            let items = game.world.pack_block_drops(game.world_spawn, Block::DIRT, Default::default()).unwrap();
+            if let Some(enchantment) = expected {
+                assert_eq!(reply, ["Test passed"]);
+                assert_eq!(items.len(), 1);
+                assert_eq!(items[0].enchants.level(enchantment), 1);
+            } else {
+                assert_eq!(reply, ["Test failed"]);
+                assert!(items.is_empty());
+            }
+        };
+        game.run_console_command("tick freeze");
+        game.run_console_command("time set 6000");
+        game.run_console_command("time add 24000");
+        assert_eq!(game.day_ticks(), 30_000);
+        check(&mut game, None);
+        // A command opens the Nether and uses it before any player
+        // gets a tick there. A new level must inherit the current day.
+        assert!(game.level_index(Dimension::Nether).is_none());
+        game.run_console_command("execute in the_nether run forceload add 0 0");
+        let i = game.level_index(Dimension::Nether).unwrap();
+        assert_eq!(game.levels[i].world.loot_day_time, Some(30_000));
+        game.run_console_command("time add 24000");
+        assert_eq!(game.levels[i].world.loot_day_time, Some(54_000));
+        game.levels[i].world.loot_day_time = None;
+        game.weather.strength = 0.75;
+        game.weather.thundering = true;
+        game.weather.thunder = 1.;
+        game.tick();
+        assert_eq!(game.world.rain_level, 0.75);
+        assert!(game.world.raining);
+        assert_eq!(game.levels[i].world.loot_day_time, Some(54_000));
+        assert!(!game.levels[i].world.raining);
+        assert_eq!(game.levels[i].world.rain_level, 0.0);
+        assert_eq!(game.run_console_command("execute if predicate demo:storm"), ["Test failed"]);
+        game.weather.strength = 1.;
+        game.tick();
+        assert_eq!(game.run_console_command("execute if predicate demo:storm"), ["Test passed"]);
+        assert_eq!(game.run_console_command("execute in the_nether if predicate demo:storm"), ["Test failed"]);
+        check(&mut game, Some(Mending));
+        write(gift, r#"{"values":["silk_touch"]}"#);
+        assert_eq!(game.run_console_command("reload"), ["Reloading!"]);
+        check(&mut game, Some(SilkTouch));
+        assert!(game.stop_server());
+        drop(game);
+        let mut game = start_test_server(&dir);
+        check(&mut game, Some(SilkTouch));
+        // An extreme saved day count must saturate identically in both views.
+        game.day_count = i64::MAX;
+        game.update_level_environment();
+        assert_eq!(game.world.loot_day_time, Some(i64::MAX));
+        assert_eq!(game.with_command_server(None, |s, _| s.loot.day_time), Some(Some(i64::MAX)));
+        drop(game);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn desktop_chat_hears_only_the_lines_enabled_when_they_were_sent() {
+        use crate::app::server::tests::open_test_server;
+        use voxelcraft::commands::function::FunctionLibrary;
+
+        let (mut game, dir) = open_test_server("desktop-rule-feedback");
+        game.server = None;
+        game.lan.profile = "Host".into();
+        game.console.echo = false;
+        game.set_allow_commands(true);
+        let body = "gamerule send_command_feedback true\nreturn run gamerule random_tick_speed";
+        game.functions.replace_library(FunctionLibrary::from_sources([("test:enable".into(), body.into())], []));
+        game.console.clear_lines();
+        game.execute_line("/gamerule random_tick_speed 11");
+        game.execute_line("/gamerule send_command_feedback false");
+        assert!(!game.gamerules.bool("send_command_feedback"));
+        game.execute_line("/execute store result storage test value int 1 run function test:enable");
+        assert!(game.gamerules.bool("send_command_feedback"));
+        assert_eq!(game.command_storage.get("minecraft:test").int("value"), Some(11));
+        let lines = game.console.lines.iter().map(|line| line.as_str()).collect::<Vec<_>>();
+        assert_eq!(lines, ["Set random_tick_speed to 11", "Function test:enable returned 11"]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_functions_gamerule_change_and_return_survive_a_restart() {
+        use crate::app::server::tests::{open_test_server, start_test_server};
+        use voxelcraft::commands::function::FunctionLibrary;
+
+        let (mut game, dir) = open_test_server("function-rule-result");
+        // The deferred time change must also apply without a second
+        // source of feedback on the console.
+        let body = "gamerule random_tick_speed 17\ntime set 6000\nreturn run gamerule random_tick_speed";
+        game.functions.replace_library(FunctionLibrary::from_sources([("test:rule".into(), body.into())], []));
+        game.console.clear_lines();
+        assert!(game.server_console_line("execute store result storage test value int 1 run function test:rule"));
+        let lines = game.console.lines.iter().map(|line| line.as_str()).collect::<Vec<_>>();
+        assert_eq!(lines, ["Running function test:rule", "Function test:rule returned 17"]);
+        assert_eq!(game.gamerules.int("random_tick_speed"), 17);
+        assert!((game.day_time - 0.25).abs() < 1e-9);
+        assert!(game.stop_server());
+        drop(game);
+
+        let mut game = start_test_server(&dir);
+        assert_eq!(
+            game.run_console_command("data get storage test value"),
+            ["Storage minecraft:test has the following contents: 17"]
+        );
+        game.run_console_command("execute store result storage test again int 1 run gamerule random_tick_speed");
+        assert_eq!(game.command_storage.get("minecraft:test").int("again"), Some(17));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn what_a_guest_is_shown_survives_the_snapshot() {

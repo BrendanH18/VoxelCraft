@@ -243,6 +243,35 @@ fn mining_upper_door_and_bed_head_removes_both_halves_and_drops_once() {
         assert_eq!(w.drops.iter().map(|(_, s)| u32::from(s.count)).sum::<u32>(), 1);
     }
 }
+
+#[test]
+fn nether_gold_ore_drops_zero_or_one_experience_only_when_harvested_without_silk_touch() {
+    use voxelcraft::world::gen5_blocks::NETHER_GOLD_ORE;
+
+    // Blocks.NETHER_GOLD_ORE uses DropExperienceBlock with UniformInt.of(0, 1).
+    let pick = Stack::new(Item::tool(ToolKind::Pickaxe, Tier::Wood), 1);
+    let silk = Stack { enchants: Enchants::NONE.with(Enchantment::SilkTouch, 1), ..pick };
+    for (held, max_xp) in [(Some(pick), 1), (Some(silk), 0), (None, 0)] {
+        let (mut w, mut s, mut e) = scene(NETHER_GOLD_ORE, Dimension::Nether);
+        s.inventory.slots[0] = held;
+        let rules = GameRules::default();
+        let mut saw_zero = false;
+        let mut highest = 0;
+        for _ in 0..16 {
+            w.set_block(AT, NETHER_GOLD_ORE);
+            for _ in 0..s.mining_delay() {
+                s.tick_mining(0, &mut w, &mut e, &rules).unwrap();
+            }
+            assert!(matches!(finish(&mut s, &mut w, &mut e, &rules), Outcome::Broken { .. }));
+            let xp = e.orbs.drain(..).map(|orb| orb.value * orb.count).sum::<u32>();
+            saw_zero |= xp == 0;
+            highest = highest.max(xp);
+        }
+        assert!(saw_zero);
+        assert_eq!(highest, max_xp, "{held:?}");
+    }
+}
+
 #[test]
 fn invalid_actions_are_atomic_and_dropped_loot_obeys_the_gamerule() {
     let (mut w, mut s, mut e) = scene(Block::STONE, Dimension::Overworld);
@@ -712,6 +741,33 @@ fn shear_drops_match_the_reference_loot_tables() {
         }
     }
     assert!(checked >= 20, "shear coverage unexpectedly dropped: {checked}");
+}
+
+#[test]
+fn mining_either_half_of_tall_seagrass_restores_both_sources_and_drops_once() {
+    for upper in [true, false] {
+        for (mode, shears) in [(GameMode::Survival, true), (GameMode::Survival, false), (GameMode::Creative, true)] {
+            let (mut w, mut s, mut e) = scene(Block::WATER, Dimension::Overworld);
+            let low = if upper { AT - IVec3::Y } else { AT };
+            w.set_block(low - IVec3::Y, Block::STONE);
+            w.set_block(low, ob::SEAGRASS);
+            w.set_block(low + IVec3::Y, Block::WATER);
+            assert!(w.apply_bone_meal(low));
+            assert_eq!(w.get_block(low), Some(ob::TALL_SEAGRASS));
+            assert_eq!(w.get_block(low + IVec3::Y), Some(ob::TALL_SEAGRASS_TOP));
+            s.set_mode(mode);
+            s.inventory.slots[0] = shears.then(|| Stack::new(Item::SHEARS, 1));
+            assert_eq!(s.block_target(&w).map(|(p, _)| p), Some(AT));
+            finish(&mut s, &mut w, &mut e, &GameRules::default());
+            assert_eq!(w.get_block(low), Some(Block::WATER));
+            assert_eq!(w.get_block(low + IVec3::Y), Some(Block::WATER));
+            if shears && mode.is_survival() {
+                assert_eq!(w.drops, vec![(AT, Stack::new(ob::SEAGRASS, 2))]);
+            } else {
+                assert!(w.drops.is_empty());
+            }
+        }
+    }
 }
 
 #[test]

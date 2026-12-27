@@ -182,7 +182,7 @@ fn invulnerability_blocks_damage_and_knockback_without_immunity_to_creative() {
     assert_eq!(e.mobs[0].vel, DVec3::ZERO);
     e.explode(&Grid::flat(0), AT + DVec3::Y, 4.);
     assert_eq!(e.mobs[0].health, 10.);
-    assert!(e.player_melee_as(0, hit, true).1);
+    assert!(e.player_melee_as(0, hit, true, crate::knockback::SPRINT_BONUS).1);
     assert!(e.mobs[0].health < 10.);
     assert!(e.mobs[0].refuses_hit(100.));
     assert!(e.mobs[0].flags.has(Flag::Invulnerable));
@@ -250,7 +250,7 @@ fn silent_frames_still_turn_and_invisible_stands_refuse_ordinary_damage() {
     assert_eq!(e.decor[0].pos, AT);
     assert!(e.decor_ray(eye, dir, 4.).is_some());
     assert!(e.hurt_decor(eye, dir, 4., true).is_none());
-    e.blast_decor(AT, 4.);
+    e.explode(&Grid::flat(0), AT, 4.);
     assert_eq!(e.decor.len(), 1);
 }
 

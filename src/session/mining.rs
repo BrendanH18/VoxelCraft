@@ -171,17 +171,13 @@ impl PlayerSession {
         // Held input survives a missed ray or adapter error. Re-aiming is a
         // continue, not a new press; a changed target starts at zero.
         let started = !std::mem::replace(&mut self.mining.held, true);
-        let (pos, face) = if held.is_some_and(|s| s.item == crate::item::Item::SCAFFOLDING) {
-            world
-                .raycast_scaffolding(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
-                .map(|h| (h.cell, h.normal))
-        } else if held.is_some_and(|s| s.item == Item::DEBUG_STICK) && self.debug_stick_occluded(world, entities, slot)
-        {
-            None
-        } else {
-            self.block_target_with(world, slot)
-        }
-        .ok_or("no block in reach")?;
+        let (pos, face) =
+            if held.is_some_and(|s| s.item == Item::DEBUG_STICK) && self.debug_stick_occluded(world, entities, slot) {
+                None
+            } else {
+                self.block_target_with(world, slot)
+            }
+            .ok_or("no block in reach")?;
         // v1.7 Track 5 (DEF-03): `mayInteract`: nothing outside the world
         // border breaks (`startDestroyBlock`).
         if !world.border.contains_block(pos) {

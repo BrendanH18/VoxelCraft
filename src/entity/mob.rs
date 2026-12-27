@@ -665,6 +665,12 @@ impl MobKind {
         }
     }
 
+    /// The target type check in Java 26.4.1's base `Mob.canAttack`.
+    /// A ghast can still hurt or frighten a mob. A warden uses its own rule.
+    pub(super) fn can_be_mob_target(self) -> bool {
+        self != Self::Ghast
+    }
+
     /// Whether this kind belongs to the hostile spawning group, including neutral monsters.
     pub fn is_hostile(self) -> bool {
         matches!(
@@ -907,6 +913,11 @@ impl MobKind {
             MobKind::ZombifiedPiglin => (5.0, Cause::mob("was slain by a zombified piglin")),
             MobKind::Enderman => (7.0, Cause::mob("was slain by an enderman")),
             MobKind::Blaze => (6.0, Cause::mob("was slain by a blaze")),
+            // AbstractSkeleton inherits Monster's default attack damage.
+            MobKind::Skeleton => (2.0, Cause::mob("was slain by a skeleton")),
+            MobKind::Stray => (2.0, Cause::mob("was slain by a stray")),
+            MobKind::Bogged => (2.0, Cause::mob("was slain by a bogged")),
+            MobKind::Parched => (2.0, Cause::mob("was slain by a parched")),
             MobKind::WitherSkeleton => (8.0, Cause::mob("was slain by a wither skeleton")),
             MobKind::Husk => (3.0, Cause::mob("was slain by a husk")),
             MobKind::Drowned => (3.0, Cause::mob("was slain by a drowned")),
@@ -2344,32 +2355,48 @@ impl Mob {
         self.take_damage(amount, knockback.is_some(), bypass_wolf_armor, rng)
     }
 
-    /// Explosion damage, which carries no hit knockback (`#no_knockback`),
-    /// then `Entity.pushFromExplosion` adds `push` (blocks per tick) to the
-    /// motion. Returns `true` if this killed the mob.
-    pub fn blast(&mut self, amount: f32, push: DVec3, rng: &mut Rng) -> bool {
-        // `Warden.ignoreExplosion` while digging or emerging, and
-        // `WitherBoss.hurtServer` refusing everything while it charges.
-        if !self.alive()
-            || self.exhibit
-            || self.flags.has(super::flags::Flag::Invulnerable)
-            || self.warden.as_ref().is_some_and(|s| s.digging_or_emerging())
+    /// These mobs refuse the damage but still take the explosion's push.
+    pub(super) fn immune_to_blast_damage(&self) -> bool {
+        self.flags.has(super::flags::Flag::Invulnerable)
             || self.wither.as_ref().is_some_and(|s| s.invul > 0)
+            || self.sulfur_shrugs_off(crate::simulation::damage::DamageType::Explosion)
+    }
+
+    /// Explosion damage carries no hit knockback (`#no_knockback`).
+    /// `ServerExplosion.hurtEntities` then applies resistance to the blast's
+    /// own `push` (blocks per tick), even when the damage was refused.
+    pub fn blast(&mut self, amount: f32, push: DVec3, rng: &mut Rng) -> bool {
+        self.blast_from(amount, push, None, rng)
+    }
+
+    /// A blast with an explicit DamageSource, as supplied by MinecartTNT.
+    /// Keep its cause for pet deaths and its direct entity for advancements.
+    pub(super) fn blast_from(
+        &mut self,
+        amount: f32,
+        push: DVec3,
+        source: Option<(Cause, &'static str)>,
+        rng: &mut Rng,
+    ) -> bool {
+        if self.ignores_explosion() {
+            return false;
+        }
+        let killed = if self.immune_to_blast_damage()
+            || self.gate.is_some() && !self.refuses_hit_itself(amount) && self.turns_hit_away(amount, true)
         {
-            return false;
+            false
+        } else {
+            if let Some((cause, direct)) = source {
+                self.hit_cause = Some(cause);
+                self.blow = Some(Blow::new(cause.kind.id(), direct));
+            } else {
+                self.hit_cause = Some(Cause::TNT);
+            }
+            self.take_damage(amount, true, false, rng)
+        };
+        if let Some(resistance) = self.explosion_push_resistance() {
+            self.vel += push * (1.0 - resistance) * crate::knockback::TICK_RATE;
         }
-        if self.sulfur_shrugs_off(crate::simulation::damage::DamageType::Explosion) {
-            self.vel += push * crate::knockback::TICK_RATE;
-            return false;
-        }
-        // v1.13 Track 5: a mod refuses the hurt, not the push.
-        if self.gate.is_some() && !self.refuses_hit_itself(amount) && self.turns_hit_away(amount, true) {
-            self.vel += push * crate::knockback::TICK_RATE;
-            return false;
-        }
-        self.hit_cause = Some(Cause::TNT);
-        let killed = self.take_damage(amount, true, false, rng);
-        self.vel += push * crate::knockback::TICK_RATE;
         killed
     }
 
@@ -2417,7 +2444,12 @@ impl Mob {
         // v1.0 second gap round R12c: `WolfArmor`'s absorption skips damage
         // types in `#bypasses_wolf_armor` (the dragon's breath is
         // `indirect_magic`).
-        let bypass = self.hit_cause.is_some_and(|c| c.kind.is(crate::simulation::damage::DamageTag::BypassesWolfArmor));
+        // Thorns skips wolf armor only. take_damage checks that tag
+        // separately, while this flag would also skip worn gear and Protection.
+        let bypass = self.hit_cause.is_some_and(|c| {
+            c.kind != crate::simulation::damage::DamageType::Thorns
+                && c.is(crate::simulation::damage::DamageTag::BypassesWolfArmor)
+        });
         self.take_damage(amount, true, bypass, rng)
     }
 
@@ -3058,10 +3090,10 @@ impl Mob {
             if outcome.heal > 0.0 {
                 self.health = (self.health + outcome.heal).min(self.max_health());
             }
-            // `onAttributeUpdated(MAX_HEALTH)` when Health Boost runs out.
+            // `LivingEntity.onAttributeUpdated(MAX_HEALTH)` also runs when
+            // a weaker hidden boost takes over. Its modifier is already live.
             if self.effects.max_health_bonus() < boosted {
-                let base = self.mount.as_ref().map_or(self.max_health(), |s| s.max_health);
-                self.health = self.health.min(base + self.effects.max_health_bonus());
+                self.health = self.health.min(self.max_health());
             }
             // v1.0 gap Track 8d: each effect hurts on its own
             // (`hurtServer(magic, 1)`, `hurtServer(wither, 1)`), so the hurt
@@ -3386,11 +3418,6 @@ impl Mob {
                 p.reset_fall();
             }
             self.honey_sliding = true;
-        }
-        let wolf_fall = self.wolf_armor.as_mut().map_or(0.0, |s| std::mem::take(&mut s.pending_fall));
-        if wolf_fall > 0.0 {
-            let cause = std::mem::replace(&mut self.pending_fall_cause, Cause::FALL);
-            self.damage_from(wolf_fall, cause, rng);
         }
         self.take_fall(rng);
         // R11: `FarmlandBlock.fallOn` for a landing mob (the world applies
@@ -4201,14 +4228,19 @@ impl Mob {
         let goal = self.hunt?;
         let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
         let dist = flat.length();
+        let eye = goal + DVec3::Y * self.hunt_eye;
+        let can_strike = self.attack_cooldown <= 0.0
+            && self.kind.is_zombie()
+            && self.zombie_goals().and_then(|g| g.villager).is_some_and(|(_, shape)| self.in_melee_reach(goal, shape));
+        let sees = (can_strike || dist > 0.9) && line_of_sight(world, self.look_eye(), eye);
+        if can_strike && sees {
+            self.attack_cooldown = ATTACK_COOLDOWN;
+            self.attack_anim = 0.4;
+            self.strike = true;
+        }
         if dist > 1e-4 {
             // `MeleeAttackGoal.tick`: `setLookAt(target, 30, 30)`.
-            self.set_look_at(goal + DVec3::Y * self.hunt_eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
-            if dist <= 1.5 && self.attack_cooldown <= 0.0 && self.kind.is_zombie() {
-                self.attack_cooldown = ATTACK_COOLDOWN;
-                self.attack_anim = 0.4;
-                self.strike = true;
-            }
+            self.set_look_at(eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
             if dist <= 0.9 {
                 return Some((None, 0.0));
             }
@@ -4218,7 +4250,6 @@ impl Mob {
             } else {
                 self.kind.chase_speed()
             };
-            let sees = line_of_sight(world, self.look_eye(), goal + DVec3::Y * self.hunt_eye);
             return Some((self.pursue(world, goal, speed, sees, true, rng), speed));
         }
         None
@@ -4684,7 +4715,7 @@ impl Mob {
         self.burn_timer += dt;
         if self.burn_timer >= 1.0 && self.alive() {
             self.burn_timer -= 1.0;
-            self.damage_from(if sunburn { 2.0 } else { 1.0 }, Cause::ON_FIRE, rng);
+            self.damage_from(1.0, Cause::ON_FIRE, rng);
         }
     }
 }
@@ -4846,6 +4877,8 @@ impl Mob {
     }
 }
 
+#[cfg(test)]
+mod combat_target_tests;
 #[cfg(test)]
 mod r11c_tests;
 #[cfg(test)]

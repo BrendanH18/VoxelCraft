@@ -660,35 +660,53 @@ impl Eye {
 /// The sky colour overhead (`visual/sky_color` through its layers), with a
 /// lightning flash lerped in.
 pub fn sky_color(eye: &Eye) -> Rgb {
-    let mut sky = eye.local.sky;
-    if eye.dimension.has_day_timeline() {
-        sky = mul3(sky, day_rgb(&DAY_SKY, eye.day_ticks));
-    }
-    let sky = eye.weather_layer().sky(sky);
+    let sky = sky_attribute(eye.dimension, eye.day_ticks, eye.weather_layer(), eye.local.sky);
     if eye.lightning() { lerp3(0.22, sky, [0.8, 0.8, 1.0]) } else { sky }
+}
+
+/// Environment attributes before camera effects, also sampled by loot
+/// predicates with the biome at a single block and no spatial blending.
+pub(crate) fn sky_attribute(d: Dimension, ticks: f64, weather: Weather, sky: Rgb) -> Rgb {
+    weather.sky(if d.has_day_timeline() { mul3(sky, day_rgb(&DAY_SKY, ticks)) } else { sky })
+}
+
+pub(crate) fn fog_attributes(d: Dimension, ticks: f64, weather: Weather, fog: Rgb) -> (Rgb, Rgba) {
+    let (fog, sunrise) = if d.has_day_timeline() {
+        (mul3(fog, day_rgb(&DAY_FOG, ticks)), day_argb(&DAY_SUNRISE, ticks))
+    } else {
+        (fog, d.visuals().sunrise)
+    };
+    (weather.fog(fog), weather.sunrise(sunrise))
 }
 
 /// `visual/sky_light_factor` and `visual/sky_light_color` for the lightmap.
 pub fn sky_light(eye: &Eye) -> (f32, Rgb) {
-    let visual = eye.dimension.visuals();
+    let (factor, color) = sky_light_attributes(eye.dimension, eye.day_ticks, eye.weather_layer());
+    (if eye.lightning() { 1.0 } else { factor }, color)
+}
+
+pub(crate) fn sky_light_attributes(d: Dimension, ticks: f64, weather: Weather) -> (f32, Rgb) {
+    let visual = d.visuals();
     let (mut factor, mut color) = (visual.sky_light_factor, visual.sky_light_color);
-    if eye.dimension.has_day_timeline() {
-        factor *= sample(&DAY_SKY_LIGHT_FACTOR, eye.day_ticks, lerp);
-        color = mul3(color, day_rgb(&DAY_SKY_LIGHT_COLOR, eye.day_ticks));
+    if d.has_day_timeline() {
+        factor *= sample(&DAY_SKY_LIGHT_FACTOR, ticks, lerp);
+        color = mul3(color, day_rgb(&DAY_SKY_LIGHT_COLOR, ticks));
     }
-    let weather = eye.weather_layer();
-    factor = if eye.lightning() { 1.0 } else { weather.sky_light_factor(factor).clamp(0.0, 1.0) };
-    (factor, weather.sky_light_color(color))
+    (weather.sky_light_factor(factor).clamp(0.0, 1.0), weather.sky_light_color(color))
 }
 
 /// The cloud colour (`visual/cloud_color` through its layers). Alpha 0 means
 /// Java draws no clouds.
 pub fn cloud_color(eye: &Eye) -> Rgba {
-    let mut color = eye.dimension.visuals().cloud_color;
-    if eye.dimension.has_day_timeline() {
-        color = mul4(color, day_argb(&DAY_CLOUD, eye.day_ticks));
+    cloud_attribute(eye.dimension, eye.day_ticks, eye.weather_layer())
+}
+
+pub(crate) fn cloud_attribute(d: Dimension, ticks: f64, weather: Weather) -> Rgba {
+    let mut color = d.visuals().cloud_color;
+    if d.has_day_timeline() {
+        color = mul4(color, day_argb(&DAY_CLOUD, ticks));
     }
-    eye.weather_layer().cloud(color)
+    weather.cloud(color)
 }
 
 /// Independent rotations for the Overworld skybox. The star rotation is
@@ -761,14 +779,8 @@ pub fn fog(eye: &Eye, rain_fog: RainFog) -> Fog {
         Medium::PowderSnow => rgb(0x9FBBCC),
         Medium::Water => eye.local.water_fog,
         Medium::Air => {
-            let mut fog = eye.local.fog;
-            sunrise = d.visual.sunrise;
-            if d.day {
-                fog = mul3(fog, day_rgb(&DAY_FOG, eye.day_ticks));
-                sunrise = day_argb(&DAY_SUNRISE, eye.day_ticks);
-            }
-            sunrise = weather.sunrise(sunrise);
-            fog = weather.fog(fog);
+            let (mut fog, dawn) = fog_attributes(eye.dimension, eye.day_ticks, weather, eye.local.fog);
+            sunrise = dawn;
             if chunks >= 4.0 {
                 // The sun sets in the west (-x) after noon and rises in the east.
                 let sin = if d.day { day_sun_angle_sin(eye.day_ticks) } else { d.visual.sun_angle.to_radians().sin() };

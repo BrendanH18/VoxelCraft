@@ -15,6 +15,7 @@ use super::{Ai, Mob, MobKind, yaw_dir};
 use crate::entity::path::{self, Caps, Evaluator, Malus, Mover, PathType};
 use crate::entity::{Ctx, MobWorld, Rng};
 use crate::world::block::Block;
+pub(crate) use crate::world::overworld_blocks::is_sand;
 
 impl MobKind {
     /// Whether this kind walks with Java's ground navigation. Flyers, hopping
@@ -259,6 +260,10 @@ impl Mob {
             .kind
             .nav_caps((shape.half_width * 2.0) as f32, shape.height as f32)
             .follow_range(self.follow_range() as f32);
+        // `WalkNodeEvaluator` plans steps with the same attribute as movement.
+        if let Some(step) = self.changed_attribute("step_height") {
+            caps.step = step as f32;
+        }
         // R10 (MOB-02b): `Bee.createNavigation`'s `setRequiredPathLength(48)`
         // (`getMaxPathLength` is the larger of it and the follow range).
         if self.kind == MobKind::Bee {
@@ -854,11 +859,6 @@ impl Mob {
         }
         target
     }
-}
-
-/// `BlockTags.SAND`: sand, red sand and suspicious sand.
-pub(crate) fn is_sand(b: Block) -> bool {
-    matches!(b, Block::SAND | Block::RED_SAND)
 }
 
 /// `BlockPos.withinBoxByManhattanDistance(origin, rx, ry, rz)` offsets in

@@ -314,13 +314,20 @@ fn falls_levitation_and_blasts_are_measured() {
         p.s.player.on_ground = true;
         p.tick();
     };
+    p.s.player.pos.y = 315.0;
+    p.s.blown_by("wind charge");
     fall(&mut p, 310.0, -60.0);
+    assert!(p.s.watch.explosion.is_none(), "a later, unrelated fall cannot claim this impact");
     p.not("adventure/fall_from_world_height", "fall_from_world_height");
     fall(&mut p, 321.0, -60.0);
     p.earned("adventure/fall_from_world_height", "fall_from_world_height");
 
     p.s.player.pos = P.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
     let key = ("adventure/who_needs_rockets", "who_needs_rockets");
+    let mut agent = crate::agent::Agent::new(p.s.player.pos);
+    agent.session.blown_by("wind charge");
+    agent.hurt_blast(1.0, crate::entity::wither::BLAST_CAUSE, "wither skull", DVec3::X, DVec3::Y, &mut p.e);
+    assert_eq!(agent.session.watch.explosion, Some((agent.session.player.pos, "wither skull")));
     for (burst, done) in [(WindBurst::breeze(p.s.player.pos), false), (WindBurst::charge(p.s.player.pos, None), true)] {
         crate::entity::wind::wind_burst(&mut p.w, &mut p.e, &mut [&mut p.s], &burst);
         fall(&mut p, 158.0, 150.0);
@@ -431,6 +438,61 @@ fn the_whole_pack_needs_each_wolf_coat_tamed() {
         assert_eq!(p.s.advancements.is_done(advancement::by_key(key).unwrap()), n == 8, "after {v:?}");
         p.e.mobs.clear();
     }
+}
+
+#[test]
+fn a_pumpkin_used_by_hand_reports_the_placed_block_or_the_built_golem() {
+    use crate::world::vibration::GameEvent;
+
+    for complete in [false, true] {
+        let mut p = Play::new();
+        let neck = P + IVec3::X * 3 + IVec3::Y;
+        let head = neck - IVec3::X;
+        p.w.set_block(neck, Block::IRON_BLOCK);
+        if complete {
+            for at in [neck + IVec3::X, neck - IVec3::Z, neck + IVec3::Z] {
+                p.w.set_block(at, Block::IRON_BLOCK);
+            }
+        }
+        p.look(neck.as_dvec3() + DVec3::splat(0.5));
+        p.w.set_entity_listeners(true);
+        p.s.inventory.slots[0] = Some(item("carved pumpkin"));
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+        p.s.use_held(0, &mut p.w, &mut p.e, &ctx).unwrap().expect("place pumpkin");
+        assert!(p.s.inventory.get(0).is_none());
+        let placed =
+            p.s.events.iter().any(|e| matches!(e, PlayerEvent::Trigger(f) if f.trigger == Trigger::PlacedBlock));
+        assert_eq!(placed, !complete);
+        let events = p.w.take_entity_game_events();
+        let event = events.iter().find(|e| e.event == GameEvent::BlockPlace).unwrap();
+        assert_eq!(event.source.player, Some(p.s.id));
+        assert_eq!(event.affected, p.w.get_block(head));
+        assert_eq!(event.affected.unwrap().base(), if complete { Block::AIR } else { Block::CARVED_PUMPKIN });
+        assert_eq!(p.e.mobs.len(), usize::from(complete));
+        p.tick();
+        assert_eq!(p.has("adventure/summon_iron_golem", "summoned_golem"), complete);
+    }
+}
+
+#[test]
+fn carving_a_build_summons_the_golem_and_only_drops_the_seeds() {
+    let mut p = Play::new();
+    let head = P + IVec3::X * 2 + IVec3::Y;
+    p.w.set_block(head, Block::PUMPKIN);
+    p.w.set_block(head + IVec3::X, Block::SNOW);
+    p.w.set_block(head + IVec3::X * 2, Block::SNOW);
+    p.look(head.as_dvec3() + DVec3::splat(0.5));
+    p.w.set_entity_listeners(true);
+    p.use_item(Stack::new(Item::SHEARS, 1));
+    assert_eq!(p.e.mobs.len(), 1);
+    assert_eq!(p.e.mobs[0].kind, MobKind::SnowGolem);
+    assert_eq!(p.e.items.len(), 1);
+    assert_eq!(p.e.items[0].stack, Stack::new(Item::PUMPKIN_SEEDS, 4));
+    assert!(p.w.drops.is_empty());
+    let events = p.w.take_entity_game_events();
+    assert!(
+        events.iter().any(|e| e.event == crate::world::vibration::GameEvent::Shear && e.source.player == Some(p.s.id))
+    );
 }
 
 #[test]
@@ -608,6 +670,48 @@ fn shots_shields_and_deaths_earn_theirs() {
 }
 
 #[test]
+fn brewing_stand_counts_each_potion_taken_through_storage_once() {
+    let mut p = Play::new();
+    let at = P + IVec3::X;
+    p.w.set_block(at, Block::BREWING_STAND);
+    let mut menu =
+        StorageScreen { session: &mut p.s, world: &mut p.w, entities: &mut p.e, storage: Storage::Brewing(at) };
+    let slot = StorageSlot::BrewBottle(2);
+    let water = item("water bottle");
+    let count = |s: &PlayerSession| {
+        s.events
+            .iter()
+            .filter(|event| matches!(event, PlayerEvent::Trigger(f) if f.trigger == Trigger::BrewedPotion))
+            .count()
+    };
+
+    // With an occupied cursor, PICKUP exchanges stacks via setByPlayer alone.
+    menu.set(slot, Some(water));
+    menu.session.inventory.cursor = Some(item("glass bottle"));
+    menu.click(slot, false);
+    assert_eq!(menu.session.inventory.cursor.take(), Some(water));
+    assert_eq!(count(menu.session), 0);
+
+    // PotionSlot checks the component on the old stack, including its removal.
+    let empty = water.with_own("potion_contents", None).unwrap();
+    menu.set(slot, Some(empty));
+    menu.session.inventory.slots[0] = Some(water);
+    menu.swap(slot, 0);
+    assert_eq!(menu.session.inventory.slots[0], Some(empty));
+    assert_eq!(count(menu.session), 0);
+
+    // SWAP takes the old stack even when its replacement is identical.
+    menu.session.inventory.slots[0] = Some(water);
+    menu.swap(slot, 0);
+    assert_eq!(count(menu.session), 1);
+    assert_eq!(menu.throw(slot, false), Some(water));
+    assert_eq!(menu.throw(slot, false), None);
+    assert_eq!(count(menu.session), 2);
+    p.tick();
+    p.earned("nether/brew_potion", "potion");
+}
+
+#[test]
 fn machines_and_tables_earn_theirs() {
     let mut p = Play::new();
     // A brewing stand's bottle.
@@ -776,11 +880,23 @@ fn crossbows_shields_and_rods_earn_theirs() {
     p.not("adventure/two_birds_one_arrow", "two_birds");
 
     // Only a blocked projectile counts.
-    for (cause, done) in [(Cause::mob("was slain by a zombie"), false), (Cause::ARROW, true)] {
-        p.s.report_blocked(cause);
+    p.s.inventory.slots[0] = Some(item("shield"));
+    assert!(p.s.start_blocking(0, &p.w));
+    for _ in 0..crate::session::hands::SHIELD_DELAY {
+        p.s.tick_blocking(0, true);
+    }
+    for (cause, done) in [(Cause::mob("was slain by a zombie"), false), (Cause::ARROW, false), (Cause::ARROW, true)] {
+        if done {
+            // The first arrow came inside the melee block's cooldown.
+            p.s.vitals.tick(0.5, &Default::default(), false);
+        }
+        p.s.expect_hit(cause);
+        let toward = p.s.player.forward().as_dvec3();
+        assert!(p.s.shield_intercept(0, 2., toward).stopped());
         p.tick();
         assert_eq!(p.has("story/deflect_arrow", "deflected_projectile"), done, "{cause}");
     }
+    p.s.stop_blocking();
 
     let cod = ["cod", "salmon", "pufferfish", "tropical_fish"];
     let pond = p.ahead(4.0);
@@ -823,7 +939,7 @@ fn mounts_beds_and_spyglasses_earn_theirs() {
 
     p.face(MobKind::Parrot);
     p.s.inventory.slots[0] = Some(item("spyglass"));
-    assert!(p.s.start_scoping(0));
+    assert!(p.s.start_scoping(0, &p.w));
     p.s.tick_scoping(0, true);
     p.tick();
     p.earned("adventure/spyglass_at_parrot", "spyglass_at_parrot");

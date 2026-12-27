@@ -106,9 +106,8 @@ impl Game {
             lines
         } else {
             let reply = self.run_server_command(Some(name), level, line);
-            let told = self.gamerules.bool("send_command_feedback");
             let errors = reply.error_texts();
-            reply.feedback_texts().into_iter().filter(|_| told).chain(errors).collect()
+            reply.feedback_texts().into_iter().chain(errors).collect()
         };
         for line in lines {
             self.send_chat_to(id, line);

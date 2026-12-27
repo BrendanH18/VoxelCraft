@@ -741,7 +741,7 @@ mod tests {
                     assert_eq!(d, pot.decorations());
                     assert_eq!(d.sides.iter().flatten().filter(|s| crate::crafting::pot::is_sherd(s.item)).count(), 1);
                     if let Some(stack) = pot.holds() {
-                        assert_eq!(w.utilities.decorated.get(&p), Some(&stack));
+                        assert_eq!(w.decorated_pot_item(p), Some(stack));
                     }
                     let saved = w.utilities_to_string();
                     w.utilities.sherds.clear();

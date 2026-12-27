@@ -848,127 +848,62 @@ impl World {
     }
 }
 
-/// Exact common materials; the fixture covers constant Java registrations.
-/// Unknown/state-dependent blocks are explicitly listed as gaps in the record.
+/// Java 26.4.1 `BlockState.getMapColor`. Map updates sample whole columns.
+/// Resolve the registry ids, including aliases and both halves of a plant,
+/// only once and keep one palette byte per state.
 pub fn block_color(b: Block) -> u8 {
-    if b == Block::AIR {
-        return 0;
-    }
-    if b.is_water() {
-        return 12;
-    }
-    if matches!(b, Block::GRASS | Block::SNOWY_GRASS) {
-        return 1;
-    }
-    const DYE: [u8; 16] = [8, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29];
-    if let Some(c) = b.wool_color().or_else(|| b.carpet_color()) {
-        return DYE[c as usize];
-    }
-    if let Some(c) = b.bed_color() {
-        return if b.is_bed_head() { 3 } else { DYE[c as usize] };
-    }
-    if let Some(c) = b.stained_terracotta_color() {
-        return 36 + c as u8;
-    }
-    // v1.9 Track 1: Java 26.4's ice, snow and calcite bricks and calcite's
-    // forms.
-    if let Some(c) = super::ice_calcite::map_color(b) {
-        return c;
-    }
-    // Icicles, ice crystals and brittle ice.
-    if let Some(c) = super::ice_blocks::map_color(b) {
-        return c;
-    }
-    let name = match b.name() {
-        "block of gold" => "gold block",
-        "block of iron" => "iron block",
-        "block of diamond" => "diamond block",
-        "block of emerald" => "emerald block",
-        "block of lapis lazuli" => "lapis block",
-        "block of coal" => "coal block",
-        "block of quartz" => "quartz block",
-        "block of copper" => "copper block",
-        "block of raw iron" => "raw iron block",
-        "block of raw gold" => "raw gold block",
-        "block of raw copper" => "raw copper block",
-        "block of amethyst" => "amethyst block",
-        "block of bamboo" => "bamboo block",
-        "block of netherite" => "netherite block",
-        n => n,
-    };
-    #[derive(Clone, Copy)]
+    use super::block::STATE_CAPACITY;
+    use crate::commands::blocks::state_java_id;
+    #[derive(Copy, Clone)]
     enum Rule {
         Fixed(u8),
         Axis(u8, u8),
-        Bed(u8),
-        Waterlogged(u8),
+        Bed(u8, u8),
+        Waterlogged(u8, u8),
+        Crop([u8; 8]),
     }
-    static COLORS: std::sync::OnceLock<BTreeMap<String, Rule>> = std::sync::OnceLock::new();
-    let colors = COLORS.get_or_init(|| {
-        let v: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/map_colors.json")).unwrap();
-        v["blocks"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .filter_map(|(k, v)| {
-                let rule = if let Some(c) = v.as_u64() {
-                    Rule::Fixed(c as u8)
-                } else if let Some(a) = v["axis"].as_array() {
-                    Rule::Axis(a[0].as_u64()? as u8, a[1].as_u64()? as u8)
-                } else if let Some(c) = v["bed"].as_u64() {
-                    Rule::Bed(c as u8)
-                } else {
-                    Rule::Waterlogged(v["waterlogged"].as_u64()? as u8)
+    const RULES: &[(Rule, &str)] = include!(concat!(env!("OUT_DIR"), "/map_colors.rs"));
+    static COLORS: std::sync::LazyLock<Box<[u8]>> = std::sync::LazyLock::new(|| {
+        crate::mods::content::seal();
+        let mut by_id = rustc_hash::FxHashMap::default();
+        for &(rule, names) in RULES {
+            by_id.extend(names.split_whitespace().map(|name| (name, rule)));
+        }
+        (0..STATE_CAPACITY as u16)
+            .map(|id| {
+                let b = Block(id);
+                let Some(&rule) = state_java_id(b).and_then(|name| by_id.get(name)) else {
+                    return 11; // stone for blocks outside Java's registry
                 };
-                Some((k.replace('_', " "), rule))
+                match rule {
+                    Rule::Fixed(c) => c,
+                    Rule::Axis(up, side) => {
+                        if super::wood::axis(b) == Some(0) {
+                            up
+                        } else {
+                            side
+                        }
+                    }
+                    Rule::Bed(foot, head) => {
+                        if b.is_bed_head() {
+                            head
+                        } else {
+                            foot
+                        }
+                    }
+                    Rule::Waterlogged(dry, wet) => {
+                        if b.is_waterlogged() {
+                            wet
+                        } else {
+                            dry
+                        }
+                    }
+                    Rule::Crop(ages) => ages[usize::from(b.crop_stage().expect("crop age"))],
+                }
             })
             .collect()
     });
-    if let Some(&rule) = colors.get(name) {
-        return match rule {
-            Rule::Fixed(c) => c,
-            Rule::Axis(top, side) => {
-                if super::wood::axis(b).unwrap_or(0) == 0 {
-                    top
-                } else {
-                    side
-                }
-            }
-            Rule::Bed(c) => {
-                if b.is_bed_head() {
-                    3
-                } else {
-                    c
-                }
-            }
-            Rule::Waterlogged(c) => {
-                if b.is_waterlogged() {
-                    12
-                } else {
-                    c
-                }
-            }
-        };
-    }
-    if name.contains("copper") {
-        return if name.contains("oxidized") {
-            55
-        } else if name.contains("weathered") {
-            56
-        } else if name.contains("exposed") {
-            44
-        } else {
-            15
-        };
-    }
-    match name {
-        // R7 (GEN-06): the fixture's last null besides the weathering
-        // copper above: Java registers wheat with `MapColor.PLANT`.
-        "wheat crops" => 7,
-        _ if name.contains("leaves") || name.contains("grass") || name.contains("fern") || name.contains("vine") => 7,
-        _ if name.contains("glass") && !name.contains("stained") || name.contains("torch") || name == "barrier" => 0,
-        _ => 11,
-    }
+    COLORS[usize::from(b.0)]
 }
 
 pub const BASE_COLORS: [u32; 62] = [
@@ -1004,9 +939,6 @@ mod tests {
             assert!(scaled.colors.iter().all(|&c| c == 0));
         }
     }
-    /// The fixture's null entries (R7): every weathering copper block takes
-    /// its age's colour (`WeatheringCopper`: orange, light grey terracotta,
-    /// warped stem, warped nylium) and wheat is `PLANT`.
     /// R7b: Java's `MapId` tooltip lines: the id on an unnamed map, the
     /// lock, and with advanced tooltips the scale and level (a scaling
     /// result shows the scale it will have).
@@ -1036,21 +968,55 @@ mod tests {
     }
 
     #[test]
-    fn null_fixture_entries_take_javas_colours() {
-        assert_eq!(block_color(Block::wheat(0)), 7);
-        assert_eq!(block_color(Block::wheat(7)), 7);
-        for (name, colour) in [
-            ("copper block", 15),
-            ("exposed copper", 44),
-            ("weathered cut copper stairs", 56),
-            ("oxidized copper bulb", 55),
-            ("waxed weathered copper door", 56),
+    fn registry_aliases_and_crop_stages_take_javas_colours() {
+        use crate::world::block::Crop;
+        for (b, colour) in [
+            (Block::WET_FARMLAND, 10),
+            (Block::HAY_BALE, 18),
+            (Block::flowing_lava(1), 4),
+            (Block::crop(Crop::Carrot, 5), 7),
+            (Block::crop(Crop::Potato, 7), 7),
+            (crate::world::redstone_blocks::REDSTONE_BLOCK, 4),
+            (Block::JACK_O_LANTERN, 15),
+            (crate::world::overworld_blocks::snow_layer(3), 8),
         ] {
-            if let Some(b) = Block::from_name(name) {
-                assert_eq!(block_color(b), colour, "{name}");
+            assert_eq!(block_color(b), colour, "{}", b.name());
+        }
+        for age in 0..=7 {
+            assert_eq!(block_color(Block::wheat(age)), if age < 6 { 7 } else { 18 });
+        }
+    }
+
+    #[test]
+    fn filled_maps_sample_aliases_and_see_through_an_iron_chain() {
+        let mut world = crate::world::lighting::flat_test_world([IVec2::ZERO], 63);
+        // Column x=1 is sampled on the first update stripe at scale zero.
+        let base = IVec3::new(1, 64, 0);
+        world.set_block(base, Block::HAY_BALE);
+        world.set_block(base + IVec3::Y, Block::from_name("chain").unwrap());
+        world.set_block(base + IVec3::Z, Block::WET_FARMLAND);
+        world.set_block(base + 2 * IVec3::Z, crate::world::redstone_blocks::REDSTONE_BLOCK);
+        let stack = world.maps.create(MapData::fresh(0, 0, 0, Dimension::Overworld, true, false), Item::FILLED_MAP);
+        world.tick_map(stack, base.as_dvec3(), 1);
+        let restored = MapStorage::load(&world.maps.serialize()).unwrap();
+        for (z, expected) in [18, 10, 4].into_iter().enumerate() {
+            assert_eq!(restored.maps[&stack.map_id.unwrap()].colors[(64 + z) * 128 + 65] / 4, expected);
+        }
+    }
+
+    #[test]
+    fn weathered_copper_keeps_its_colour_when_waxed() {
+        use crate::world::copper::{Copper, Family, Stage, encode};
+        for (stage, colour) in Stage::ALL.into_iter().zip([15, 44, 56, 55]) {
+            for family in [Family::Block, Family::Stairs, Family::Bulb, Family::Door, Family::Rod] {
+                for waxed in [false, true] {
+                    let b = encode(Copper { family, stage, local: 0, waxed });
+                    assert_eq!(block_color(b), colour, "{}", b.name());
+                }
             }
         }
     }
+
     #[test]
     fn colors_use_java_palette_and_brightness() {
         assert_eq!(rgba(12 * 4 + 2), [64, 64, 255, 255]);

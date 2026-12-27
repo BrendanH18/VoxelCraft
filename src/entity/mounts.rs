@@ -1,5 +1,5 @@
 //! Saddleable animals and Java horse attributes, temper, equipment and rider controls.
-use super::{Entities, Mob, MobKind, PlayerId, Rng};
+use super::{Entities, Mob, MobKind, PlayerId, Rng, targets::Key};
 use crate::inventory::{Inventory, Stack, stack_from_str, stack_to_string};
 use crate::item::Item;
 use crate::physics::{self, BlockSource};
@@ -1723,7 +1723,7 @@ impl Entities {
             let target = m.llama_target();
             let mut seen = Vec::new();
             let push = |o: &Mob, seen: &mut Vec<super::mob::llama::Seen>| {
-                if o.uid != uid && !seen.iter().any(|s: &super::mob::llama::Seen| s.uid == o.uid) {
+                if o.uid != uid && o.kind.can_be_mob_target() && !seen.iter().any(|s| s.uid == o.uid) {
                     seen.push(super::mob::llama::Seen {
                         uid: o.uid,
                         kind: o.kind,
@@ -1731,6 +1731,7 @@ impl Entities {
                         eye: o.eye_height(),
                         alive: o.alive(),
                         tame: o.animal.as_ref().is_some_and(|a| a.owner.is_some()),
+                        ally: o.ally(ctx),
                     });
                 }
             };
@@ -1740,8 +1741,14 @@ impl Entities {
                     push(o, &mut seen);
                 }
             });
-            let ai = m.llama_ai();
-            let wanted = [target, ai.and_then(|a| a.hurt.map(|h| h.0)), ai.and_then(|a| a.trader_hurt.map(|h| h.0))];
+            // The leading trader's attacker may be outside the nearest-goal
+            // search. Include it on the same update that the defend goal runs.
+            let trader_hurt = m
+                .trader
+                .as_ref()
+                .filter(|_| m.led_by_trader())
+                .and_then(|t| self.trader_hurt_by.get(&t.leader).copied());
+            let wanted = [target, m.llama_ai().and_then(|a| a.hurt.map(|h| h.0)), trader_hurt.map(|h| h.0)];
             for foe in wanted.into_iter().flatten() {
                 if let super::mob::goals::Foe::Mob(u) = foe
                     && let Some(o) = self.mobs.iter().find(|o| o.uid == u)
@@ -1749,13 +1756,6 @@ impl Entities {
                     push(o, &mut seen);
                 }
             }
-            // The trader that leads a trader llama (`getLeashHolder() instanceof
-            // WanderingTrader`), and its last attacker.
-            let trader_hurt = m
-                .trader
-                .as_ref()
-                .filter(|_| m.led_by_trader())
-                .and_then(|t| self.trader_hurt_by.get(&t.leader).copied());
             let full = super::mob::selector::full_update(m.goals.ticks, uid);
             let mut rng =
                 crate::entity::Rng::new(u64::from(uid) << 32 ^ u64::from(m.goals.ticks) ^ 0x11A3_A5B1_7000_0001);
@@ -2093,7 +2093,9 @@ impl Entities {
         {
             s.jump_cooldown = m.nautilus.as_ref().map_or(0, |n| n.dash_cooldown);
             s.vehicle_on_ground = m.on_ground;
-            s.input(m.kind, player, input, inventory.get(selected).map(|s| s.item), None);
+            let main = inventory.get(selected).map(|stack| stack.item);
+            let off = inventory.offhand.map(|stack| stack.item);
+            s.input(m.kind, player, input, main, off);
         }
     }
     /// v1.1 Track 2 (PLY-02a): `LocalPlayer.jumpableVehicle() != null`:
@@ -2288,12 +2290,12 @@ impl Entities {
         } else if camel_like(kind)
             && let Some((heal, _, growth)) = held.and_then(|i| food(kind, i))
         {
-            if m.baby && !super::undead_mounts::undead(kind) {
-                m.age = (m.age + growth).min(0);
-                m.baby = m.age < 0;
+            // Camel.handleEating checks canAgeUp independently of healing.
+            let grew = m.baby && !m.age_locked && growth > 0;
+            if grew {
+                m.age_up(growth / 20, false);
                 consume = true;
             }
-            let grew = consume && growth > 0;
             if m.health < max_health {
                 m.health = (m.health + heal).min(max_health);
                 consume = true;
@@ -2392,7 +2394,8 @@ impl Entities {
         s.boost_total = total;
         s.boost_ticks = 0;
         if !creative && inventory.wear(selected, wear) {
-            inventory.slots[selected] = Some(Stack { enchants: stack.enchants, ..Stack::new(Item::FISHING_ROD, 1) });
+            *inventory.slot_mut(selected) =
+                Some(Stack { enchants: stack.enchants, ..Stack::new(Item::FISHING_ROD, 1) });
         }
         true
     }
@@ -2418,7 +2421,7 @@ impl Entities {
         for offset in [side, -side, DVec3::X * 1.5, DVec3::NEG_X * 1.5, DVec3::Z * 1.5, DVec3::NEG_Z * 1.5] {
             for dy in [0., 1., -1.] {
                 let mut pos = m.pos + offset + DVec3::Y * dy;
-                if !physics::overlaps_solid(world, pos, crate::player::SHAPE)
+                if crate::world::dismount::can_dismount_to(world, pos, crate::player::SHAPE)
                     && !physics::touches_block(world, pos, crate::player::SHAPE, |b| b.is_lava())
                 {
                     let mut velocity = DVec3::NEG_Y;
@@ -2575,24 +2578,53 @@ impl Entities {
         }
         "Storage"
     }
-    pub fn vehicle_container(&self, eye: DVec3, dir: DVec3, reach: f64) -> Option<u32> {
-        let cart = self.cart_container(eye, dir, reach).map(|(id, _)| id);
-        let animal = self.raycast(eye, dir, reach).and_then(|(i, _)| {
+    /// Java 26.4.1 `LocalPlayer.pick`: compare the first faces hit before
+    /// asking whether the target has storage. Reuse the session's mob pick.
+    pub(crate) fn mob_or_cart(&self, eye: DVec3, dir: DVec3, reach: f64, mob: Option<usize>) -> Option<Key> {
+        let Some((cart, distance)) = self.cart_hit(eye, dir, reach) else { return mob.map(Key::Mob) };
+        if let Some(i) = mob {
             let m = &self.mobs[i];
-            // `AbstractHorse.mobInteract` and `AbstractNautilus.openCustomInventoryScreen`:
-            // not while someone rides it. `Camel.mobInteract` opens it anyway.
-            let ridden = m.mount.as_ref().is_some_and(|s| s.rider.is_some() || s.passenger.is_some());
-            (has_mount_screen(m) && (!ridden || camel_like(m.kind))).then_some(MOB_VEHICLE | m.uid)
-        });
-        match (cart, animal) {
-            (Some(c), Some(m)) => {
-                if self.cart(c)?.pos.distance_squared(eye) < self.mount(m)?.pos.distance_squared(eye) {
-                    Some(c)
-                } else {
-                    Some(m)
-                }
+            let (min, max) = m.selection_shape().aabb(m.pos);
+            if physics::ray_aabb(eye, dir.normalize_or_zero(), min, max).is_some_and(|t| t <= distance) {
+                return Some(Key::Mob(i));
             }
-            (c, m) => c.or(m),
+        }
+        Some(Key::Cart(cart))
+    }
+
+    /// Read-only menu lookup. An unassigned mount has no usable vehicle id
+    /// until a tick or an interaction assigns it one.
+    pub fn vehicle_container(&self, eye: DVec3, dir: DVec3, reach: f64) -> Option<u32> {
+        let mob = self.raycast(eye, dir, reach).map(|(i, _)| i);
+        self.container_at(self.mob_or_cart(eye, dir, reach, mob)?, true)
+    }
+
+    pub(crate) fn vehicle_to_open(&mut self, target: Key, sneaking: bool) -> Option<u32> {
+        // Before the first tick, several mobs can share the unassigned uid.
+        if let Key::Mob(i) = target
+            && sneaking
+            && self.mobs[i].uid == 0
+            && has_mount_screen(&self.mobs[i])
+        {
+            self.ensure_mob_ids();
+        }
+        self.container_at(target, sneaking)
+    }
+
+    fn container_at(&self, target: Key, sneaking: bool) -> Option<u32> {
+        match target {
+            Key::Cart(i) => {
+                let c = &self.minecarts[i];
+                (c.slot_count() > 0 && (sneaking || c.kind.boat().is_none())).then_some(c.id)
+            }
+            Key::Mob(i) if sneaking => {
+                let m = &self.mobs[i];
+                // `AbstractHorse.mobInteract` and `AbstractNautilus.openCustomInventoryScreen`:
+                // not while someone rides it. `Camel.mobInteract` opens it anyway.
+                let ridden = m.mount.as_ref().is_some_and(|s| s.rider.is_some() || s.passenger.is_some());
+                (m.uid != 0 && has_mount_screen(m) && (!ridden || camel_like(m.kind))).then_some(MOB_VEHICLE | m.uid)
+            }
+            _ => None,
         }
     }
     /// Java `ContainerEntity.isChestVehicleStillValid`/horse inventories: the
@@ -2799,6 +2831,15 @@ mod tests {
         assert!(!e.boost_mount(PlayerId::HOST, &mut inv, 0, false));
         assert_eq!(inv.get(0).unwrap().damage, 7);
         assert!((140..=700).contains(&e.mount(id).unwrap().mount.as_ref().unwrap().boost_total));
+
+        // FoodOnAStickItem leaves the rod in the hand whose stick broke.
+        e.mount_mut(id).unwrap().mount.as_mut().unwrap().boost_total = 0;
+        let mut worn = Stack::new(Item::CARROT_ON_A_STICK, 1);
+        worn.damage = worn.durability().unwrap() - 1;
+        inv.offhand = Some(worn);
+        assert!(e.boost_mount(PlayerId::HOST, &mut inv, crate::inventory::OFFHAND, false));
+        assert_eq!(inv.offhand, Some(Stack::new(Item::FISHING_ROD, 1)));
+        assert_eq!(inv.get(0).unwrap().damage, 7);
     }
     /// v1.9 Track 6 (Java 26.4 `ItemBasedSteering`): boosts last 7–35 s
     /// and save in `item_based_steering`; a mount not boosting saves as
@@ -2860,6 +2901,31 @@ mod tests {
         let pos = restored.dismount_animal(&world(), PlayerId(4)).unwrap();
         assert!(!physics::overlaps_solid(&world(), pos, crate::player::SHAPE));
     }
+    #[test]
+    fn dismount_skips_the_side_where_the_rider_would_cross_the_border() {
+        use crate::entity::minecart::CartKind;
+
+        let mut w = world();
+        let mut e = Entities::new(3);
+        let at = DVec3::new(5.5, 140., 5.5);
+        w.border.set_center(5.5, 4.5);
+        w.border.set_size(4.4);
+        for kind in [CartKind::Rideable, CartKind::Boat { wood: 0, chest: false }] {
+            let id = e.spawn_cart(kind, at);
+            let cart = e.cart_mut(id).unwrap();
+            cart.yaw = std::f32::consts::PI;
+            cart.rider = Some(PlayerId::HOST);
+            assert_eq!(e.dismount(&w, PlayerId::HOST), Some(at - DVec3::Z));
+        }
+        e.spawn(MobKind::Horse, at);
+        e.ensure_mob_ids();
+        e.mobs[0].yaw = 0.;
+        e.mobs[0].mount.as_mut().unwrap().rider = Some(PlayerId::HOST);
+        let pos = e.dismount(&w, PlayerId::HOST).unwrap();
+        let (min, max) = crate::player::SHAPE.aabb(pos);
+        assert!(pos.z < at.z && w.border.contains_box(min, max));
+    }
+
     #[test]
     fn charged_jump_uses_mount_attribute_and_armor_reduces_damage_without_wear() {
         assert_eq!(jump_charge(10), 1.);

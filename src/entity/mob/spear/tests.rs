@@ -149,7 +149,9 @@ fn piglins_fight_with_golden_spears() {
     let mut hits = Vec::new();
     for tick in 0..900 {
         for ev in e.update(0.05, &world, &c) {
-            if let EntityEvent::PlayerHit { damage, .. } = ev {
+            if let EntityEvent::PlayerStab(MobSpearHit { damage: Some(damage), cause, .. }) = ev {
+                assert_eq!(cause.kind, DamageType::Spear);
+                assert_eq!(cause.text, "was speared by a piglin");
                 hits.push((tick, damage));
             }
         }
@@ -173,9 +175,514 @@ fn piglins_fight_with_golden_spears() {
     assert_eq!(gold.damage_use_duration(), 289);
     assert!(lowered_ticks >= 289, "held lowered for the whole charge: {lowered_ticks}");
     assert!(!hits.is_empty(), "the charge stabs the player");
-    // The piglin's base 5 plus `floor(relative speed × 0.7)`; no 5 + 3
-    // golden-sword swing can be told apart, but no hit lands outside a charge.
+    // The piglin's base 5 plus `floor(relative speed × 0.7)`.
     assert!(hits.iter().all(|&(_, d)| d >= 5.0), "{hits:?}");
+}
+
+/// Java 26.4.1 KineticWeapon tests relative speed for damage but the
+/// attacker's own speed for knockback. Running into a stationary spear
+/// hurts both kinds of target without changing either one's motion.
+#[test]
+fn incoming_targets_take_spear_damage_without_a_hurt_push() {
+    let world = Grid::flat(0);
+    let at = DVec3::new(2.3, 0.0, 0.5);
+    let mut e = Entities::new(4);
+    let z = charging_zombie(&mut e, at + DVec3::Y * 1.6);
+    e.mobs[z].vel = DVec3::ZERO;
+    let by = Some(Owner::Mob(e.mobs[z].uid));
+    let mut player = Target::new(PlayerId(1), at, true);
+    let motion = DVec3::new(-4., 0., 2.);
+    player.vel = motion;
+    e.mobs.push(Mob::new(MobKind::Skeleton, at, 0.0));
+    e.mobs[1].vel = motion;
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&world, &ctx(vec![player], Dimension::Overworld), &mut events);
+    e.resolve_mob_hits(&mut events);
+
+    assert_eq!(e.mobs[1].health, 14.);
+    assert_eq!(e.mobs[1].vel, motion);
+    let [EntityEvent::PlayerStab(stab)] = events.as_slice() else {
+        panic!("damage alone, without a facing shove: {events:?}");
+    };
+    assert_eq!((stab.damage, stab.cause.kind, stab.cause.by), (Some(6.), DamageType::Spear, by));
+    assert_eq!(stab.cause.text, "was speared by a zombie");
+    assert_eq!(e.mobs[1].last_cause, Some(stab.cause));
+    assert_eq!(stab.hit(), crate::knockback::Hit::default());
+    assert_eq!(stab.pushes, [None, None]);
+    assert!(stab.toward.x < 0. && stab.toward.z == 0., "shields still need the source direction");
+}
+
+#[test]
+fn only_the_vetoed_player_can_be_stabbed_again_next_tick() {
+    use crate::entity::equipment::Slot;
+    use crate::mods::tests::{Folder, support::recorder};
+    let f = Folder::new("spear-riders");
+    f.code("recorder", &recorder(serde_json::json!({"events": ["before.entity.hurt"]}), ""));
+    let mut e = Entities::new(4);
+    e.mods = f.start();
+    let at = DVec3::new(2.3, 0., 0.5);
+    let z = charging_zombie(&mut e, at + DVec3::Y * 1.6);
+    let mut spear = iron_spear();
+    spear.enchants = spear.enchants.with(Enchantment::FireAspect, 1).with(Enchantment::Knockback, 1);
+    e.mobs[z].set_worn(Slot::MainHand, Some(spear));
+    let mut rider = Target::new(PlayerId(1), at, true);
+    rider.passenger = true;
+    let c = ctx(vec![rider, Target::new(PlayerId(2), at, true)], Dimension::Overworld);
+    let world = Grid::flat(0);
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&world, &c, &mut events);
+    let [EntityEvent::PlayerStab(a), EntityEvent::PlayerStab(b)] = events.as_slice() else { panic!("{events:?}") };
+    assert_eq!((a.player, a.fire, a.dismount, a.damage), (PlayerId(1), 4., true, Some(6.)));
+    assert!(a.pushes.iter().all(Option::is_some));
+    e.finish_player_stab(*a, None);
+    assert_eq!((e.mobs[z].vel.x, e.mobs[z].attack_anim), (4., 0.));
+    e.finish_player_stab(*b, Some(false)); // Ordinary block, both pushes.
+    assert!((e.mobs[z].vel.x - 4. * 0.6 * 0.6).abs() < 1e-6);
+    e.mobs[z].vel.x = 4.;
+    events.clear();
+    e.mob_spear_stabs(&world, &c, &mut events);
+    assert!(matches!(events.as_slice(), [EntityEvent::PlayerStab(MobSpearHit { player: PlayerId(1), .. })]));
+}
+
+/// The zombie looks sideways at the victim while its body charges along
+/// +X. Only the two calls in LivingEntity.stabAttack may halve the motion.
+#[test]
+fn a_mob_spears_along_its_body_yaw_once_per_facing_push() {
+    use crate::entity::equipment::Slot;
+    use crate::session::PlayerSession;
+    let world = Grid::flat(0);
+    let at = DVec3::new(2.3, 0., 1.1);
+    for (level, expected) in [(0, DVec3::new(8., 7., 2.)), (1, DVec3::new(14., 8., 1.))] {
+        let mut e = Entities::new(4);
+        let z = charging_zombie(&mut e, at + DVec3::Y * 1.6);
+        let mut spear = iron_spear();
+        spear.enchants.set(Enchantment::Knockback, level);
+        e.mobs[z].equipment.set(Slot::MainHand, Some(spear));
+        e.mobs.push(Mob::new(MobKind::Skeleton, at, 0.0));
+        e.mobs[1].on_ground = true;
+        e.mobs[1].vel = DVec3::new(0., -2., 4.);
+        let mut player = Target::new(PlayerId(1), at, true);
+        player.vel = e.mobs[1].vel;
+        let mut session = PlayerSession::new(player.id, at);
+        session.player.vel = player.vel;
+        session.player.on_ground = true;
+        let mut events = Vec::new();
+        e.mob_spear_stabs(&world, &ctx(vec![player], Dimension::Overworld), &mut events);
+        // The player and skeleton both slow the zombie before it moves.
+        // The later damage pass cannot slow it a second time.
+        let speed = 4. * 0.6_f64.powi(if level == 0 { 2 } else { 4 });
+        assert!((e.mobs[z].vel.x - speed).abs() < 1e-6);
+        assert_eq!(e.mobs[z].attack_anim, 0.35);
+        e.resolve_mob_hits(&mut events);
+        assert_eq!(e.mobs[1].health, 14.);
+        assert!(e.mobs[1].vel.abs_diff_eq(expected, 1e-5), "level {level}: {:?}", e.mobs[1].vel);
+        let [EntityEvent::PlayerStab(stab)] = events.as_slice() else {
+            panic!("the two facing pushes are separate from damage: {events:?}");
+        };
+        assert_eq!(stab.cause.kind, DamageType::Spear);
+        assert_eq!(stab.hit(), crate::knockback::Hit::default());
+        session.shoved(stab.pushes, &mut || 0.5);
+        assert!(session.player.vel.abs_diff_eq(expected, 1e-5));
+        assert!((e.mobs[z].vel.x - speed).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn hurt_cooldown_refuses_the_damage_but_not_the_spears_facing_push() {
+    use crate::entity::equipment::Slot;
+
+    let mut e = Entities::new(4);
+    let at = DVec3::new(2.3, 0., 0.5);
+    let z = charging_zombie(&mut e, at + DVec3::Y * 1.6);
+    e.mobs.push(Mob::new(MobKind::Skeleton, at, 0.));
+    e.ensure_mob_ids();
+    let punch = EntityEvent::MobHit {
+        target: e.mobs[1].uid,
+        attacker: e.mobs[z].uid,
+        damage: 6.,
+        knockback: DVec3::ZERO,
+        melee: true,
+    };
+    e.resolve_mob_hits(&mut vec![punch]);
+    assert_eq!(e.mobs[1].last_striker.unwrap().damage, "mob_attack");
+    assert!(e.mobs[1].vel.abs_diff_eq(DVec3::X * 8., 1e-5));
+
+    let mut spear = iron_spear();
+    spear.enchants.set(Enchantment::FireAspect, 1);
+    e.mobs[z].equipment.set(Slot::MainHand, Some(spear));
+    e.mobs[1].vel = DVec3::Z * 2.;
+    e.mobs[1].set_worn(Slot::Head, Some(thorns_helmet()));
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
+    e.resolve_mob_hits(&mut events);
+    assert_eq!(e.mobs[1].health, 14.);
+    assert_eq!(e.mobs[1].last_striker.unwrap().damage, "mob_attack");
+    assert!(e.mobs[1].vel.abs_diff_eq(DVec3::new(8., 0., 1.), 1e-5));
+    assert!(!e.mobs[1].burning);
+    assert_eq!(e.mobs[1].worn(Slot::Head).unwrap().damage, 0);
+    assert!(e.mobs[z].vel.abs_diff_eq(DVec3::X * 2.4, 1e-6));
+}
+
+fn thorns_helmet() -> Stack {
+    use crate::item::{ArmorMaterial, ArmorPiece, Item};
+    let mut helmet = Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron), 1);
+    helmet.enchants.set(Enchantment::Thorns, 7); // 15% per level, certain for this test.
+    helmet
+}
+
+/// The spider is below the ray. Only its rider is a contact.
+fn charging_at_rider(kind: MobKind) -> Entities {
+    use crate::entity::equipment::Slot;
+
+    let mut e = Entities::new(4);
+    let at = DVec3::new(2.3, 1., 0.5);
+    let z = charging_zombie(&mut e, at + DVec3::Y * 0.6);
+    let mut spear = iron_spear();
+    spear.enchants.set(Enchantment::Knockback, 1);
+    spear.enchants.set(Enchantment::FireAspect, 1);
+    e.mobs[z].equipment.set(Slot::MainHand, Some(spear));
+    e.mobs.push(Mob::new(kind, at, 0.));
+    e.mobs[1].set_worn(Slot::Head, Some(thorns_helmet()));
+    e.mobs.push(Mob::new(MobKind::Spider, at - DVec3::Y, 0.));
+    e.ensure_mob_ids();
+    e.mobs[1].riding = Some(MOB_VEHICLE | e.mobs[2].uid);
+    e
+}
+
+#[test]
+fn a_mod_veto_spares_the_rider_and_allows_the_next_mob_stab() {
+    use crate::entity::equipment::Slot;
+    use crate::mods::tests::{Folder, heard, support::recorder};
+    use crate::world::block::Block;
+
+    for kind in [MobKind::Skeleton, MobKind::SulfurCube] {
+        let f = Folder::new("mob-spear-veto");
+        let listen = serde_json::json!({"events": ["before.entity.hurt", "entity.hurt", "entity.died"]});
+        f.code("recorder", &recorder(listen, r#"{"cancel":true}"#));
+        let mut e = charging_at_rider(kind);
+        e.mods = f.start();
+        let mount = e.mobs[1].riding;
+        if kind == MobKind::SulfurCube {
+            e.mobs[1].set_sulfur_size(2);
+            assert!(e.sulfur_swallow(1, Stack::new(Block::DIRT, 1)));
+            e.clear_pending_sounds();
+            // SulfurCube.hurtServer accepts this before the regular hurt cooldown.
+            e.mobs[1].damage_cooldown = 20;
+            e.mobs[1].last_hurt = 10.;
+        }
+        let health = e.mobs[1].health;
+        e.tell_mods(false);
+        let mut events = Vec::new();
+        let world = Grid::flat(0);
+        let c = ctx(Vec::new(), Dimension::Overworld);
+        e.mob_spear_stabs(&world, &c, &mut events);
+        assert_eq!(e.mobs[0].vel, DVec3::X * 4.);
+        assert_eq!(e.mobs[1].vel, DVec3::ZERO);
+        e.resolve_mob_hits(&mut events);
+        e.mods.deliver(None);
+        let asked = heard(&e.mods, "recorder");
+        assert_eq!(asked.len(), 1, "{kind:?}: {asked:?}");
+        assert_eq!(asked[0]["event"], "before.entity.hurt");
+        assert_eq!(asked[0]["cause"], "minecraft:spear");
+        assert_eq!(asked[0]["attacker"], e.mobs[0].uuid.to_string());
+        let victim = &e.mobs[1];
+        assert_eq!((victim.health, victim.vel, victim.riding), (health, DVec3::ZERO, mount), "{kind:?}");
+        assert!(!victim.burning && victim.last_striker.is_none() && victim.hit_cause.is_none());
+        assert_eq!(victim.worn(Slot::Head).unwrap().damage, 0);
+        assert!(events.is_empty() && e.pending_sounds.is_empty());
+        assert_eq!((e.mobs[0].vel, e.mobs[0].attack_anim), (DVec3::X * 4., 0.));
+
+        // A veto consumes no contact. Allow the very next attempt.
+        e.mods.begin_tick();
+        e.mods.set_applying(true);
+        e.mob_spear_stabs(&world, &c, &mut events);
+        e.resolve_mob_hits(&mut events);
+        assert_eq!(e.mobs[1].riding, None);
+        assert!(e.mobs[1].vel.x > 0.);
+        assert_eq!(e.mobs[1].fire_left, 4.);
+        assert_eq!(e.mobs[1].worn(Slot::Head).unwrap().damage, 2);
+        assert_eq!(e.mobs[0].attack_anim, 0.35);
+        if kind == MobKind::SulfurCube {
+            assert_eq!(e.mobs[1].health, health);
+        }
+        assert_eq!(e.pending_sounds.len(), if kind == MobKind::SulfurCube { 2 } else { 0 });
+    }
+}
+
+#[test]
+fn a_withers_guard_rejects_the_stab_but_allows_both_pushes_and_dismount() {
+    use crate::entity::equipment::Slot;
+
+    let mut e = charging_at_rider(MobKind::Wither);
+    let health = e.mobs[1].health;
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
+    e.resolve_mob_hits(&mut events);
+    let victim = &e.mobs[1];
+    assert_eq!((victim.health, victim.riding), (health, None));
+    assert!(victim.vel.abs_diff_eq(DVec3::X * 14., 1e-5));
+    assert!(!victim.burning && victim.last_striker.is_none());
+    assert_eq!(victim.worn(Slot::Head).unwrap().damage, 0);
+    assert!(e.mobs[0].vel.abs_diff_eq(DVec3::X * (4. * 0.6 * 0.6), 1e-6));
+}
+
+#[test]
+fn vetoing_one_mob_does_not_cancel_a_shove_farther_along_the_same_spear() {
+    use crate::mods::tests::{Folder, heard, support::recorder};
+
+    let f = Folder::new("mob-spear-crowd");
+    f.code("recorder", &recorder(serde_json::json!({"events": ["before.entity.hurt"]}), r#"{"cancel":true}"#));
+    let mut e = charging_at_rider(MobKind::Skeleton);
+    e.mods = f.start();
+    let mut other = Mob::new(MobKind::Skeleton, e.mobs[1].pos + DVec3::X * 0.4, 0.);
+    other.vel = e.mobs[0].vel; // No relative speed, so this contact only pushes.
+    e.mobs.push(other);
+    e.ensure_mob_ids();
+    e.tell_mods(false);
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
+    // The shove-only contact does not need to wait for the listener.
+    assert!(e.mobs[0].vel.abs_diff_eq(DVec3::X * (4. * 0.6 * 0.6), 1e-6));
+    e.resolve_mob_hits(&mut events);
+    assert_eq!(heard(&e.mods, "recorder").len(), 1);
+    assert_eq!(e.mobs[1].vel, DVec3::ZERO);
+    assert!(e.mobs[3].vel.abs_diff_eq(DVec3::X * 15., 1e-5));
+    assert!(e.mobs[0].vel.abs_diff_eq(DVec3::X * (4. * 0.6 * 0.6), 1e-6));
+    let charge = e.mobs[0].spear_use.as_ref().unwrap();
+    assert_eq!(charge.stabbed, [(Stabbed::Mob(e.mobs[3].uid), 12)]);
+}
+
+#[test]
+fn absorbed_mob_stabs_trigger_thorns_after_the_push_then_bane_and_fire() {
+    use crate::entity::MobSound;
+    use crate::entity::equipment::Slot;
+    use crate::event_cues::Cue;
+    use crate::mods::tests::{Folder, heard, support::recorder};
+    use crate::simulation::effects::Effect;
+
+    let f = Folder::new("mob-spear-absorbed");
+    let listen = serde_json::json!({"events": ["before.entity.hurt", "entity.hurt"]});
+    f.code("recorder", &recorder(listen, ""));
+    let mut e = Entities::new(4);
+    e.mods = f.start();
+    let at = DVec3::new(2.3, 1., 0.5);
+    let z = charging_zombie(&mut e, at + DVec3::Y * 0.6);
+    let mut spear = iron_spear();
+    spear.enchants.set(Enchantment::BaneOfArthropods, 1);
+    spear.enchants.set(Enchantment::FireAspect, 2);
+    e.mobs[z].equipment.set(Slot::MainHand, Some(spear));
+    e.mobs[z].set_worn(Slot::Head, Some(thorns_helmet()));
+    e.mobs.push(Mob::new(MobKind::Spider, at, 0.));
+    e.mobs[1].set_worn(Slot::Head, Some(thorns_helmet()));
+    e.mobs[1].persistent = true;
+    e.mobs[1].effects.add(Effect::Absorption, 2, 80);
+    e.ensure_mob_ids();
+    e.tell_mods(false);
+    let health = e.mobs[1].health;
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
+    e.resolve_mob_hits(&mut events);
+    let victim = &e.mobs[1];
+    assert_eq!(victim.health, health);
+    assert!(victim.effects.absorption() < 12.);
+    let slow = victim.effects.get(Effect::Slowness).unwrap();
+    assert_eq!((slow.amplifier, slow.ticks, victim.fire_left), (3, 30, 8.));
+    assert_eq!(victim.worn(Slot::Head).unwrap().damage, 2);
+    let attacker = &e.mobs[z];
+    assert_eq!(attacker.last_striker, Some(Striker::mob(victim.uid, "thorns")));
+    assert_eq!(attacker.last_cause, Some(Cause::THORNS.by(Some(Owner::Mob(victim.uid)))));
+    assert!(attacker.health < attacker.kind.max_health());
+    assert_eq!(attacker.worn(Slot::Head).unwrap().damage, 0, "no recursive reflection");
+    assert!(matches!(events.as_slice(), [EntityEvent::Sound { sound: MobSound::Event(Cue::ThornsHit), .. }]));
+    // The spear slows the attacker first. Thorns halves that velocity and adds its own hurt push.
+    assert!(attacker.vel.abs_diff_eq(DVec3::X * (4. * 0.6 / 2. - 8.), 1e-5));
+    e.mods.deliver(None);
+    let told = heard(&e.mods, "recorder");
+    assert_eq!(told.len(), 4, "{told:?}");
+    assert_eq!(told[0]["cause"], "minecraft:spear");
+    assert_eq!(told[0]["amount"], 8.5);
+    assert_eq!(told[1]["cause"], "minecraft:thorns");
+    assert_eq!(told[1]["attacker"], victim.uuid.to_string());
+    assert_eq!(told[2]["dealt"], 0.);
+    let mut back = Entities::new(9);
+    back.load_nether_mobs(&e.nether_mobs_to_string());
+    let spider = back.mobs.iter().find(|m| m.kind == MobKind::Spider).unwrap();
+    assert_eq!(spider.worn(Slot::Head).unwrap().damage, 2);
+    assert_eq!(spider.effects.serialize(), victim.effects.serialize());
+}
+
+#[test]
+fn fire_aspect_on_a_lethal_mob_stab_cooks_drops_even_in_water() {
+    use crate::entity::equipment::Slot;
+    use crate::item::Item;
+
+    for (level, drop) in [(0, Item::RAW_PORKCHOP), (1, Item::COOKED_PORKCHOP)] {
+        let mut e = Entities::new(4);
+        let at = DVec3::new(2.3, 1., 0.5);
+        let z = charging_zombie(&mut e, at + DVec3::Y * 0.6);
+        let mut spear = iron_spear();
+        spear.enchants.set(Enchantment::FireAspect, level);
+        e.mobs[z].equipment.set(Slot::MainHand, Some(spear));
+        let mut pig = Mob::new(MobKind::Pig, at, 0.);
+        pig.health = 1.;
+        pig.in_water = true;
+        e.mobs.push(pig);
+        let mut events = Vec::new();
+        e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
+        e.resolve_mob_hits(&mut events);
+        assert!(!e.mobs[1].alive() && !e.mobs[1].burning);
+        assert!(!e.items.is_empty() && e.items.iter().all(|d| d.stack.item == drop));
+        assert!(e.orbs.is_empty());
+    }
+}
+
+#[test]
+fn only_retained_thorns_can_kill_the_mob_that_delivered_a_lethal_stab() {
+    use crate::entity::equipment::Slot;
+
+    for dropped in [false, true] {
+        let mut e = charging_at_rider(MobKind::Skeleton);
+        e.mobs[0].health = 0.5;
+        e.mobs[0].equipment.set_guaranteed_drop(Slot::MainHand);
+        e.mobs[1].health = 1.;
+        if dropped {
+            e.mobs[1].equipment.set_guaranteed_drop(Slot::Head);
+        }
+        let mut events = Vec::new();
+        e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
+        e.resolve_mob_hits(&mut events);
+        assert!(!e.mobs[1].alive());
+        assert_eq!(e.mobs[0].alive(), dropped);
+        assert_eq!(e.items.iter().any(|d| d.stack == thorns_helmet()), dropped);
+        if !dropped {
+            let death = e.death_context(Some(0), MobKind::Zombie, e.mobs[0].pos, false, 0);
+            assert_eq!(death.damage.kind, "minecraft:thorns");
+            assert_eq!(death.direct.unwrap().handle, e.mobs[1].loot_view().handle);
+            assert_eq!(e.items.iter().filter(|d| d.stack.item == iron_spear().item).count(), 1);
+            assert!(e.orbs.is_empty(), "neither kill belongs to a player");
+        }
+    }
+}
+
+#[test]
+fn a_stab_and_a_queued_arrow_keep_their_own_sources() {
+    use crate::entity::loot_context::Direct;
+
+    let mut e = Entities::new(4);
+    let at = DVec3::new(2.3, 0., 0.5);
+    let z = charging_zombie(&mut e, at + DVec3::Y * 1.6);
+    e.mobs.push(Mob::new(MobKind::Skeleton, at, 0.));
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
+    // Projectiles record their own striker before the level resolves hits.
+    let arrow = Striker { direct: Some(Direct::Projectile("arrow", None)), ..Striker::mob(42, "arrow") };
+    e.mobs[1].striker = Some(arrow);
+    e.resolve_mob_hits(&mut events);
+    assert_eq!(e.mobs[1].last_striker, Some(Striker::mob(e.mobs[z].uid, "spear")));
+    events.push(EntityEvent::MobHit {
+        target: e.mobs[1].uid,
+        attacker: 42,
+        damage: 8.,
+        knockback: DVec3::ZERO,
+        melee: false,
+    });
+    e.resolve_mob_hits(&mut events);
+    assert_eq!(e.mobs[1].health, 12.);
+    assert_eq!(e.mobs[1].last_striker, Some(arrow));
+}
+
+/// LivingEntity.stabAttack passes postEnchantmentDamage to both calls
+/// even if dealsDamage is false. A loaded cube scales its response by it.
+#[test]
+fn a_mob_shoves_a_loaded_sulfur_cube_with_the_enchanted_amount() {
+    use crate::entity::equipment::Slot;
+    use crate::world::block::Block;
+
+    let at = DVec3::new(2.3, 1., 1.1);
+    // The zombie's 3 base plus Sharpness I, plus 3 only at relative speed 4.
+    for (speed, damage, deals_damage, listener) in
+        [(4., 4_f32, false, false), (0., 7_f32, true, false), (0., 7_f32, true, true)]
+    {
+        use crate::mods::tests::{Folder, support::recorder};
+
+        let mut e = Entities::new(4);
+        let folder = listener.then(|| Folder::new("mob-spear-cube"));
+        if let Some(f) = &folder {
+            f.code("recorder", &recorder(serde_json::json!({"events": ["before.entity.hurt"]}), ""));
+            e.mods = f.start();
+        }
+        let z = charging_zombie(&mut e, at + DVec3::Y * 0.6);
+        let mut spear = iron_spear();
+        spear.enchants.set(Enchantment::Sharpness, 1);
+        spear.enchants.set(Enchantment::Knockback, 1);
+        e.mobs[z].equipment.set(Slot::MainHand, Some(spear));
+        e.spawn(MobKind::SulfurCube, at);
+        assert!(e.sulfur_swallow(1, Stack::new(Block::DIRT, 1)));
+        let (eye, body, origin) = (e.mobs[z].spear_eye(), e.mobs[z].spear_looks().1, e.mobs[z].pos);
+        let cube = &mut e.mobs[1];
+        let health = cube.health;
+        cube.vel = DVec3::ZERO;
+        cube.sulfur_knockback(eye, body, origin, 1., -1., 0.);
+        let unit = cube.vel;
+        assert!(unit.length() > 1.);
+        cube.vel = DVec3::X * speed;
+        // The first push uses full power, the effect uses 0.5 / 4.
+        let expected = cube.vel + unit * (f64::from(damage.sqrt()) * 1.125);
+        e.tell_mods(false);
+        let mut events = Vec::new();
+        e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
+        let [EntityEvent::MobStab(stab)] = events.as_slice() else { panic!("{events:?}") };
+        assert_eq!(stab.damage, deals_damage.then_some(damage));
+        assert_eq!(stab.pending.is_some(), listener);
+        let before_move = if listener { DVec3::ZERO } else { expected };
+        assert!(e.mobs[1].vel.abs_diff_eq(before_move, 1e-4));
+        // Resolution follows mob movement. The angle is the one at contact.
+        e.mobs[1].pos += DVec3::new(0.2, -0.3, 0.5);
+        e.resolve_mob_hits(&mut events);
+        assert_eq!(e.mobs[1].health, health);
+        assert!(e.mobs[1].vel.abs_diff_eq(expected, 1e-4), "{:?} vs {expected:?}", e.mobs[1].vel);
+    }
+}
+
+#[test]
+fn a_mob_spear_kill_names_the_weapon_source_to_mods_advancements_and_loot() {
+    use crate::mods::tests::{Folder, heard, support::recorder};
+    let f = Folder::new("mob-spear");
+    let listen = serde_json::json!({"events": ["before.entity.hurt", "entity.hurt", "entity.died"]});
+    f.code("recorder", &recorder(listen, ""));
+    let mut e = Entities::new(4);
+    e.mods = f.start();
+    let at = DVec3::new(2.3, 0., 0.5);
+    let z = charging_zombie(&mut e, at + DVec3::Y * 1.6);
+    e.mobs.push(Mob::new(MobKind::Skeleton, at, 0.));
+    e.mobs[1].health = 5.;
+    // A player's earlier hit gives them credit without changing the source.
+    e.mobs[1].credit(PlayerId(7));
+    e.ensure_mob_ids();
+    e.tell_mods(false);
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
+    e.resolve_mob_hits(&mut events);
+    assert!(!e.mobs[1].alive());
+    assert!(e.mobs[1].vel.abs_diff_eq(DVec3::X * 8., 1e-5));
+    let (player, blow) = e.mobs[1].killed_by().unwrap();
+    assert_eq!((player, blow.damage, blow.direct, blow.dealt), (PlayerId(7), "spear", "zombie", 6.));
+    assert_eq!(blow.weapon, Some(iron_spear()));
+    let death = e.death_context(Some(1), MobKind::Skeleton, at, false, 0);
+    assert_eq!(death.damage.kind, "minecraft:spear");
+    for who in [death.damage.source, death.damage.direct] {
+        assert_eq!(who.unwrap().handle, e.mobs[z].loot_view().handle);
+    }
+    e.tell_mods(false);
+    e.mods.deliver(None);
+    let told = heard(&e.mods, "recorder");
+    assert_eq!(told.len(), 3, "{told:?}");
+    for (event, name) in told.iter().zip(["before.entity.hurt", "entity.hurt", "entity.died"]) {
+        assert_eq!(event["event"], name);
+        assert_eq!(event["cause"], "minecraft:spear");
+        let key = if name == "entity.died" { "killer" } else { "attacker" };
+        assert_eq!(event[key], e.mobs[z].uuid.to_string());
+    }
 }
 
 /// A zombified piglin's golden spear is a `KineticWeapon`: once angry it
@@ -238,10 +745,59 @@ fn mob_spears_stab_mobs_in_the_way_but_not_their_mount() {
     assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::MobStab(_))), "{events:?}");
 }
 
+#[test]
+fn a_nested_passenger_uses_the_boats_speed_and_skips_its_other_riders() {
+    use crate::entity::minecart::CartKind;
+    let world = Grid::flat(0);
+    let at = DVec3::new(2.3, 0.0, 0.5);
+    let mut player = Target::new(PlayerId(1), at, true);
+    player.passenger = true;
+    let c = ctx(vec![player], Dimension::Overworld);
+    let mut e = Entities::new(4);
+    let z = charging_zombie(&mut e, at + DVec3::Y * 1.6);
+    let boat = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::ZERO);
+    e.minecarts[0].vel = DVec3::X * 0.3;
+    e.minecarts[0].rider = Some(PlayerId(1));
+    e.mobs.push(Mob::new(MobKind::ZombieHorse, DVec3::ZERO, 0.0));
+    e.mobs.push(Mob::new(MobKind::Skeleton, at, 0.0));
+    e.mobs.push(Mob::new(MobKind::Skeleton, at, 0.0));
+    e.ensure_mob_ids();
+    e.mobs[z].vel = DVec3::ZERO;
+    e.mobs[z].riding = Some(MOB_VEHICLE | e.mobs[1].uid);
+    e.mobs[1].riding = Some(boat);
+    e.mobs[2].riding = Some(boat);
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&world, &c, &mut events);
+    // One outsider. Base 3 plus floor(6 * 0.95).
+    assert!(
+        matches!(events.as_slice(), [EntityEvent::MobStab(s)] if s.target == e.mobs[3].uid && s.damage == Some(8.)),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_mob_stab_passes_its_damage_to_a_mannequin_even_without_griefing() {
+    use crate::entity::decor::{Decor, Kind};
+    let world = Grid::flat(0);
+    let c = ctx(Vec::new(), Dimension::Overworld);
+    for griefing in [true, false] {
+        let mut e = Entities::new(4);
+        e.villager_griefing = griefing;
+        let mut d = Decor::new(Kind::Mannequin, glam::IVec3::new(2, 0, 0), glam::IVec3::Y);
+        d.map_data.flags.set(crate::entity::flags::Flag::Invulnerable, true);
+        charging_zombie(&mut e, d.pos + DVec3::Y * 1.6);
+        e.decor.push(d);
+        e.mob_spear_stabs(&world, &c, &mut Vec::new());
+        assert_eq!(e.decor[0].health, 20.);
+        e.decor[0].map_data.flags.set(crate::entity::flags::Flag::Invulnerable, false);
+        e.mob_spear_stabs(&world, &c, &mut Vec::new());
+        assert_eq!(e.decor[0].health, 14., "base 3 plus the charge's 3");
+    }
+}
+
 /// A contact whose relative speed is too low to hurt but whose attacker is
 /// fast enough to knock back and dismount: no damage, the 0.4 push along
-/// the mob's facing, and the target off its vehicle (a player gets
-/// `PlayerDismount` and `PlayerShove`; a mob is unseated and pushed).
+/// the mob's facing, and the target off its vehicle.
 #[test]
 fn knockback_only_and_dismount_contacts_apply() {
     let world = Grid::flat(0);
@@ -254,14 +810,16 @@ fn knockback_only_and_dismount_contacts_apply() {
     charging_zombie(&mut e, at + DVec3::Y * 1.6);
     let mut events = Vec::new();
     e.mob_spear_stabs(&world, &c, &mut events);
-    assert!(events.iter().any(|ev| matches!(ev, EntityEvent::PlayerDismount { player: PlayerId(1) })));
-    assert!(
-        events.iter().any(|ev| matches!(
-            ev,
-            EntityEvent::PlayerShove { player: PlayerId(1), pushes: [Some(_), None], hurt: None }
-        ))
-    );
-    assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. })), "no damage at no relative speed");
+    assert!(matches!(
+        events.as_slice(),
+        [EntityEvent::PlayerStab(MobSpearHit {
+            player: PlayerId(1),
+            damage: None,
+            dismount: true,
+            pushes: [Some(_), None],
+            ..
+        })]
+    ));
 
     // A skeleton on a spider moving with the charge.
     let c = ctx(Vec::new(), Dimension::Overworld);
@@ -400,18 +958,21 @@ fn the_margin_hit_checks_blocks_toward_the_box() {
 /// the contact cooldown, but takes no health: `EnderDragon.hurt` hurts only
 /// for players and explosions.
 #[test]
-fn mob_spears_reach_dragon_parts_and_do_nothing() {
-    use crate::entity::dragon::Hit;
+fn a_mob_spear_remembers_the_moving_parent_dragon_without_taking_health() {
+    use crate::entity::dragon::{Hit, Part};
     let world = Grid::flat(-64);
     let c = ctx(Vec::new(), Dimension::Overworld);
     let mut e = Entities::new(4);
-    let id = e.wild_dragons.spawn(DVec3::new(0.5, 20.0, 0.5), 0.0);
+    let pos = DVec3::new(0.5, 20.0, 0.5);
+    let id = e.wild_dragons.spawn(pos, 0.0);
+    e.wild_dragons.dragons[0].dragon.previous_pos = pos + DVec3::X * 0.3;
     let (_, min, max) = e.wild_dragons.dragons[0].dragon.parts()[0];
     let centre = (min + max) * 0.5;
     let mut m = Mob::new(MobKind::Zombie, centre - DVec3::new(2.0, 1.74, 0.0), 0.0);
     m.persistent = true;
     m.equipment.set(crate::entity::equipment::Slot::MainHand, Some(iron_spear()));
-    m.vel = DVec3::new(4.0, 0.0, 0.0);
+    // Only the approaching dragon contributes to the relative speed.
+    m.vel = DVec3::ZERO;
     m.spear_use = Some(SpearCharge { used: 12, stabbed: Vec::new() });
     m.set_look_at(centre, SPEAR_GOAL_TURN, SPEAR_GOAL_TURN);
     m.look_tick();
@@ -421,10 +982,7 @@ fn mob_spears_reach_dragon_parts_and_do_nothing() {
     let mut events = Vec::new();
     e.mob_spear_stabs(&world, &c, &mut events);
     let charge = e.mobs[0].spear_use.as_ref().unwrap();
-    assert!(
-        charge.stabbed.iter().any(|s| matches!(s.0, Stabbed::Dragon(Hit::Wild(d, _)) if d == id)),
-        "{:?}",
-        charge.stabbed
-    );
+    assert_eq!(charge.stabbed, [(Stabbed::Dragon(Hit::Wild(id, Part::Body)), 12)]);
+    assert!(e.mobs[0].attack_anim > 0.0);
     assert_eq!(e.wild_dragons.dragons[0].dragon.health, health, "a mob's stab takes no health");
 }

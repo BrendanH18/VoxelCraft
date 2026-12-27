@@ -22,6 +22,7 @@ use glam::{DVec3, IVec3};
 
 use super::World;
 use super::block::{Block, RenderKind, tex};
+use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I};
 use crate::datapack::game_tags::{BlockTag, block_changed, block_or};
 
 /// First id of the track's reserved block states (10112–10239).
@@ -108,9 +109,10 @@ pub fn apply(get: impl Fn(IVec3) -> Option<Block>, min: DVec3, max: DVec3, mut d
 
 /// The cells of a generated chunk (its low corner `origin`) that hold water
 /// directly above a column base; they get columns on the first
-/// fluid tick. The scan skips chunks that hold neither base.
+/// fluid tick. The scan skips chunks that hold neither base. The top
+/// layer is checked by [`World::seed_bubble_edges`] once both rows exist.
 pub fn seeds(data: &super::chunk::ChunkData, origin: IVec3) -> Vec<IVec3> {
-    use super::chunk::{CHUNK_SIZE, ChunkData};
+    use super::chunk::ChunkData;
     let changed =
         block_changed(BlockTag::EnablesBubbleColumnPushUp) || block_changed(BlockTag::EnablesBubbleColumnDragDown);
     let base = |b: Block| {
@@ -140,6 +142,156 @@ pub fn seeds(data: &super::chunk::ChunkData, origin: IVec3) -> Vec<IVec3> {
 }
 
 impl World {
+    /// When an edit makes a row persistent, remember which of its seam
+    /// cells still need postprocessing. An unedited water row discards
+    /// its generated ticks on unload, so its base must remember a seed
+    /// until the first tick even when both rows have just arrived.
+    pub(super) fn remember_bubble_edges(&mut self, pos: IVec3) {
+        if self.generator.shape == super::terrain::Dimension::End {
+            return;
+        }
+        let origin = pos * CHUNK_SIZE_I;
+        let data = &self.chunks[&pos].data;
+        for (dir, y) in [(IVec3::NEG_Y, 0), (IVec3::Y, CHUNK_SIZE - 1)] {
+            let adjacent = pos + dir;
+            let neighbour = self.chunks.get(&adjacent);
+            if !self.contains_y(adjacent.y * CHUNK_SIZE_I)
+                || neighbour.is_some_and(|s| y == 0 || s.modified || self.fluids.bubbles.is_empty())
+            {
+                continue;
+            }
+            let candidate = |b| if y == 0 { b == Block::WATER } else { base_column(b).is_some() };
+            if data.uniform().is_some_and(|b| !candidate(b)) {
+                continue;
+            }
+            for z in 0..CHUNK_SIZE {
+                let mut mask = 0;
+                for x in 0..CHUNK_SIZE {
+                    if candidate(data.get(x, y, z))
+                        && (neighbour.is_none()
+                            || self.fluids.bubbles.contains(&(origin + IVec3::new(x as i32, CHUNK_SIZE_I, z as i32))))
+                    {
+                        mask |= 1 << x;
+                    }
+                }
+                if mask != 0 {
+                    self.fluids.bubble_edges.insert(origin + IVec3::new(0, y as i32, z as i32), mask);
+                }
+            }
+        }
+    }
+
+    /// Replacing a source or its support leaves any further updates to
+    /// placement rules, even when a strict edit restores the same state
+    /// before the first fluid tick.
+    pub(super) fn forget_bubble_seed(&mut self, p: IVec3, local: IVec3) {
+        if !self.fluids.bubbles.is_empty() {
+            self.fluids.bubbles.remove(&p);
+            self.fluids.bubbles.remove(&(p + IVec3::Y));
+        }
+        if self.fluids.bubble_edges.is_empty() || (local.y != 0 && local.y != CHUNK_SIZE_I - 1) {
+            return;
+        }
+        let key = p.with_x(p.x - local.x);
+        self.forget_bubble_edge(key, local.x);
+        if local.y == 0 {
+            self.forget_bubble_edge(key - IVec3::Y, local.x);
+        }
+    }
+
+    fn forget_bubble_edge(&mut self, key: IVec3, x: i32) {
+        if let Some(bits) = self.fluids.bubble_edges.get_mut(&key) {
+            *bits &= !(1 << x);
+            if *bits == 0 {
+                self.fluids.bubble_edges.remove(&key);
+            }
+        }
+    }
+
+    /// Optional `bubble_edges` entries. Each stores the first cell of a
+    /// horizontal line and its mask, separate from scheduled fluid ticks.
+    pub(super) fn bubble_edges_to_string(&self) -> String {
+        let mut lines: Vec<_> = self.fluids.bubble_edges.iter().collect();
+        lines.sort_unstable_by_key(|(p, _)| (p.x, p.y, p.z));
+        lines.iter().map(|(p, bits)| format!("{},{},{},{bits}", p.x, p.y, p.z)).collect::<Vec<_>>().join("|")
+    }
+
+    pub(super) fn load_bubble_edge(&mut self, entry: &str, owner: Option<IVec3>) -> Option<IVec3> {
+        let mut fields = entry.split(',');
+        let p = IVec3::new(fields.next()?.parse().ok()?, fields.next()?.parse().ok()?, fields.next()?.parse().ok()?);
+        let mask = fields.next()?.parse::<u32>().ok()?;
+        let local = super::chunk::local_of(p);
+        let c = super::chunk::chunk_of(p);
+        if fields.next().is_some()
+            || mask == 0
+            || local.x != 0
+            || (local.y != 0 && local.y != CHUNK_SIZE_I - 1)
+            || p.y <= self.min_y()
+            || p.y >= self.max_y() - 1
+            || owner.is_some_and(|pos| pos != c)
+        {
+            return None;
+        }
+        self.fluids.bubble_edges.insert(p, mask);
+        Some(c)
+    }
+
+    pub(super) fn load_bubble_edges(&mut self, text: &str, owner: IVec3) {
+        for entry in text.split('|') {
+            self.load_bubble_edge(entry, Some(owner));
+        }
+    }
+
+    /// Java 26.4.1's `Blocks.postProcessAbove` on magma and soul sand
+    /// marks the water even across sections. Check each shared face when
+    /// its second row arrives, without putting unloaded cells on the queue.
+    pub(super) fn seed_bubble_edges(&mut self, pos: IVec3) {
+        if self.remote || self.generator.shape == super::terrain::Dimension::End {
+            return;
+        }
+        for above in [pos, pos + IVec3::Y] {
+            let Some(upper) = self.chunks.get(&above) else { continue };
+            let Some(lower) = self.chunks.get(&(above - IVec3::Y)) else { continue };
+            let possible = upper.data.uniform().is_none_or(|b| b == Block::WATER)
+                && lower.data.uniform().is_none_or(|b| column_above(b).is_some());
+            if !possible && self.fluids.bubble_edges.is_empty() {
+                continue;
+            }
+            for z in 0..CHUNK_SIZE {
+                let start = above * CHUNK_SIZE_I + IVec3::Z * z as i32;
+                // Saved blocks already have their own ticks. Only an
+                // unprocessed cell of a modified row is still generated.
+                let mut untouched = |p, modified| {
+                    let pending = self.fluids.bubble_edges.remove(&p);
+                    if modified { pending.unwrap_or(0) } else { u32::MAX }
+                };
+                let water = untouched(start, upper.modified);
+                let bases = untouched(start - IVec3::Y, lower.modified);
+                if !possible || water == 0 {
+                    continue;
+                }
+                let mut pending = 0;
+                for x in 0..CHUNK_SIZE {
+                    if water & (1 << x) == 0 || upper.data.get(x, 0, z) != Block::WATER {
+                        continue;
+                    }
+                    // An earlier tick may have reached the top of the lower
+                    // row. Continue that column even if it has been saved.
+                    let below = lower.data.get(x, CHUNK_SIZE - 1, z);
+                    if is_column(below) || (bases & (1 << x) != 0 && base_column(below).is_some()) {
+                        self.fluids.bubbles.insert(start + IVec3::X * x as i32);
+                        if lower.modified && !upper.modified && !is_column(below) {
+                            pending |= 1 << x;
+                        }
+                    }
+                }
+                if pending != 0 {
+                    self.fluids.bubble_edges.insert(start - IVec3::Y, pending);
+                }
+            }
+        }
+    }
+
     /// LiquidBlock.tryScheduleBubbleBlockColumn runs for a placed source,
     /// a neighbour notification or a shape update from directly below.
     /// Known shapes still run onPlace. The base has no such callback.
@@ -161,20 +313,20 @@ impl World {
         }
     }
 
+    /// A saved seed at the foot of a row can arrive before its base.
+    /// Keep it asleep, including for the simulation's idle check.
+    pub(super) fn bubble_ready(&self, p: IVec3) -> bool {
+        self.contains_y(p.y)
+            && self.is_block_ticking(p)
+            && (p.y.rem_euclid(CHUNK_SIZE_I) != 0 || self.is_loaded(p - IVec3::Y))
+    }
+
     /// Generated seeds and columns queued by older saves.
     pub(super) fn tick_bubbles(&mut self) {
         if self.fluids.bubbles.is_empty() {
             return;
         }
-        let activity = &self.activity;
-        let chunks = &self.chunks;
-        let batch: Vec<IVec3> = self
-            .fluids
-            .bubbles
-            .iter()
-            .filter(|&&p| activity.contains(p, true) && chunks.contains_key(&super::chunk::chunk_of(p)))
-            .copied()
-            .collect();
+        let batch: Vec<_> = self.fluids.bubbles.iter().copied().filter(|&p| self.bubble_ready(p)).collect();
         for p in &batch {
             self.fluids.bubbles.remove(p);
         }

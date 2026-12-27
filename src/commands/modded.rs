@@ -510,13 +510,12 @@ pub struct Ran {
 
 /// What a command keeps while a mod it called runs commands of its own.
 struct Outer {
-    feedback: Vec<String>,
-    said: Vec<(bool, Option<crate::text::Text>)>,
+    feedback: Vec<super::Feedback>,
     failures: Vec<String>,
     spent: u64,
     exec: super::function::Exec,
     successes: i32,
-    source_name: Option<String>,
+    source_name: Option<crate::text::Text>,
 }
 
 impl LevelRef<'_> {
@@ -534,7 +533,6 @@ impl Server<'_> {
     pub(crate) fn aside<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = Outer {
             feedback: std::mem::take(&mut self.feedback),
-            said: std::mem::take(&mut self.said),
             failures: std::mem::take(&mut self.failures),
             spent: std::mem::take(&mut self.spent),
             exec: std::mem::take(&mut self.exec),
@@ -544,8 +542,8 @@ impl Server<'_> {
         self.nested += 1;
         let out = f(self);
         self.nested -= 1;
-        let Outer { feedback, said, failures, spent, exec, successes, source_name } = outer;
-        (self.feedback, self.said, self.failures) = (feedback, said, failures);
+        let Outer { feedback, failures, spent, exec, successes, source_name } = outer;
+        (self.feedback, self.failures) = (feedback, failures);
         (self.spent, self.exec, self.successes, self.source_name) = (spent, exec, successes, source_name);
         out
     }
@@ -701,7 +699,7 @@ impl Server<'_> {
             server.look = looked;
             Ran {
                 result,
-                feedback: std::mem::take(&mut server.feedback),
+                feedback: server.feedback.drain(..).map(|entry| entry.line).collect(),
                 errors,
                 left: server.allowance.take().unwrap_or(0),
             }

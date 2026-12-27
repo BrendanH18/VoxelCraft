@@ -40,6 +40,7 @@ use crate::inventory::components::{
     BannerLayer, BannerPattern, BannerPatterns, Payload, PotDecorations, Trim, TrimMaterial, TrimPattern, WrittenBook,
     dye_from_id, dye_id, rabbit_variant_from_name, rabbit_variant_name,
 };
+use crate::inventory::extra::Extra;
 use crate::nbt::{Compound, Tag};
 use crate::world::terrain::Dimension;
 
@@ -95,12 +96,117 @@ pub(crate) fn tag_json(t: &Tag) -> Value {
     }
 }
 
+/// A projectile or use remainder is a stack kept as JSON. Use the SNBT
+/// string form of CustomData and NbtPredicate inside it, so another
+/// stack's arbitrary data survives that JSON and subsequent saves.
+pub(crate) fn template_json(mut tag: Tag) -> Value {
+    template_data(&mut tag, Some(flatten_data));
+    tag_json(&tag)
+}
+
+fn flatten_data(data: &mut Tag) {
+    if matches!(data, Tag::Compound(_)) {
+        *data = Tag::String(data.to_snbt());
+    }
+}
+
+/// Restore the compound form before reading a template as a stack,
+/// including its reserved `voxelcraft` data. Plain objects use [`json_tag`].
+pub(crate) fn template_tag(v: &Value) -> Tag {
+    let mut tag = json_tag(v);
+    template_data(
+        &mut tag,
+        Some(|data| {
+            if let Tag::String(text) = data
+                && let Ok(compound @ Tag::Compound(_)) = crate::nbt::parse(text)
+            {
+                *data = compound;
+            }
+        }),
+    );
+    tag
+}
+
+/// Visit only the fields of the known component codecs. A key
+/// named `custom_data` in free-form data or a text component is unrelated.
+/// A template converts opaque compounds to or from SNBT. Public JSON
+/// leaves them as objects and still visits every embedded stack.
+fn template_data(tag: &mut Tag, visit: Option<fn(&mut Tag)>) {
+    match tag {
+        Tag::List(items) => {
+            for item in items {
+                template_data(item, visit);
+            }
+        }
+        Tag::Compound(c) => {
+            if let Some(item) = c.get_mut("item") {
+                // A container entry wraps the stack with its slot.
+                template_data(item, visit);
+            }
+            if let Some(Tag::Compound(parts)) = c.get_mut("components") {
+                for (id, value) in parts.iter_mut() {
+                    match (bare(id), visit) {
+                        // An unsigned byte is signed in NBT but must remain
+                        // positive in JSON, even in nested stacks. The reverse
+                        // path reads JSON integers as Int, never as Byte.
+                        ("fireworks", _) => {
+                            if let Tag::Compound(f) = value
+                                && let Some(duration) = f.get_mut("flight_duration")
+                                && let Tag::Byte(n) = *duration
+                            {
+                                *duration = Tag::Int(i32::from(n as u8));
+                            }
+                        }
+                        ("custom_data" | "bucket_entity_data" | "sulfur_cube_content", Some(convert)) => convert(value),
+                        ("sulfur_cube_content", None)
+                        | ("charged_projectiles" | "use_remainder" | "bundle_contents" | "container", _) => {
+                            template_data(value, visit);
+                        }
+                        ("can_break" | "can_place_on", Some(convert)) => predicate_data(value, convert),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn predicate_data(tag: &mut Tag, visit: fn(&mut Tag)) {
+    let predicates = match tag {
+        Tag::List(predicates) => predicates.as_mut_slice(),
+        one => std::slice::from_mut(one),
+    };
+    for predicate in predicates {
+        if let Tag::Compound(c) = predicate
+            && let Some(data) = c.get_mut("nbt")
+        {
+            visit(data);
+        }
+    }
+}
+
+/// The components read by [`Stack::with_own`], including stack templates.
+pub(crate) fn own_json(id: &str, t: &Tag) -> Value {
+    match id {
+        "charged_projectiles" | "use_remainder" => template_json(t.clone()),
+        _ => tag_json(t),
+    }
+}
+
+/// An item for resource packs or mods, where custom data stays an object.
+pub(crate) fn stack_json(stack: &Stack) -> Value {
+    let mut tag = Tag::Compound(stack_tag(stack));
+    template_data(&mut tag, None);
+    tag_json(&tag)
+}
+
 /// v1.8 Track 3: the components `stack` carries beyond its item's
 /// defaults, by full id, as JSON (a resource pack's item definitions
 /// read them: `has_component`, `component`).
 pub fn components_json(stack: &Stack) -> serde_json::Map<String, Value> {
-    match stack_tag(stack).get("components") {
-        Some(Tag::Compound(c)) => c.iter().map(|(k, v)| (k.to_string(), tag_json(v))).collect(),
+    match stack_json(stack)["components"].take() {
+        Value::Object(c) => c,
         _ => serde_json::Map::new(),
     }
 }
@@ -357,7 +463,11 @@ fn payload_from<'a>(c: &'a Compound, get: &dyn Fn(&str) -> Option<&'a Tag>) -> O
     }
     if let Some(Tag::Compound(f)) = get("fireworks") {
         let explosions = f.list("explosions").unwrap_or_default().iter().map(explosion_from).collect::<Option<_>>()?;
-        let flight = f.get("flight_duration").and_then(Tag::as_i64).unwrap_or(0).clamp(0, 255) as u8;
+        // ExtraCodecs.UNSIGNED_BYTE stores 128..=255 as negative NBT bytes.
+        let flight = match f.get("flight_duration") {
+            Some(Tag::Byte(b)) => *b as u8,
+            other => other.and_then(Tag::as_i64).unwrap_or(0).clamp(0, 255) as u8,
+        };
         return Some(Payload::Fireworks(crate::content::fireworks::Fireworks { flight, explosions }));
     }
     if let Some(e) = get("firework_explosion") {
@@ -440,6 +550,16 @@ pub(super) fn put(stack: &Stack, out: &mut Compound) {
                 if let Some(t) = v.as_str().and_then(|s| crate::nbt::parse(s).ok()) {
                     out.put(full_id(k), t);
                 }
+            } else if k == "charged_projectiles" {
+                // Project typed stacks, not the JSON patch. A loaded
+                // crossbow's projectiles were already written above.
+                if !out.contains("minecraft:charged_projectiles") {
+                    out.put(full_id(k), stacks_list(stack.charged_projectiles().iter()));
+                }
+            } else if k == "use_remainder"
+                && let Some(item) = stack.own().and_then(|o| o.use_remainder)
+            {
+                out.put(full_id(k), Tag::Compound(stack_tag(&item)));
             } else {
                 out.put(full_id(k), json_tag(v));
             }
@@ -511,6 +631,23 @@ fn packed_components(stack: &Stack, out: &mut Compound) -> bool {
     false
 }
 
+/// Read one extra component for both item arguments and stack NBT. Keep
+/// compounds that carry arbitrary tags out of the JSON conversion.
+pub(crate) fn read_extra(extra: &mut Extra, id: &str, t: &Tag) -> Result<bool, String> {
+    match (id, t) {
+        ("custom_data", Tag::Compound(data)) => extra.set_custom_data(data.clone()),
+        ("bucket_entity_data", Tag::Compound(_)) => extra.bucket_entity_data = Some(t.to_snbt()),
+        ("sulfur_cube_content", Tag::Compound(_)) => extra.sulfur_cube_content = Some(t.to_snbt()),
+        ("can_break" | "can_place_on", _) => {
+            let mut predicates = t.clone();
+            predicate_data(&mut predicates, flatten_data);
+            return extra.set_json(id, &tag_json(&predicates));
+        }
+        _ => return extra.set_json(id, &tag_json(t)),
+    }
+    Ok(true)
+}
+
 /// Reads [`put`]'s components onto `stack`; what doesn't read is left off.
 pub(super) fn read(stack: &mut Stack, c: &Compound) {
     let get = |k: &str| c.get(&format!("minecraft:{k}")).or_else(|| c.get(k));
@@ -529,6 +666,11 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
             let d = dimension_from_id(t.string("dimension")?)?;
             match t.get("pos")? {
                 Tag::IntArray(p) if p.len() == 3 => Some((glam::IVec3::new(p[0], p[1], p[2]), d)),
+                // BlockPos.CODEC also accepts a list, as in a JSON stack template.
+                Tag::List(p) if p.len() == 3 => {
+                    let coord = |i: usize| i32::try_from(p[i].as_i64()?).ok();
+                    Some((glam::IVec3::new(coord(0)?, coord(1)?, coord(2)?), d))
+                }
                 _ => None,
             }
         });
@@ -541,30 +683,11 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
             p.intern()
         };
     }
-    let mut extra = crate::inventory::extra::Extra::default();
+    let mut extra = Extra::default();
     for id in crate::inventory::extra::MODELLED {
-        if id != "custom_data"
-            && let Some(t) = get(id)
-        {
-            match (id, t) {
-                ("bucket_entity_data", Tag::Compound(_)) => extra.bucket_entity_data = Some(t.to_snbt()),
-                ("sulfur_cube_content", Tag::Compound(_)) => extra.sulfur_cube_content = Some(t.to_snbt()),
-                _ => {
-                    let _ = extra.set_json(id, &tag_json(t));
-                }
-            }
+        if let Some(t) = get(id) {
+            let _ = read_extra(&mut extra, id, t);
         }
-    }
-    // v1.8 Track 1: `custom_data` keeps its tag types (a compound, or its
-    // SNBT text as `CustomData.CODEC` also reads).
-    match get("custom_data") {
-        Some(Tag::Compound(data)) => extra.set_custom_data(data.clone()),
-        Some(Tag::String(text)) => {
-            if let Ok(Tag::Compound(data)) = crate::nbt::parse(text) {
-                extra.set_custom_data(data);
-            }
-        }
-        _ => {}
     }
     stack.extra = extra.intern();
     if let Some(rgb) = get("dyed_color").and_then(rgb_from)
@@ -574,7 +697,7 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
     }
     // v1.14 Track 6: the components of `inventory::own`.
     for id in crate::inventory::own::KINDS {
-        let value = get(id).map(tag_json);
+        let value = get(id).map(|t| own_json(id, t));
         let gone = || c.get(&format!("!minecraft:{id}")).or_else(|| c.get(&format!("!{id}"))).is_some();
         if (value.is_some() || gone())
             && let Ok(with) = stack.with_own(id, value.as_ref())

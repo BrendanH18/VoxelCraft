@@ -430,6 +430,7 @@ impl CommandBlocks {
                 serde_json::Value::String(s) => Tag::String(s),
                 serde_json::Value::Number(n) if key == "LastExecution" => Tag::Long(n.as_i64().unwrap_or(-1)),
                 serde_json::Value::Number(n) => Tag::Int(n.as_i64().and_then(|n| i32::try_from(n).ok()).unwrap_or(0)),
+                _ if key == "CustomName" => super::stack_nbt::json_tag(&value),
                 _ => continue,
             };
             out.put(key, tag);
@@ -440,7 +441,8 @@ impl CommandBlocks {
         let mut map = serde_json::Map::new();
         for (key, tag) in data.iter() {
             let value = match key {
-                "Command" | "CustomName" | "LastOutput" => match tag {
+                "CustomName" => super::stack_nbt::tag_json(tag),
+                "Command" | "LastOutput" => match tag {
                     Tag::String(s) => serde_json::Value::from(s.clone()),
                     _ => continue,
                 },

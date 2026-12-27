@@ -489,7 +489,7 @@ impl PlayerSession {
 
     /// The targeted block with the exact point the crosshair meets it.
     pub fn block_hit(&self, world: &crate::world::World) -> Option<crate::world::BlockHit> {
-        world.raycast_hit(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
+        self.crosshair(world, None).block
     }
 
     /// During an off-hand use the two stacks are temporarily swapped.
@@ -500,7 +500,17 @@ impl PlayerSession {
     }
 
     pub fn holds_light(&self, slot: usize) -> bool {
-        self.main_hand_item(slot) == Some(crate::item::Item::from_block(Block::LIGHT))
+        self.full_outline(slot) == Some(Block::LIGHT)
+    }
+
+    /// LightBlock and ScaffoldingBlock both change the outline used by
+    /// the crosshair when the matching item is in the main hand.
+    pub(crate) fn full_outline(&self, slot: usize) -> Option<Block> {
+        match self.main_hand_item(slot)? {
+            crate::item::Item::SCAFFOLDING => Some(crate::world::scaffolding::SCAFFOLDING),
+            item if item == crate::item::Item::from_block(Block::LIGHT) => Some(Block::LIGHT),
+            _ => None,
+        }
     }
 
     /// `ClientLevel.getMarkerParticleTarget` checks Creative and the held
@@ -513,14 +523,20 @@ impl PlayerSession {
     }
 
     pub fn block_hit_with(&self, world: &crate::world::World, slot: usize) -> Option<crate::world::BlockHit> {
-        if self.clicks.missed {
-            return None;
-        }
-        if self.holds_light(slot) {
-            world.raycast_light(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
-        } else {
-            self.block_hit(world)
-        }
+        self.crosshair_with(world, slot).block
+    }
+
+    /// The debug display has its own fixed range and the same main-hand
+    /// outline rules as a player pick.
+    pub fn debug_block_hit(
+        &self,
+        world: &crate::world::World,
+        slot: usize,
+        range: f64,
+    ) -> Option<crate::world::BlockHit> {
+        world
+            .raycast_outline(self.player.eye(), self.player.forward().as_dvec3(), range, self.full_outline(slot))
+            .map(|(h, _)| h)
     }
 
     pub fn block_target_with(&self, world: &crate::world::World, slot: usize) -> Option<(IVec3, IVec3)> {

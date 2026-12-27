@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::World;
 use super::block::Block;
+use super::redstone::TickKey;
 
 const DOWN: IVec3 = IVec3::NEG_Y;
 const UP: IVec3 = IVec3::Y;
@@ -137,7 +138,7 @@ pub(super) struct UpdateOrder {
     pub(super) collected: Vec<(IVec3, u16)>,
     next: usize,
     /// `LevelTicks.toRunThisTickSet`: collected ticks that have not run yet.
-    pub(super) this_tick: FxHashMap<IVec3, u16>,
+    pub(super) this_tick: FxHashMap<TickKey, u16>,
     pub(super) events: VecDeque<BlockEvent>,
     queued_events: FxHashSet<BlockEvent>,
     pub(super) trace: Option<Vec<Traced>>,
@@ -391,7 +392,7 @@ impl World {
             let Some(b) = self.get_block(q) else { continue };
             if super::redstone::is_comparator(b) {
                 self.neighbor_changed_at(q);
-            } else if super::redstone_blocks::conductor(b)
+            } else if self.redstone_conductor_at(q, b)
                 && self.get_block(q + d).is_some_and(super::redstone::is_comparator)
             {
                 self.neighbor_changed_at(q + d);
@@ -483,9 +484,10 @@ impl World {
         if !super::redstone::is_wire(state) {
             return;
         }
-        let sides = super::redstone_blocks::connections(|d| {
-            if d == IVec3::ZERO { state } else { self.get_block(p + d).unwrap_or(Block::AIR) }
-        });
+        let sides = super::redstone_blocks::connections_with(
+            |d| if d == IVec3::ZERO { state } else { self.get_block(p + d).unwrap_or(Block::AIR) },
+            |d, b| self.redstone_conductor_at(p + d, b),
+        );
         for d in HORIZONTAL {
             let f = super::block::Facing::from_offset(d).expect("horizontal");
             if sides[f as usize] == 0 || self.get_block(p + d).is_some_and(super::redstone::is_wire) {
@@ -557,7 +559,8 @@ impl World {
 
     /// `LevelTicks.willTickThisTick`.
     pub(super) fn will_tick_this_tick(&self, p: IVec3) -> bool {
-        self.get_block(p).is_some_and(|b| self.redstone.order.this_tick.get(&p) == Some(&super::redstone::family(b).0))
+        let Some(b) = self.get_block(p) else { return false };
+        self.redstone.order.this_tick.get(&TickKey::of(p, b.0)) == Some(&super::redstone::family(b).0)
     }
 
     pub(super) fn block_events_to_string(&self, entries: &mut Vec<String>) {
@@ -582,7 +585,7 @@ impl World {
         self.redstone.order.next = 0;
         while let Some(&(p, family)) = self.redstone.order.collected.get(self.redstone.order.next) {
             self.redstone.order.next += 1;
-            self.redstone.order.this_tick.remove(&p);
+            self.redstone.order.this_tick.remove(&TickKey::of(p, family));
             self.redstone.order.executed += 1;
             // `ServerLevel.tickBlock`: only if the cell still holds the block.
             if let Some(b) = self.get_block(p)

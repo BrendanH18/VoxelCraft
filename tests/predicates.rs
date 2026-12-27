@@ -162,6 +162,152 @@ fn plain(name: &str) -> bool {
     holds(name, &mut Script::default(), |_| {})
 }
 
+fn attribute(id: &str, value: Value) -> Condition {
+    Condition::parse(&serde_json::json!({"type":"minecraft:environment_attribute_check",
+        "attribute":id,"value":value}))
+    .unwrap()
+}
+
+#[test]
+fn environment_attributes_decode_their_own_value_and_provider_types() {
+    use serde_json::json;
+    use voxelcraft::loot_data::number::{Float, Int};
+    use voxelcraft::loot_data::validate::{ParamSet, Validator};
+    for (id, bad) in [
+        ("gameplay/water_evaporates", json!("false")),
+        ("gameplay/fast_lava", json!({"modifier":"or","argument":true})),
+        ("gameplay/eyeblossom_open", json!("sometimes")),
+        ("gameplay/bed_rule", json!({"can_sleep":"always"})),
+        ("gameplay/villager_activity", json!("missing")),
+        ("gameplay/sky_light_level", json!(15.1)),
+        ("gameplay/creature_world_gen_spawn_probability", json!(1)),
+        ("gameplay/natural_mob_spawns", json!({"spawns_by_category":{"bogus":[]},"spawn_costs":{}})),
+        ("gameplay/natural_mob_spawns", json!({"spawns_by_category":{},"spawn_costs":{"pig":{"charge":1}}})),
+        ("gameplay/surface_slime_spawn_chance", json!(-0.001)),
+        ("visual/sky_color", json!("#ab")),
+        ("visual/moon_phase", json!(0)),
+        ("visual/fog_end_distance", json!(-1)),
+        ("visual/cloud_height", json!(true)),
+        ("audio/music_volume", json!(1.01)),
+        ("demo:gameplay/fast_lava", json!(false)),
+        ("minecraft:gameplay/missing", json!(false)),
+    ] {
+        let v = json!({"type":"environment_attribute_check","attribute":id,"value":bad});
+        assert!(Condition::parse(&v).is_err(), "{v}");
+    }
+    assert!(Condition::parse(&json!({"type":"environment_attribute_check","attribute":"gameplay/fast_lava"})).is_err());
+    let provider = |id| json!({"type":"environment_attribute","attribute":id});
+    for id in ["gameplay/fast_lava", "visual/sky_color", "unknown", "x:visual/sun_angle"] {
+        assert!(Float::parse(&provider(id)).is_err(), "{id}");
+    }
+    for id in ["gameplay/fast_lava", "gameplay/sky_light_level", "visual/sun_angle"] {
+        assert!(Int::parse(&provider(id)).is_err(), "{id}");
+    }
+    for (name, value, positional) in [
+        ("minecraft:gameplay/fast_lava", json!(true), false),
+        ("gameplay/sky_light_level", json!(4.0), false),
+        ("gameplay/water_evaporates", json!(true), true),
+        ("visual/sun_angle", json!(0), true),
+    ] {
+        let table = Table::parse(&json!({"pools":[{"condition":{"type":"environment_attribute_check",
+            "attribute":name,"value":value},"rolls":1,"entries":[{"type":"item","name":"diamond"}]}]}))
+        .unwrap();
+        let mut v = Validator::new(ParamSet::EMPTY, None);
+        v.table("", &table);
+        assert_eq!(!v.problems.is_empty(), positional, "{name}: {:?}", v.problems);
+    }
+}
+
+#[test]
+fn environment_checks_and_floats_share_an_unrounded_sample_without_random_draws() {
+    use serde_json::json;
+    use voxelcraft::loot_data::number::Float;
+    let env = TestEnv { raining: true, time: Some(24_000 * 2 + 6000) };
+    let mut rng = Script::default();
+    let mut ctx = Ctx::new(&env, &mut rng);
+    let sample = |name| Float::parse(&json!({"type":"minecraft:environment_attribute","attribute":name})).unwrap();
+    // The non-positional sky level still receives weather without ORIGIN.
+    let sky = sample("minecraft:gameplay/sky_light_level");
+    assert_eq!(sky.get(&mut ctx), 11.5625);
+    assert!(attribute("gameplay/sky_light_level", json!(11.5625)).test(&mut ctx));
+    assert!(!attribute("gameplay/sky_light_level", json!(12)).test(&mut ctx));
+    let melts = attribute("gameplay/snow_golem_melts", json!(true));
+    let hive = attribute("gameplay/bees_stay_in_hive", json!(true));
+    let phase = attribute("visual/moon_phase", json!("third_quarter"));
+    let flowers = attribute("gameplay/eyeblossom_open", json!("default"));
+    let slimes = sample("gameplay/surface_slime_spawn_chance");
+    assert!(!melts.test(&mut ctx) && !hive.test(&mut ctx) && !phase.test(&mut ctx));
+    assert!(flowers.test(&mut ctx));
+    assert_eq!(slimes.get(&mut ctx), 0.0);
+    assert!(attribute("visual/sky_color", json!([0.0, 0.0, 0.0])).test(&mut ctx));
+    assert!(!attribute("visual/sky_color", json!([0.0, -0.0, 0.0])).test(&mut ctx));
+    assert!(!attribute("visual/sky_color", json!([0.0, 2.0, 0.0])).test(&mut ctx));
+    let bed = |message: Value| {
+        attribute(
+            "gameplay/bed_rule",
+            json!({"can_set_spawn":"always", "can_sleep":"when_dark", "error_message":message}),
+        )
+    };
+    assert!(bed(json!({"translate":"block.minecraft.bed.no_sleep"})).test(&mut ctx));
+    assert!(!bed(json!("You can sleep only at night or during thunderstorms")).test(&mut ctx));
+    assert!(!bed(json!({"translate":"block.minecraft.bed.no_sleep","bold":true})).test(&mut ctx));
+    // Even identical spawn maps decode to distinct MobSpawnSettings objects.
+    assert!(
+        !attribute("gameplay/natural_mob_spawns", json!({"spawns_by_category":{},"spawn_costs":{}})).test(&mut ctx)
+    );
+    ctx.origin = Some(DVec3::ZERO);
+    assert!(melts.test(&mut ctx) && hive.test(&mut ctx) && phase.test(&mut ctx));
+    assert!(!flowers.test(&mut ctx));
+    assert!(attribute("gameplay/eyeblossom_open", json!(false)).test(&mut ctx));
+    assert!(attribute("gameplay/villager_activity", json!("minecraft:work")).test(&mut ctx));
+    assert!(attribute("gameplay/monsters_burn", json!(true)).test(&mut ctx));
+    assert!(!attribute("gameplay/can_pillager_patrol_spawn", json!(true)).test(&mut ctx));
+    assert_eq!(slimes.get(&mut ctx), 0.25);
+    assert_eq!(sample("visual/sun_angle").get(&mut ctx), 0.0);
+    assert!(attribute("visual/moon_angle", json!(180)).test(&mut ctx));
+    let night = TestEnv { raining: false, time: Some(24_000 * 5 + 21_062) };
+    ctx.env = &night;
+    assert!(attribute("gameplay/creaking_active", json!(true)).test(&mut ctx));
+    assert!(attribute("gameplay/eyeblossom_open", json!(true)).test(&mut ctx));
+    assert!(attribute("gameplay/can_pillager_patrol_spawn", json!(true)).test(&mut ctx));
+    assert!(!attribute("gameplay/monsters_burn", json!(true)).test(&mut ctx));
+    assert_eq!(sky.get(&mut ctx), 4.);
+    assert_eq!(sample("gameplay/turtle_egg_hatch_chance").get(&mut ctx), 1.);
+    assert!(rng.used_up());
+}
+
+#[test]
+fn loot_enchantment_options_preserve_holder_order_and_compatibility() {
+    use Enchantment::*;
+    use serde_json::json;
+    let apply = |v: Value, name: &str, draws: &[u32]| {
+        let mut rng = Script::ints(draws);
+        let mut ctx = Ctx::new(&NoEnv, &mut rng);
+        let result = Function::parse(&v).unwrap().apply(Some(Stack::new(item(name), 1)), &mut ctx).unwrap();
+        assert!(rng.used_up(), "{v}");
+        result
+    };
+    let pick = |options| json!({"type":"enchant_randomly","options":options});
+    // Omission walks all 43 registry entries in resource path order.
+    assert_eq!(apply(json!({"type":"enchant_randomly"}), "book", &[42, 2]), enchanted("enchanted_book", WindBurst, 3));
+    assert_eq!(apply(pick(json!("#missing")), "book", &[]), Stack::new(Item::BOOK, 1));
+    assert_eq!(apply(pick(json!("#curse")), "book", &[0]), enchanted("enchanted_book", BindingCurse, 1));
+    assert_eq!(apply(pick(json!("#minecraft:curse")), "book", &[1]), enchanted("enchanted_book", VanishingCurse, 1));
+    assert_eq!(apply(pick(json!(["mending", "silk_touch"])), "book", &[1]), enchanted("enchanted_book", SilkTouch, 1));
+    assert_eq!(apply(pick(json!("minecraft:mending")), "book", &[0]), enchanted("enchanted_book", Mending, 1));
+    for options in [json!([]), json!("#smelts_loot"), json!("#missing")] {
+        assert_eq!(apply(pick(options), "stick", &[]), Stack::new(Item::STICK, 1));
+    }
+    assert_eq!(
+        apply(json!({"type":"enchant_randomly","only_compatible":false,"options":"#smelts_loot"}), "stick", &[0, 1]),
+        enchanted("stick", FireAspect, 2)
+    );
+    assert!(Function::parse(&pick(json!(["#curse"]))).is_err());
+    for bad in [json!(false), json!(null), json!([1])] {
+        assert!(Function::parse(&pick(bad)).is_err());
+    }
+}
+
 #[test]
 fn composite_conditions() {
     assert!(plain("inverted"), "no player killed it");
@@ -471,9 +617,13 @@ struct Game {
 
 impl Game {
     fn new() -> Self {
+        Self::in_dimension(Dimension::Overworld)
+    }
+
+    fn in_dimension(dimension: Dimension) -> Self {
         let mut saved = rustc_hash::FxHashMap::default();
         saved.insert(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
-        let mut world = World::new_headless(Arc::new(Generator::new(1)), saved, 2);
+        let mut world = World::new_headless(Arc::new(Generator::for_dimension(1, dimension)), saved, 2);
         let loaded = |world: &World| {
             [-1, 0, 1].iter().all(|x| [-1, 0, 1].iter().all(|z| world.is_loaded(IVec3::new(x * 16, 150, z * 16))))
         };
@@ -501,9 +651,9 @@ impl Game {
         let players =
             self.players.iter_mut().map(|(name, session)| PlayerRef { name: name.to_string(), selected: 0, session });
         let players = players.collect();
-        let levels =
-            vec![LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities }];
-        let mut server = Server::new(players, Dimension::Overworld, levels, &self.rules, 7);
+        let dimension = self.world.generator.dimension;
+        let levels = vec![LevelRef { dimension, world: &mut self.world, entities: &mut self.entities }];
+        let mut server = Server::new(players, dimension, levels, &self.rules, 7);
         server.storage = Some(&mut self.storage);
         server.loot.registries = Some(registries());
         let reply = server.run(0, level, line);
@@ -572,6 +722,187 @@ fn execute_if_predicate() {
     // `as @e`: each entity is `this`.
     g.ok("summon zombie ~2 ~ ~");
     assert_eq!(g.ok("execute as @e[type=zombie] if predicate voxelcraft_test:zombie"), "Test passed");
+}
+
+/// Keep the pack's JSON and the command's SNBT on their real decoding paths.
+fn environment_dimension(attributes: Value) -> Result<Dimension, String> {
+    use serde_json::json;
+    use voxelcraft::datapack::{DataPacks, LoadedPack};
+    use voxelcraft::world::custom_dimension::Registry;
+    let stem = json!({
+        "type":{"min_y":-64,"height":384,"logical_height":128,"coordinate_scale":1,
+            "has_ceiling":false,"has_skylight":true,"has_ender_dragon_fight":false,
+            "ambient_light":0.0,"infiniburn":"#minecraft:infiniburn_overworld",
+            "monster_spawn_block_light_limit":0,"monster_spawn_light_level":7,"attributes":attributes},
+        "generator":{"type":"noise","settings":"overworld","biome_source":{"type":"fixed","biome":"plains"}}
+    });
+    let pack =
+        LoadedPack::from_files("file/test", [("test/dimension/room.json".into(), stem.to_string().into_bytes())]);
+    Ok(Registry::from_packs(&DataPacks::from_packs(vec![pack]))?.custom()[0])
+}
+
+fn inline_attribute(name: &str, value: &str) -> String {
+    format!("{{type:'minecraft:environment_attribute_check',attribute:'{name}',value:{value}}}")
+}
+
+#[test]
+fn inline_environment_bed_flags_follow_nbt_boolean_fields() {
+    use serde_json::json;
+    let bed = json!({"can_sleep":"never","can_set_spawn":"never","destroy_on_use":true,"destroy_on_leave":false});
+    let straw = json!({"can_sleep":"always","can_set_spawn":"never","destroy_on_use":false,"destroy_on_leave":true});
+    let level = environment_dimension(json!({"gameplay/bed_rule":bed, "gameplay/straw_bed_rule":straw})).unwrap();
+    let mut g = Game::in_dimension(level);
+    let check = |flag| {
+        inline_attribute(
+            "minecraft:gameplay/bed_rule",
+            &format!("{{can_sleep:never,can_set_spawn:never,destroy_on_use:{flag},destroy_on_leave:false}}"),
+        )
+    };
+    for flag in ["true", "1b", "-2b", "0.25d"] {
+        assert_eq!(g.ok(&format!("execute if predicate {}", check(flag))), "Test passed");
+    }
+    for flag in ["false", "0b", "-0.0f"] {
+        assert_eq!(g.err(&format!("execute if predicate {}", check(flag))), "Test failed");
+    }
+    assert!(g.err(&format!("execute if predicate {}", check("'true'"))).starts_with("Failed to parse structure"));
+    let straw = inline_attribute("gameplay/straw_bed_rule", &straw.to_string());
+    let both = format!("{{type:all_of,terms:[{straw},{{type:inverted,term:{}}}]}}", check("0b"));
+    assert_eq!(g.ok(&format!("execute if predicate {both}")), "Test passed");
+}
+
+#[test]
+fn inline_environment_bed_components_compare_styles_and_keep_numeric_payloads() {
+    use serde_json::json;
+    // 65536 decodes as an int in both versions of the custom click payload.
+    // The "with" on the literal is not a component list.
+    let mut bed = json!({"can_sleep":"when_dark","can_set_spawn":"always","error_message":{
+        "translate":"test.rest","bold":true,"shadow_color":1,"with":[{"text":"now","italic":false,"with":[{"bold":1}]}],
+        "extra":[{"text":"!","underlined":true,"obfuscated":false}],
+        "hover_event":{"action":"show_text","value":{"text":"later","strikethrough":true}},
+        "click_event":{"action":"custom","id":"test:rest","payload":{"bold":65536}}
+    }});
+    let mut g = Game::in_dimension(environment_dimension(json!({"gameplay/bed_rule":bed})).unwrap());
+    let command = |v: &Value| format!("execute if predicate {}", inline_attribute("gameplay/bed_rule", &v.to_string()));
+    assert_eq!(g.ok(&command(&bed)), "Test passed");
+    // An explicit false style differs from inheritance.
+    bed["error_message"]["with"][0].as_object_mut().unwrap().remove("italic");
+    assert_eq!(g.err(&command(&bed)), "Test failed");
+    bed["error_message"]["with"][0]["italic"] = json!(false);
+    bed["error_message"]["bold"] = json!(0.25);
+    assert_eq!(g.ok(&command(&bed)), "Test passed");
+    bed["error_message"]["bold"] = json!(false);
+    assert_eq!(g.err(&command(&bed)), "Test failed");
+    bed["error_message"]["bold"] = json!("true");
+    assert!(g.err(&command(&bed)).starts_with("Failed to parse structure"));
+}
+
+#[test]
+fn inline_environment_music_decodes_each_track_and_preserves_delays() {
+    use serde_json::json;
+    let track =
+        |replace| json!({"sound":"minecraft:music.game","min_delay":0,"max_delay":1,"replace_current_music":replace});
+    let mut music = json!({"default":track(true),"creative":track(false),"underwater":track(true)});
+    let mut g = Game::in_dimension(environment_dimension(json!({"audio/background_music":music})).unwrap());
+    let command =
+        |v: &Value| format!("execute if predicate {}", inline_attribute("audio/background_music", &v.to_string()));
+    assert_eq!(g.ok(&command(&music)), "Test passed");
+    for (key, expected) in [("default", true), ("creative", false), ("underwater", true)] {
+        music[key]["replace_current_music"] = json!(!expected);
+        assert_eq!(g.err(&command(&music)), "Test failed");
+        music[key]["replace_current_music"] = json!(expected);
+    }
+    music["creative"].as_object_mut().unwrap().remove("replace_current_music");
+    assert_eq!(g.ok(&command(&music)), "Test passed");
+    music["creative"]["replace_current_music"] = json!("false");
+    assert!(g.err(&command(&music)).starts_with("Failed to parse structure"));
+}
+
+#[test]
+fn inline_environment_conditions_keep_their_format_inside_providers_modifiers_and_tables() {
+    let mut g = Game::new();
+    let cool = inline_attribute("gameplay/fast_lava", "false");
+    let straw = inline_attribute(
+        "gameplay/straw_bed_rule",
+        "{can_sleep:when_dark,can_set_spawn:never,destroy_on_leave:1b,error_message:{translate:'block.minecraft.bed.no_sleep'}}",
+    );
+    let count = format!("{{type:conditional,condition:{straw},on_true:3}}");
+    let check = format!("{{type:int_value_check,value:{count},test:3}}");
+    assert_eq!(g.ok(&format!("execute if predicate {check}")), "Test passed");
+    assert_eq!(g.ok(&format!("compute default float {count}")), "Number provider returned value 3");
+    let cases = format!("{{type:number_dispatcher,cases:[{{condition:{cool},value:{count}}}]}}");
+    assert_eq!(g.ok(&format!("compute default integer {cases}")), "Number provider returned value 3");
+    let pool = format!("{{condition:{cool},rolls:1,entries:[{{type:item,name:stone,condition:{straw}}}]}}");
+    g.ok(&format!("loot give @s loot {{pools:[{pool}]}}"));
+    assert_eq!(g.ada().slots[0], Some(Stack::new(item("stone"), 1)));
+    g.ok(&format!("item modify entity @s hotbar.0 {{type:set_count,condition:{cool},count:{count}}}"));
+    assert_eq!(g.ada().slots[0], Some(Stack::new(item("stone"), 3)));
+}
+
+#[test]
+fn environment_attribute_json_requires_booleans_in_predicates_and_dimensions() {
+    use serde_json::json;
+    for (name, value) in [
+        ("gameplay/bed_rule", json!({"can_sleep":"never","can_set_spawn":"never","destroy_on_use":1})),
+        ("gameplay/straw_bed_rule", json!({"can_sleep":"never","can_set_spawn":"never","destroy_on_leave":0})),
+        (
+            "audio/background_music",
+            json!({"default":{"sound":"music.game","min_delay":0,"max_delay":1,"replace_current_music":1}}),
+        ),
+        (
+            "gameplay/bed_rule",
+            json!({"can_sleep":"never","can_set_spawn":"never","error_message":{"text":"no","bold":1}}),
+        ),
+        ("gameplay/fast_lava", json!(1)),
+    ] {
+        let predicate = json!({"type":"environment_attribute_check","attribute":name,"value":value});
+        assert!(Condition::parse(&predicate).is_err(), "{predicate}");
+        let count = json!({"type":"conditional","condition":predicate,"on_true":1});
+        assert!(Function::parse(&json!({"type":"set_count","count":count})).is_err(), "{predicate}");
+        let pool = json!({"condition":predicate,"rolls":1,"entries":[{"type":"item","name":"stone"}]});
+        assert!(Table::parse(&json!({"pools":[pool]})).is_err(), "{predicate}");
+        assert!(environment_dimension(json!({name:value})).is_err(), "{predicate}");
+    }
+}
+
+#[test]
+fn movement_tests_read_blocks_per_second_once() {
+    let mut g = Game::new();
+    g.players[0].1.player.vel = DVec3::new(3.0, -12.0, 4.0);
+    let check = |motion| {
+        format!(r#"execute if predicate {{type:entity_properties,entity:this,predicate:{{movement:{{{motion}}}}}}}"#)
+    };
+    assert_eq!(g.ok(&check("x:3,y:-12,z:4,horizontal_speed:5,vertical_speed:12,speed:13")), "Test passed");
+    assert_eq!(g.err(&check("speed:{min:14}")), "Test failed");
+}
+
+#[test]
+fn fluid_predicates_distinguish_sources_flow_empty_and_unloaded_cells() {
+    use voxelcraft::datapack::game_loot::WorldEnv;
+    let mut g = Game::new();
+    let check = |state: &str| format!("execute if predicate {{type:location_check,predicate:{{fluid:{{{state}}}}}}}");
+    let dry = check("fluids:empty");
+    assert_eq!(g.ok(&dry), "Test passed");
+    assert_eq!(g.err(&format!("execute positioned 8000 150 8000 run {dry}")), "Test failed");
+
+    let at = FEET.floor().as_ivec3();
+    for (block, id, source, level) in [
+        (Block::WATER, "water", true, 8),
+        (Block::flowing_water(3), "water", false, 5),
+        (Block::FALLING_WATER, "water", false, 8),
+        (Block::STONE_SLAB.with_water(true), "water", true, 8),
+        (Block::LAVA, "lava", true, 8),
+        (Block::flowing_lava(7), "lava", false, 1),
+        (Block::FALLING_LAVA, "lava", false, 8),
+    ] {
+        assert!(g.world.set_block(at, block));
+        let view = WorldEnv(&g.world).fluid(at).unwrap();
+        assert_eq!(view.id, format!("minecraft:{id}"));
+        assert_eq!(view.property("source"), Some(source.to_string().as_str()));
+        assert_eq!(view.property("level"), Some(level.to_string().as_str()));
+        let state = format!("fluids:{id},state:{{source:\"{source}\",level:\"{level}\"}}");
+        assert_eq!(g.ok(&check(&state)), "Test passed");
+        assert_eq!(g.err(&dry), "Test failed");
+    }
 }
 
 #[test]
@@ -982,8 +1313,10 @@ fn random_values_and_rolls() {
     assert_eq!(g.err("random value 0..2147483647"), "The range of the random value must be at most 2147483647");
     assert_eq!(g.err("random value -5.."), "The range of the random value must be at most 2147483647");
     assert_eq!(g.ok("random roll 1..6"), "");
-    let Some(Output::Broadcast(line)) = g.outputs.last() else { panic!("{:?}", g.outputs) };
-    assert!(line.starts_with("Ada rolled ") && line.ends_with(" (from 1 to 6)"), "{line}");
+    let Some(Output::BroadcastText(line)) = g.outputs.last() else { panic!("{:?}", g.outputs) };
+    assert!(line.starts_with("Ada rolled ") && line.ends_with(" (from 1 to 6)"), "{line:?}");
+    assert_eq!(line.style_at(0).insertion.as_deref(), Some("Ada"));
+    assert!(line.style_at(4).insertion.is_none());
     // Everyone may draw; sequences and resets need gamemasters.
     assert!(g.run_as(PermissionLevel::All, "random value 1..6").errors.is_empty());
     let denied = g.run_as(PermissionLevel::All, "random value 1..6 voxelcraft_test:dice");

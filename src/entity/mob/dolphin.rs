@@ -1,4 +1,4 @@
-//! Java 26.3 dolphin goals (`Dolphin.registerGoals`) on the flagged goal
+//! Java 26.4.1 dolphin goals (`Dolphin.registerGoals`) on the flagged goal
 //! selector ([`super::selector`]), in registration order:
 //!
 //! | Priority | Goal | Flags |
@@ -14,6 +14,7 @@
 //! | 7 | `Dolphin.MoveToItemGoal` | move |
 //! | 8 | `Dolphin.PlayWithItemsGoal` | none |
 //! | 8 | `FollowPlayerRiddenEntityGoal` (boats) | none |
+//! | 8 | `FollowPlayerRiddenEntityGoal` (nautiluses) | none |
 //! | 9 | `AvoidEntityGoal` (guardians, 8 blocks, 1.0) | move |
 //!
 //! The look goals hold their flags (while one runs, the goals it outranks
@@ -22,8 +23,7 @@
 //! 4° a tick toward a head more than 10° off it. `TryFindLiquidGoal` (0, no flags) sets
 //! the move control's wanted position, which `SmoothSwimmingMoveControl`
 //! ignores once navigation is done and navigation overwrites while a path
-//! runs, so it has no effect and is left out. `FollowPlayerRiddenEntityGoal`
-//! for nautiluses is left out: VoxelCraft has none.
+//! runs, so it has no effect and is left out.
 //!
 //! The target selector's `HurtByTargetGoal` (alerting other dolphins) is
 //! [`crate::entity::Entities::dolphin_hurt_by`]; `TargetGoal` keeps the
@@ -50,13 +50,14 @@ const MELEE: usize = 7;
 const FETCH: usize = 8;
 const PLAY: usize = 9;
 const BOAT: usize = 10;
-const AVOID: usize = 11;
+const NAUTILUS: usize = 11;
+const AVOID: usize = 12;
 
 const fn locked(priority: u8, flags: u8) -> Spec {
     Spec { priority, flags, interruptable: false, every_tick: false }
 }
 
-const SPECS: [Spec; 12] = [
+const SPECS: [Spec; 13] = [
     locked(0, MOVE | LOOK),
     locked(1, MOVE | LOOK),
     spec(2, MOVE | LOOK),
@@ -66,6 +67,7 @@ const SPECS: [Spec; 12] = [
     locked(5, MOVE | JUMP),
     Spec { priority: 6, flags: MOVE | LOOK, interruptable: true, every_tick: true },
     spec(7, MOVE),
+    spec(8, 0),
     spec(8, 0),
     spec(8, 0),
     spec(9, MOVE),
@@ -88,6 +90,19 @@ const BREATH_AIR: f32 = 7.0;
 const TREASURE_AIR: f32 = 5.0;
 /// The `FOLLOW_RANGE` attribute (16, the default).
 const FOLLOW_RANGE: f64 = 16.0;
+
+/// Each FollowPlayerRiddenEntityGoal has its own rider and navigation
+/// timer. Neither takes a control flag, so both can run at the same time.
+#[derive(Clone, Debug, Default)]
+struct FollowRider {
+    player: Option<PlayerId>,
+    recalc: i32,
+    ahead: bool,
+    /// The entity pass selects a candidate to start following and checks
+    /// recent horizontal movement of the player already being followed.
+    candidate: Option<PlayerId>,
+    moved: bool,
+}
 
 /// A dolphin's goals. `got_fish` and `hand` are saved (`GotFish` and the
 /// main hand); the rest is transient, as in Java.
@@ -115,20 +130,12 @@ pub(crate) struct Goals {
     attack_in: i32,
     pathed: Option<DVec3>,
     fetch_cooldown: u32,
-    boat: Option<PlayerId>,
-    boat_recalc: i32,
-    boat_ahead: bool,
+    follow: [FollowRider; 2],
     /// The path a random swim or an avoid run found in `canUse`.
     planned: Option<crate::entity::path::Path>,
     /// What the entity pass saw on this tick: the first loose item in
-    /// water within 8 blocks, the first boat within 5 blocks with a player
-    /// steering it (and whether that player is moving), whether any such
-    /// boat's player is moving, the followed player's riding and moving,
-    /// and the nearest visible guardian within 8 blocks.
+    /// water and the nearest visible guardian within 8 blocks.
     pub(crate) seen_item: Option<DVec3>,
-    pub(crate) seen_boat: Option<PlayerId>,
-    pub(crate) boat_moving: bool,
-    pub(crate) followed: (bool, bool),
     pub(crate) seen_guardian: Option<DVec3>,
     /// Requests for the entity pass: drop the held item, show the
     /// treasure particles.
@@ -277,10 +284,7 @@ impl<W: MobWorld + ?Sized> Host for Dolphin<'_, W> {
             }
             FETCH => self.g.fetch_cooldown <= self.m.goals.ticks && self.g.seen_item.is_some(),
             PLAY => self.g.hand.is_some(),
-            BOAT => {
-                let (_, moved) = self.g.followed;
-                self.g.boat.is_some() && moved || self.g.boat_moving
-            }
+            BOAT | NAUTILUS => self.g.follow[goal - BOAT].candidate.is_some(),
             AVOID => {
                 let Some(from) = self.g.seen_guardian else { return false };
                 let Some(away) = self.m.pos_away(self.w, self.ctx, self.rng, 16, 7, from) else { return false };
@@ -325,9 +329,9 @@ impl<W: MobWorld + ?Sized> Host for Dolphin<'_, W> {
             }
             FETCH => self.can_use(FETCH),
             PLAY => self.g.hand.is_some(),
-            BOAT => {
-                let (riding, moved) = self.g.followed;
-                self.g.boat.is_some() && riding && moved
+            BOAT | NAUTILUS => {
+                let follow = &self.g.follow[goal - BOAT];
+                follow.moved && self.player(follow.player).is_some_and(|p| p.passenger)
             }
             _ => false,
         }
@@ -394,10 +398,11 @@ impl<W: MobWorld + ?Sized> Host for Dolphin<'_, W> {
                 }
                 self.g.fetch_cooldown = 0;
             }
-            BOAT => {
-                self.g.boat = self.g.seen_boat.or(self.g.boat);
-                self.g.boat_recalc = 0;
-                self.g.boat_ahead = false;
+            BOAT | NAUTILUS => {
+                let follow = &mut self.g.follow[goal - BOAT];
+                follow.player = follow.candidate;
+                follow.recalc = 0;
+                follow.ahead = false;
             }
             _ => {}
         }
@@ -430,7 +435,7 @@ impl<W: MobWorld + ?Sized> Host for Dolphin<'_, W> {
             PLAY => {
                 self.drop_item();
             }
-            BOAT => self.g.boat = None,
+            BOAT | NAUTILUS => self.g.follow[goal - BOAT].player = None,
             _ => {}
         }
     }
@@ -483,7 +488,7 @@ impl<W: MobWorld + ?Sized> Host for Dolphin<'_, W> {
             PLAY => {
                 self.drop_item();
             }
-            BOAT => self.boat_tick(),
+            BOAT | NAUTILUS => self.follow_rider_tick(goal - BOAT),
             _ => {}
         }
     }
@@ -604,30 +609,22 @@ impl<W: MobWorld + ?Sized> Dolphin<'_, W> {
     /// `FollowPlayerRiddenEntityGoal.tick`: an extra stroke, then every 5
     /// updates a path to the cell behind the player, or once within 4
     /// blocks 10 blocks ahead of them, until it falls 12 behind.
-    fn boat_tick(&mut self) {
-        let ahead = self.g.boat_ahead;
-        self.m.move_ctl.strokes.push(if ahead { 0.01 } else { 0.015 });
-        let Some(t) = self.player(self.g.boat).copied() else { return };
-        self.g.boat_recalc -= 1;
-        if self.g.boat_recalc > 0 {
+    fn follow_rider_tick(&mut self, index: usize) {
+        let Some(t) = self.player(self.g.follow[index].player).copied() else { return };
+        let follow = &mut self.g.follow[index];
+        self.m.move_ctl.strokes.push(if follow.ahead { 0.01 } else { 0.015 });
+        follow.recalc -= 1;
+        if follow.recalc > 0 {
             return;
         }
-        self.g.boat_recalc = reduced(10);
-        let cell = t.pos.floor().as_ivec3();
+        follow.recalc = reduced(10);
+        let offset = if follow.ahead { 10 } else { -1 };
         let distance = self.m.pos.distance(t.pos);
-        if !ahead {
-            self.move_to(cell - facing(&t) - IVec3::Y, 1.0);
-            if distance < 4.0 {
-                self.g.boat_recalc = 0;
-                self.g.boat_ahead = true;
-            }
-        } else {
-            self.move_to(cell + facing(&t) * 10 - IVec3::Y, 1.0);
-            if distance > 12.0 {
-                self.g.boat_recalc = 0;
-                self.g.boat_ahead = false;
-            }
+        if !follow.ahead && distance < 4.0 || follow.ahead && distance > 12.0 {
+            follow.recalc = 0;
+            follow.ahead = !follow.ahead;
         }
+        self.move_to(t.pos.floor().as_ivec3() + facing(&t) * offset - IVec3::Y, 1.0);
     }
 }
 
@@ -766,16 +763,24 @@ impl Entities {
     }
 
     /// The dolphins' entity searches before mobs think, on each one's full
-    /// selector update: items to fetch, boats to follow, guardians to avoid.
+    /// selector update: items to fetch, riders to follow, guardians to avoid.
     pub(crate) fn sense_dolphins<W: MobWorld + ?Sized>(&mut self, w: &W, moved: &[(PlayerId, bool)]) {
         if !self.mobs.iter().any(|m| m.kind == MobKind::Dolphin) {
             return;
         }
-        let riding = |id: PlayerId| {
-            self.minecarts.iter().any(|c| c.rider == Some(id) || c.second_rider == Some(id))
-                || self.mobs.iter().any(|m| m.mount.as_ref().is_some_and(|s| s.rider == Some(id)))
-        };
         let moving = |id: PlayerId| moved.iter().any(|&(p, m)| p == id && m);
+        // Collect player-controlled vehicles once for the whole pod, in
+        // entity order. Both kinds of AbstractNautilus require a saddle.
+        let boats =
+            self.minecarts.iter().filter(|c| c.kind.boat().is_some()).filter_map(|c| Some((c.rider?, c.aabb())));
+        let nautiluses = self.mobs.iter().filter_map(|m| {
+            if !crate::entity::nautilus::is_nautilus(m.kind) || !m.alive() {
+                return None;
+            }
+            let mount = m.mount.as_ref().filter(|s| s.saddled())?;
+            Some((mount.rider?, m.aabb()))
+        });
+        let vehicles = [boats.collect::<Vec<_>>(), nautiluses.collect()];
         let mut seen = Vec::new();
         for (i, m) in self.mobs.iter().enumerate() {
             // Goals read these only on the selector's full update.
@@ -799,9 +804,16 @@ impl Entities {
                         && w.block(it.pos.floor().as_ivec3()).is_some_and(Block::holds_water)
                 })
                 .map(|it| it.pos);
-            let steered = |c: &&super::super::minecart::Minecart| c.kind.boat().is_some() && inside(c.pos, 5.0);
-            let boats: Vec<PlayerId> = self.minecarts.iter().filter(steered).filter_map(|c| c.rider).collect();
-            let followed = m.dolphin().and_then(|d| d.boat).map_or((false, false), |id| (riding(id), moving(id)));
+            // canUse needs any moving driver in the inflated box, but
+            // start follows the first driver of that class in the box.
+            let (lo, hi) = shape.aabb(m.pos);
+            let candidates = vehicles.each_ref().map(|rides| {
+                let mut nearby = rides.iter().filter_map(|&(id, (min, max))| {
+                    (min.cmplt(hi + 5.0).all() && max.cmpgt(lo - 5.0).all()).then_some(id)
+                });
+                let first = nearby.next()?;
+                (moving(first) || nearby.any(moving)).then_some(first)
+            });
             let eye = m.look_eye();
             // `getNearestEntity` with `TargetingConditions`: the nearest of
             // the guardians it can see.
@@ -820,14 +832,15 @@ impl Entities {
                 }
             });
             let guardian = nearest.map(|(_, j)| self.mobs[j].pos);
-            seen.push((i, item, boats.first().copied(), boats.iter().any(|&id| moving(id)), followed, guardian));
+            seen.push((i, item, candidates, guardian));
         }
-        for (i, item, boat, boat_moving, followed, guardian) in seen {
+        for (i, item, candidates, guardian) in seen {
             if let Some(d) = self.mobs[i].dolphin_mut() {
                 d.seen_item = item;
-                d.seen_boat = boat;
-                d.boat_moving = boat_moving;
-                d.followed = followed;
+                for (follow, candidate) in d.follow.iter_mut().zip(candidates) {
+                    follow.candidate = candidate;
+                    follow.moved = follow.player.is_some_and(moving);
+                }
                 d.seen_guardian = guardian;
             }
         }
@@ -845,20 +858,9 @@ impl Entities {
             }
             let (pos, yrot, pitch, shape, alive) = (m.pos, m.yrot(), m.move_ctl.pitch, m.shape(), m.alive());
             let eye = m.look_eye();
-            // v1.0 gap Track 3b: `AgeableMob.aiStep`'s happy-villager
-            // particle every fourth tick of a forced growth's 40, one at a
-            // time somewhere over the dolphin (`getRandomX(1)`,
-            // `getRandomY() + 0.5`), with the treasure goal's stand-in.
-            let sparkles = std::mem::take(&mut m.forced_sparkles);
-            for _ in 0..sparkles {
-                let mut b = crate::particles::Burst::new(
-                    // R11: Java's `happy_villager` sprite (Track 2h's).
-                    crate::particles::Kind::HappyVillager,
-                    pos + DVec3::Y * (shape.height * 0.5 + 0.5),
-                    1,
-                );
-                b.spread = DVec3::new(shape.half_width * 2.0, shape.height, shape.half_width * 2.0);
-                self.particles.push(crate::particles::Request::Burst(b));
+            // AgeableMob.aiStep emits one still particle every fourth tick.
+            for _ in 0..std::mem::take(&mut m.forced_sparkles) {
+                self.particles.push(crate::particles::sparkle(pos, shape));
             }
             let Some(d) = m.dolphin_mut() else { continue };
             if std::mem::take(&mut d.happy) {
@@ -1007,6 +1009,32 @@ mod tests {
         assert!((6..=40).contains(&count), "{count} graces");
         assert!(closest < 3.0, "came to {closest}");
         assert_eq!(graces(false).0, 0);
+    }
+
+    #[test]
+    fn feeding_a_calf_emits_one_sparkle_within_its_height_every_four_ticks() {
+        use crate::particles::{Kind, Request};
+        let w = sea(10);
+        let mut e = dolphins(&[DVec3::new(0.5, 3.0, 0.5)]);
+        e.mobs[0].baby = true;
+        e.mobs[0].age = -24000;
+        assert_eq!(e.feed_dolphin(0, Some(Stack::new(Item::COD, 1))), Some(true));
+        for tick in 0..41 {
+            e.update(0.05, &w, &ctx(vec![]));
+            let mut sparkles = e.particles.drain().filter_map(|r| match r {
+                Request::Burst(b) if b.kind == Kind::HappyVillager => Some(b),
+                _ => None,
+            });
+            if tick < 40 && tick % 4 == 0 {
+                let b = sparkles.next().expect("one growth particle");
+                let m = &e.mobs[0];
+                assert_eq!(b.count, 1);
+                assert!((b.pos.y - b.spread.y - m.pos.y - 0.5).abs() < 1e-9);
+                assert!((b.pos.y + b.spread.y - m.pos.y - 0.5 - m.shape().height).abs() < 1e-9);
+                assert_eq!(b.velocity_spread, DVec3::ZERO);
+            }
+            assert!(sparkles.next().is_none(), "unexpected sparkle at tick {tick}");
+        }
     }
 
     /// `Dolphin.mobInteract` and `DolphinSwimToTreasureGoal`: a fed dolphin
@@ -1202,6 +1230,7 @@ mod tests {
         e.minecarts.push(boat);
         let mut followed = false;
         let mut player = swimmer(DVec3::new(0.5, 8.6, 0.5), false);
+        player.passenger = true;
         player.look = DVec3::X;
         for t in 0..300 {
             player.pos.x = 0.5 + t as f64 * 0.15;
@@ -1212,6 +1241,104 @@ mod tests {
         }
         let gap = e.mobs[0].pos.with_y(0.0).distance(player.pos.with_y(0.0));
         assert!(followed && gap < 14.0, "gap {gap}");
+    }
+
+    #[test]
+    fn dolphins_swim_with_riders_of_both_nautilus_kinds() {
+        let w = sea(10);
+        for kind in [MobKind::Nautilus, MobKind::ZombieNautilus] {
+            let mut e = dolphins(&[DVec3::new(0.5, 4.0, 3.5)]);
+            e.spawn(kind, DVec3::new(0.5, 4.0, 0.5));
+            let mount = e.mobs[1].mount.as_mut().unwrap();
+            mount.tame = true;
+            mount.slots[0] = Some(Stack::new(Item::SADDLE, 1));
+            mount.rider = Some(PlayerId(1));
+            mount.yaw = 0.0;
+            let mut player = swimmer(crate::entity::nautilus::seat(&e.mobs[1]), false);
+            player.passenger = true;
+            player.look = DVec3::X;
+            e.update(0.05, &w, &ctx(vec![player]));
+            assert!(!running(&e, 0, NAUTILUS), "a stationary rider doesn't start the goal");
+            for _ in 0..120 {
+                e.mobs[1].mount.as_mut().unwrap().forward = 1.0;
+                player.pos = crate::entity::nautilus::seat(&e.mobs[1]);
+                e.update(0.05, &w, &ctx(vec![player]));
+            }
+            assert!(running(&e, 0, NAUTILUS) && !running(&e, 0, BOAT), "{kind:?}");
+            let gap = e.mobs[0].pos.distance(player.pos);
+            assert!(player.pos.x > 20.0 && gap < 14.0, "{kind:?} at {}, dolphin gap {gap}", player.pos);
+            e.mobs[1].mount.as_mut().unwrap().rider = None;
+            player.passenger = false;
+            for _ in 0..2 {
+                player.pos.x += 0.1;
+                e.update(0.05, &w, &ctx(vec![player]));
+            }
+            assert!(!running(&e, 0, NAUTILUS), "a dismounted player is no longer followed");
+        }
+    }
+
+    #[test]
+    fn follow_goal_checks_vehicle_bounds_and_starts_with_the_first_nearby_driver() {
+        let w = sea(10);
+        let pos = DVec3::new(0.5, 4.0, 0.5);
+        let mut e = dolphins(&[pos]);
+        for id in [1, 2] {
+            e.spawn(MobKind::Nautilus, pos);
+            let mount = e.mobs.last_mut().unwrap().mount.as_mut().unwrap();
+            mount.slots[0] = Some(Stack::new(Item::SADDLE, 1));
+            mount.rider = Some(PlayerId(id));
+        }
+        let candidate = |e: &mut Entities| {
+            e.sense_dolphins(&w, &[(PlayerId(1), false), (PlayerId(2), true)]);
+            e.mobs[0].dolphin().unwrap().follow[NAUTILUS - BOAT].candidate
+        };
+        // Only the second player is moving. Its mount must intersect the
+        // inflated box, but the centre can be just outside it.
+        let edge = e.mobs[0].aabb().1.x + 5.0 + e.mobs[2].shape().half_width;
+        e.mobs[2].pos.x = edge;
+        assert_eq!(candidate(&mut e), None);
+        e.mobs[2].pos.x -= 0.01;
+        assert_eq!(candidate(&mut e), Some(PlayerId(1)));
+        e.mobs[1].pos.x = edge + 1.0;
+        assert_eq!(candidate(&mut e), Some(PlayerId(2)));
+    }
+
+    #[test]
+    fn boat_and_nautilus_goals_acquire_and_lose_riders_independently() {
+        let w = sea(10);
+        let mut e = dolphins(&[DVec3::new(0.5, 4.0, 0.5)]);
+        let mut boat = Minecart::new(1, CartKind::Boat { wood: 0, chest: false }, DVec3::new(0.5, 8.6, 0.5));
+        boat.rider = Some(PlayerId(1));
+        e.minecarts.push(boat);
+        e.spawn(MobKind::Nautilus, DVec3::new(3.5, 4.0, 0.5));
+        let mount = e.mobs[1].mount.as_mut().unwrap();
+        mount.tame = true;
+        mount.rider = Some(PlayerId(2));
+        let mut driver = swimmer(e.minecarts[0].pos, false);
+        driver.passenger = true;
+        let mut rider = swimmer(crate::entity::nautilus::seat(&e.mobs[1]), false);
+        rider.id = PlayerId(2);
+        rider.passenger = true;
+        let mut tick = |e: &mut Entities, moving: bool| {
+            driver.pos.x += 0.1;
+            if moving {
+                rider.pos.x += 0.1;
+            }
+            e.update(0.05, &w, &ctx(vec![driver, rider]));
+        };
+        for _ in 0..3 {
+            tick(&mut e, true);
+        }
+        assert!(running(&e, 0, BOAT) && !running(&e, 0, NAUTILUS), "the nautilus needs a saddle");
+        e.mobs[1].mount.as_mut().unwrap().slots[0] = Some(Stack::new(Item::SADDLE, 1));
+        for _ in 0..2 {
+            tick(&mut e, true);
+        }
+        assert!(running(&e, 0, BOAT) && running(&e, 0, NAUTILUS));
+        for _ in 0..2 {
+            tick(&mut e, false);
+        }
+        assert!(running(&e, 0, BOAT) && !running(&e, 0, NAUTILUS));
     }
 
     /// `GotFish`, the main hand and `homePosition` save with the mob.

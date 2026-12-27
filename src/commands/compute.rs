@@ -9,6 +9,7 @@ use super::items::{ArgOf, resource_or_id};
 use super::reader::{Parse, Position, Reader};
 use super::selector::{ENTITY, Selector};
 use super::{Server, Source};
+use crate::loot_data::condition::Input;
 use crate::loot_data::number::{Float, Int};
 use crate::loot_data::validate::{ParamSet, command_entry};
 use crate::nbt::java_float;
@@ -50,12 +51,12 @@ pub(super) fn parse(r: &mut Reader) -> Parse<ComputeCmd> {
     r.space()?;
     let provider = if r.literal(&["float", "integer"])? == "float" {
         r.space()?;
-        let provider = resource_or_id(r, Float::parse)?;
+        let provider = resource_or_id(r, |v| Input::Nbt.float(v))?;
         let scale = if r.more()? { r.float(f32::MIN, f32::MAX)? } else { 1.0 };
         Provider::Float(provider, scale)
     } else {
         r.space()?;
-        Provider::Int(resource_or_id(r, Int::parse)?)
+        Provider::Int(resource_or_id(r, |v| Input::Nbt.int(v))?)
     };
     Ok(ComputeCmd { context, provider })
 }

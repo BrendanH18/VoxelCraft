@@ -697,12 +697,11 @@ impl Entities {
         }
         let posted = w.take_entity_game_events();
         let now = w.game_tick();
-        for i in 0..self.mobs.len() {
-            if i >= self.mobs.len() {
-                break;
-            }
+        let mut i = 0;
+        while i < self.mobs.len() {
             let m = &self.mobs[i];
             if m.warden.is_none() || !m.alive() || m.no_ai() || !w.is_entity_ticking(m.pos.floor().as_ivec3()) {
+                i += 1;
                 continue;
             }
             let start = self.pending_sounds.len();
@@ -725,6 +724,7 @@ impl Entities {
             self.mobs[i].filter_sounds(&mut self.pending_sounds, start);
             if removed {
                 // `Digging.stop`: discarded, without loot or experience.
+                // The warden swapped in from the end still needs its turn.
                 self.mobs.swap_remove(i);
                 continue;
             }
@@ -736,6 +736,7 @@ impl Entities {
                 self.mobs[i].head.target = Some(super::mob::head::Tracked::Point(at));
             }
             self.mobs[i].warden = Some(s);
+            i += 1;
         }
     }
 

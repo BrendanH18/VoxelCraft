@@ -96,8 +96,8 @@ pub fn properties(b: Block) -> Vec<(&'static str, &'static str)> {
 /// v1.13 Track 14: [`properties`] of a block in the world, with those the game
 /// works out from the blocks beside it (`beside` gives them by their offset):
 /// what a fence, pane, wall, redstone dust, string or chorus plant joins,
-/// whether a gate is in a wall, what a door's upper half has of its lower, and
-/// how far a natural leaf is from a log.
+/// whether a gate is in a wall, what a door's upper half has of its lower,
+/// the instrument of a note block and how far a natural leaf is from a log.
 pub fn properties_at(b: Block, beside: &dyn Fn(IVec3) -> Block) -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = Vec::new();
     if let Some(kind) = Derived::of(b) {
@@ -557,6 +557,13 @@ impl Server<'_> {
         i64::from(self.rules.int("max_block_modifications"))
     }
 
+    /// A selector in the next command can already target a golem built
+    /// by this one. Adding it only appends to the list of command targets.
+    fn finish_golems(&mut self, level: usize) {
+        let level = &mut self.levels[level];
+        crate::entity::golem::finish_golems(level.world, level.entities);
+    }
+
     pub(super) fn fill(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
         let Cmd::Fill { corners, block, mode, filter, strict } = cmd else { unreachable!("a fill") };
         let level = self.source_level(source)?;
@@ -630,6 +637,7 @@ impl Server<'_> {
             }
             count
         });
+        self.finish_golems(level);
         Ok(count)
     }
 
@@ -685,6 +693,7 @@ impl Server<'_> {
             let world = &mut *self.levels[level].world;
             world.updated_by_command(p, old);
             world.update_block_light();
+            self.finish_golems(level);
         }
         changed
     }
@@ -809,6 +818,7 @@ impl Server<'_> {
         // CloneCommands checks the write count last, even when the
         // filter matched nothing or only barriers were moved.
         ticks.apply(world);
+        self.finish_golems(to);
         if count == 0 {
             return Err("No blocks were cloned".into());
         }

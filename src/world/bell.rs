@@ -9,7 +9,7 @@
 //! or south strike and about z for east or west. A shaking bell is left out
 //! of its chunk mesh and drawn as a block-entity model, as chest lids are
 //! (`world::lids`); LAN guests receive the shakes in their snapshots.
-use super::{World, block::Block, block::Facing};
+use super::{BlockHit, World, bell_states, block::Block, block::Facing, vibration::EventSource};
 use glam::{DVec3, IVec3};
 
 /// `BellBlockEntity.DURATION`: how long a struck bell shakes, in ticks.
@@ -37,10 +37,6 @@ impl Shake {
         }
     }
 }
-
-/// The bell's facing (Java `BellBlock.FACING`): VoxelCraft's one bell state
-/// is Java's `bell_floor` model unturned, `facing=north`.
-pub const FACING: Facing = Facing::North;
 
 /// The pivot of the bell's body (`BellModel`'s `bell_body`), in blocks.
 pub const PIVOT: [f32; 3] = [0.5, 0.75, 0.5];
@@ -152,12 +148,12 @@ impl World {
     /// and takes a floor bell's sides on its facing's axis, a wall bell's
     /// across it and any side of a ceiling bell (v1.2 Track 6, BLD-05c:
     /// before, the game's one floor state took any side of its cell).
-    pub fn bell_hit_rings(&self, pos: IVec3, eye: glam::DVec3, dir: glam::DVec3) -> bool {
+    pub fn bell_hit_rings(&self, pos: IVec3, eye: DVec3, dir: DVec3) -> bool {
         let Some(b) = self.get_block(pos) else { return false };
         let Some((t, normal)) = crate::physics::ray_shape(self, pos, eye, dir) else {
             return false;
         };
-        super::bell_states::proper_hit(b, normal, eye.y + dir.y * t - pos.as_dvec3().y)
+        bell_states::proper_hit(b, normal, eye.y + dir.y * t - f64::from(pos.y))
     }
 
     /// v1.2 Track 6 (BLD-05c): `BellBlock.updateShape` for the bells beside
@@ -183,29 +179,42 @@ impl World {
     /// v1.0 final track F3: the face of the bell at `pos` a click along
     /// `eye` + `dir` strikes (`hitResult.getDirection()`), if a side.
     pub fn bell_hit_face(&self, pos: IVec3, eye: DVec3, dir: DVec3) -> Option<Facing> {
-        let min = pos.as_dvec3();
-        let (_, normal) = crate::physics::ray_aabb_face(eye, dir, min, min + DVec3::ONE)?;
+        bell_states::decode(self.get_block(pos)?)?;
+        let (_, normal) = crate::physics::ray_shape(self, pos, eye, dir)?;
         Facing::from_offset(normal)
     }
 
-    pub fn ring_bell(&mut self, pos: IVec3) -> bool {
-        self.ring_bell_by(pos, super::vibration::EventSource::NONE)
-    }
-
-    /// `BellBlock.attemptToRing(ringingEntity, ...)`, which posts
-    /// `block_change` from whoever rang it.
-    pub fn ring_bell_by(&mut self, pos: IVec3, source: super::vibration::EventSource) -> bool {
-        if self.get_block(pos).is_none_or(|b| b.base() != Block::BELL) {
+    /// Java 26.4.1 `BellBlock.onHit` uses the same outline hit for both
+    /// eligibility and swing direction, even when the ray entered the cell
+    /// through another face.
+    pub(crate) fn ring_bell_hit(&mut self, hit: BlockHit, source: EventSource) -> bool {
+        let Some(b) = self.get_block(hit.cell) else { return false };
+        let Some(face) = Facing::from_offset(hit.normal) else { return false };
+        if !bell_states::proper_hit(b, hit.normal, hit.point.y - f64::from(hit.cell.y)) {
             return false;
         }
+        self.ring_bell_from(hit.cell, source, face);
+        true
+    }
+
+    pub fn ring_bell(&mut self, pos: IVec3) -> bool {
+        self.ring_bell_by(pos, EventSource::NONE)
+    }
+
+    /// `BellBlock.attemptToRing` without a struck side (redstone, a
+    /// villager or a wind burst) takes the current block state's facing.
+    pub fn ring_bell_by(&mut self, pos: IVec3, source: EventSource) -> bool {
+        let Some((_, facing)) = self.get_block(pos).and_then(bell_states::decode) else { return false };
+        self.ring_bell_from(pos, source, facing);
+        true
+    }
+
+    fn ring_bell_from(&mut self, pos: IVec3, source: EventSource, direction: Facing) {
         if !self.bell_rings.contains(&pos) {
             self.bell_rings.push(pos);
         }
-        // v1.0 final track F3: struck from its facing (`attemptToRing` with
-        // no direction); a player's use then names the face it struck.
-        self.shake_bell(pos, FACING);
+        self.shake_bell(pos, direction);
         self.emit_block_event(pos, super::vibration::GameEvent::BlockChange, source, None);
-        true
     }
 }
 #[cfg(test)]
@@ -244,7 +253,7 @@ mod tests {
         let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
         w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
         let p = IVec3::new(4, 145, 8);
-        w.set_block(p, Block::BELL);
+        w.set_block(p, Block::BELL.with_facing(Facing::West));
         let mut e = Entities::new(1);
         e.spawn(MobKind::Villager, p.as_dvec3() + glam::DVec3::X * 4.0);
         let home = p + IVec3::Z * 5;
@@ -262,6 +271,7 @@ mod tests {
         w.set_block(p + IVec3::X, r::REDSTONE_BLOCK);
         w.tick_redstone();
         assert_eq!(w.bell_rings.len(), 1);
+        assert_eq!(w.bell_shakes().next().unwrap().1.direction, Facing::West);
         w.bell_rings.clear();
         for _ in 0..5 {
             w.tick_redstone();
@@ -272,6 +282,21 @@ mod tests {
         w.set_block(p + IVec3::X, r::REDSTONE_BLOCK);
         w.tick_redstone();
         assert_eq!(w.bell_rings.len(), 1);
+    }
+
+    #[test]
+    fn a_villager_or_wind_restarts_a_bell_from_its_own_facing() {
+        use crate::entity::wind::WindBurst;
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        let p = IVec3::new(4, 145, 8);
+        w.set_block(p, bell_states::state(bell_states::Attach::Ceiling, Facing::East));
+        assert!(w.ring_bell_by(p, EventSource::mob(3)));
+        assert_eq!(w.bell_shakes().next().unwrap().1.direction, Facing::East);
+        w.shake_bell(p, Facing::South);
+        w.tick_bells();
+        assert_eq!(w.wind_trigger(&WindBurst::charge(p.as_dvec3() + DVec3::splat(0.5), None)), 1);
+        assert_eq!(w.bell_shakes().next(), Some((p, Shake { ticks: 0, direction: Facing::East })));
     }
 
     /// v1.0 final track F3: a ring shakes the bell from its facing for 50
@@ -286,7 +311,7 @@ mod tests {
         let chunk = crate::world::chunk::chunk_of(p);
         assert!(w.shaking_bells_in_chunk(chunk).is_empty());
         assert!(w.ring_bell(p));
-        assert_eq!(w.bell_shakes().collect::<Vec<_>>(), [(p, Shake { ticks: 0, direction: Facing::North })]);
+        assert_eq!(w.bell_shakes().collect::<Vec<_>>(), [(p, Shake { ticks: 0, direction: Facing::South })]);
         assert_eq!(w.shaking_bells_in_chunk(chunk), [p]);
         for _ in 0..20 {
             w.tick_bells();

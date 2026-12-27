@@ -750,17 +750,22 @@ impl Vitals {
     /// (`applyItemBlocking`, which for a hit of 0 changes nothing itself)
     /// comes to nothing inside the cooldown too.
     pub fn refuses_zero_hit(&self, cause: super::damage::Cause, creative: bool) -> bool {
+        self.refuses_blocked_hit(cause, creative, 0.)
+    }
+
+    /// A shield can leave some damage. The cooldown compares that
+    /// remainder, before armor, to the last hit (`LivingEntity.hurtServer`).
+    pub(crate) fn refuses_blocked_hit(&self, cause: super::damage::Cause, creative: bool, left: f32) -> bool {
         use super::damage::DamageTag as Tag;
         (creative && !cause.is(Tag::BypassesInvulnerability))
             || self.is_dead()
             || (cause.is(Tag::IsFire) && self.effects.has(super::effects::Effect::FireResistance))
-            || (self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown))
+            || (self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown) && left <= self.last_damage)
     }
 
-    /// v1.12 Track 7: `LivingEntity.hurtServer` (26.4) for a hit of 0 that
-    /// a raised shield stopped (`applyItemBlocking` returns a block of 0,
-    /// past [`Vitals::refuses_zero_hit`]): the hurt cooldown restarts
-    /// (`lastHurt` 0, 20 ticks) and the thrower is credited, but
+    /// `LivingEntity.hurtServer` for a hit a shield reduced to zero
+    /// (including a snowball): the hurt cooldown restarts
+    /// (`lastHurt` 0, 20 ticks) and the attacker is credited, but
     /// `BlocksAttacks.onBlocked` takes the place of `broadcastDamageEvent`,
     /// so there is no hurt flash or tilt ([`Vitals::since_damage`]), and
     /// `hurtServer` reports no hit ([`Vitals::hits_landed`] stays).

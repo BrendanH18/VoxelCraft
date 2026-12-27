@@ -102,6 +102,301 @@ fn the_built_in_tags_build_no_tables_and_change_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn heightmap_pack(dir: &std::path::Path) {
+    pack(
+        dir,
+        "heights",
+        &[
+            (
+                "data/minecraft/tags/block/blocks_motion_in_heightmap.json",
+                r#"{"replace":true,"values":["minecraft:torch"]}"#,
+            ),
+            (
+                "data/minecraft/tags/block/blocks_motion_in_heightmap_no_leaves.json",
+                r#"{"replace":true,"values":["minecraft:dirt"]}"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_two_heightmap_tags_can_be_replaced_independently_and_neither_removes_fluids() {
+    use voxelcraft::world::heightmap::Heightmap::*;
+    use voxelcraft::world::terrain::Generation;
+    use voxelcraft::world::world_type::{WorldKind, WorldOptions};
+    let _held = lock();
+    let dir = world_dir("pack-behaviour", "heightmaps");
+    heightmap_pack(&dir);
+    let mut blocks = ChunkData::Uniform(Block::AIR);
+    blocks.set(0, 1, 0, Block::DIRT);
+    blocks.set(0, 2, 0, Block::STONE);
+    blocks.set(0, 3, 0, Block::TORCH);
+    let mut column = World::new_remote(Arc::new(Generator::new(1)), 2);
+    column.receive_chunk(IVec3::ZERO, Arc::new(blocks));
+    let heights =
+        || [WorldSurface, OceanFloor, MotionBlocking, MotionBlockingNoLeaves].map(|m| column.heightmap(m, 0, 0));
+    assert_eq!(heights(), [4, 3, 3, 3]);
+
+    // Prime the weather heights before installing the pack. No block
+    // changes between the three sets of queries.
+    let plains = Arc::new(WorldOptions::new(WorldKind::Flat(Default::default())));
+    let generator = Generator::with_options(7, Dimension::Overworld, Generation::LATEST, plains);
+    let mut world = World::new_remote(Arc::new(generator), 2);
+    world.load_test_column(glam::IVec2::ZERO, 64);
+    let p = IVec3::new(8, 65, 8);
+    assert!(world.set_block(p + 3 * IVec3::Y, Block::GLASS));
+    assert!(world.set_block(p + 3 * IVec3::Y + IVec3::X, Block::STONE));
+    assert!(world.set_block(p + IVec3::Z, Block::TORCH));
+    assert!(world.set_block(p - IVec3::Z, Block::LIGHT.with_water(true)));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while world.snow_line_at(p.x, p.z).is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        world.update_background();
+        std::thread::yield_now();
+    }
+    world.raining = true;
+    let check_builtin = || {
+        assert_eq!(world.weather_surface(8, 8), Some(68));
+        assert!(!world.rains_on(p));
+        assert!(world.rains_on(p + IVec3::Z));
+        assert_eq!(world.weather_surface(8, 7), Some(65));
+    };
+    check_builtin();
+    let mut manager = common::install(&dir);
+    assert_eq!(heights(), [4, 4, 4, 2]);
+    assert_eq!(world.weather_surface(8, 8), None);
+    assert!(world.rains_on(p), "the pack removed glass");
+    assert_eq!(world.weather_surface(9, 8), None);
+    assert!(!world.rains_on(p + IVec3::X), "the untagged stone still blocks sky");
+    assert!(!world.rains_on(p + IVec3::Z), "the pack added torches");
+    assert_eq!(world.weather_surface(8, 7), Some(65), "fluids always count");
+    assert!(OceanFloor.includes(Block::TORCH));
+    assert!(MotionBlocking.includes(Block::TORCH));
+    assert!(!MotionBlockingNoLeaves.includes(Block::TORCH));
+    assert!(!MotionBlocking.includes(Block::DIRT));
+    assert!(MotionBlockingNoLeaves.includes(Block::DIRT));
+    for b in [Block::WATER, Block::LAVA, Block::LEAVES.with_water(true)] {
+        assert!(!OceanFloor.includes(b));
+        assert!(MotionBlocking.includes(b));
+        assert!(MotionBlockingNoLeaves.includes(b));
+    }
+    manager.reload_with(&["vanilla"]).unwrap();
+    assert_eq!(heights(), [4, 3, 3, 3]);
+    check_builtin();
+    assert!(!MotionBlocking.includes(Block::TORCH));
+    assert!(OceanFloor.includes(Block::DIRT));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn first_herds_read_the_live_heightmap_only_from_generation_13() {
+    use voxelcraft::entity::MobWorld;
+    use voxelcraft::physics::BlockSource;
+    use voxelcraft::world::terrain::Generation;
+
+    // Grass is a good spawn floor. The pack only counts the dirt below
+    // it, so the new candidate feet are inside a solid grass block.
+    struct Pasture(Generation);
+    impl BlockSource for Pasture {
+        fn block(&self, p: IVec3) -> Option<Block> {
+            Some(match p.y {
+                ..=62 => Block::DIRT,
+                63 => Block::GRASS,
+                _ => Block::AIR,
+            })
+        }
+    }
+    impl MobWorld for Pasture {
+        fn terrain_generation(&self) -> Generation {
+            self.0
+        }
+        fn loaded(&self, _: IVec3) -> bool {
+            true
+        }
+        fn surface(&self, _: i32, _: i32) -> Option<i32> {
+            Some(63)
+        }
+        fn exposed(&self, p: IVec3) -> bool {
+            p.y >= 64
+        }
+    }
+    let _held = lock();
+    let count = |generation| {
+        let mut e = Entities::new(42);
+        for x in 0..64 {
+            e.spawn_mobs_for_chunk_generation(&Pasture(generation), glam::IVec2::new(x, 0));
+        }
+        e.mobs.len()
+    };
+    let normal = count(Generation::V13);
+    assert!(normal > 0);
+    let dir = world_dir("pack-behaviour", "herd-heightmaps");
+    heightmap_pack(&dir);
+    let mut manager = common::install(&dir);
+    assert_eq!(count(Generation::V13), 0);
+    assert_eq!(count(Generation::V12), normal);
+    manager.reload_with(&["vanilla"]).unwrap();
+    assert_eq!(count(Generation::V13), normal);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn heightmap_pack_does_not_change_regenerated_chunks() {
+    use voxelcraft::world::terrain::Generation;
+    use voxelcraft::world::world_type::{FlatSettings, WorldKind, WorldOptions};
+    let _held = lock();
+    let dir = world_dir("pack-behaviour", "generation-heights");
+    let mut manager = common::install(&dir);
+    let generator = |seed, dimension, kind| {
+        let options = Arc::new(WorldOptions { kind, structures: false });
+        Generator::with_options(seed, dimension, Generation::V13, options)
+    };
+
+    // Pale moss, Nether fungi and chorus all depend on placement heights.
+    // Use fresh generators so cached decorations cannot mask a difference.
+    let samples = [
+        (42, Dimension::Overworld, WorldKind::SingleBiome(Biome::PaleGarden.into()), IVec3::new(0, 2, 0)),
+        (31, Dimension::Nether, WorldKind::Default, IVec3::new(3, 2, 0)),
+        (0, Dimension::End, WorldKind::Default, IVec3::new(32, 1, 8)),
+    ];
+    let before = samples.each_ref().map(|(seed, dim, kind, at)| generator(*seed, *dim, kind.clone()).generate(*at));
+
+    let flat = || {
+        let settings = FlatSettings { biome: Biome::SnowyPlains.into(), features: true, ..Default::default() };
+        generator(42, Dimension::Overworld, WorldKind::Flat(settings))
+    };
+    let flat_pos = IVec3::new(0, -2, 0);
+    let original = flat();
+    let snowy = original.generate(flat_pos);
+    let spawn = original.find_spawn();
+    // This generator caches its layer heights now but first decorates
+    // and searches for spawn after the pack switch.
+    let cached = flat();
+
+    heightmap_pack(&dir);
+    manager.reload_with(&["vanilla", "file/heights"]).unwrap();
+    assert_eq!(game_tags::block(BlockTag::BlocksMotionInHeightmap, Block::GRASS), Some(false));
+    for ((seed, dim, kind, at), expected) in samples.into_iter().zip(before) {
+        let reopened = generator(seed, dim, kind);
+        assert!(ChunkData::diff(&expected, &reopened.generate(at), 0).is_some(), "{dim:?} at {at}");
+    }
+    for g in [&cached, &flat()] {
+        assert_eq!(g.column(0, 0).height, -61);
+        assert!(ChunkData::diff(&snowy, &g.generate(flat_pos), 0).is_some(), "flat at {flat_pos}");
+        assert_eq!(g.find_spawn(), spawn);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn support_tags_do_not_change_regenerated_flat_chunks() {
+    use BlockTag::{
+        CannotSupportSnowLayer, SoulFireBaseBlocks, SupportOverrideSnowLayer, SupportsBamboo, SupportsChorusPlant,
+        SupportsVegetation,
+    };
+    use voxelcraft::world::chunk::CHUNK_VOLUME;
+    use voxelcraft::world::terrain::Generation::{V12, V13};
+    use voxelcraft::world::world_type::{FlatSettings, WorldKind, WorldOptions};
+    use voxelcraft::world::{end_blocks as eb, nether_biome_blocks as nb, overworld_blocks as ob};
+
+    let _held = lock();
+    let dir = world_dir("pack-behaviour", "generation-support");
+    let mut manager = common::install(&dir);
+    let low = IVec3::new(0, -2, 0);
+    let valley = "bedrock,100*netherrack,6*soul_soil;soul_sand_valley";
+    // Replace one tag at a time, removing a support or adding one.
+    // Generation 12's original counts ensure each sample exercises its tag.
+    for (tag, layers, pos, block, value, legacy_changes) in [
+        (SupportsChorusPlant, "end_stone;end_highlands", low, eb::CHORUS_PLANT, "stone", 310),
+        (SupportsVegetation, "bedrock,2*dirt,grass_block;plains", low, Block::TALL_GRASS, "stone", 383),
+        (SupportsVegetation, "bedrock,2*dirt,stone;plains", low, Block::TALL_GRASS, "stone", 383),
+        (SupportsBamboo, "bedrock,2*dirt,grass_block;bamboo_jungle", low, ob::BAMBOO, "stone", 8100),
+        (CannotSupportSnowLayer, "bedrock,2*dirt,grass_block;snowy_plains", low, ob::SNOW_LAYER, "grass_block", 1988),
+        (SupportOverrideSnowLayer, "bedrock,2*dirt,stone_slab;snowy_plains", low, ob::SNOW_LAYER, "stone_slab", 1024),
+        (SoulFireBaseBlocks, valley, IVec3::ONE, nb::SOUL_FIRE, "stone", 6),
+    ] {
+        let flat = FlatSettings { features: true, ..FlatSettings::default().with_text(layers) };
+        let soil = flat.layers.last().unwrap().block;
+        let options = Arc::new(WorldOptions { kind: WorldKind::Flat(flat), structures: false });
+        let generator = |generation| Generator::with_options(12345, Dimension::Overworld, generation, options.clone());
+        let live = || if block == eb::CHORUS_PLANT { eb::supports_chorus(soil) } else { block.can_stay_on(soil) };
+        let supported = live();
+        let before = generator(V13).generate(pos);
+        let old = generator(V12).generate(pos);
+        assert_eq!(before.contains(block), supported, "{tag:?} on {layers}");
+        // Only the layer heights have been cached when the pack changes.
+        let cached = generator(V13);
+        let height = cached.column(0, 0).height;
+        let file = format!("data/minecraft/tags/block/{}.json", tag.name());
+        let json = format!(r#"{{"replace":true,"values":["minecraft:{value}"]}}"#);
+        pack(&dir, "support", &[(&file, &json)]);
+        manager.reload_with(&["vanilla", "file/support"]).unwrap();
+        assert!(!game_tags::block_changed(BlockTag::BlocksMotionInHeightmap));
+        assert!(!game_tags::block_changed(BlockTag::BlocksMotionInHeightmapNoLeaves));
+        assert_ne!(live(), supported, "{tag:?} on {layers}");
+        for g in [&cached, &generator(V13)] {
+            assert_eq!(g.column(0, 0).height, height, "{tag:?} on {layers}");
+            assert!(ChunkData::diff(&before, &g.generate(pos), 0).is_some(), "{tag:?} on {layers}");
+        }
+        let changes = ChunkData::diff(&old, &generator(V12).generate(pos), CHUNK_VOLUME).unwrap();
+        assert_eq!(changes.len(), legacy_changes, "{tag:?} on {layers}");
+        assert_ne!(live(), supported, "{tag:?} on {layers}");
+        manager.reload_with(&["vanilla"]).unwrap();
+        assert_eq!(live(), supported, "{tag:?} on {layers}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn support_tags_do_not_change_regenerated_noise_chunks() {
+    use voxelcraft::world::terrain::Generation::{V12, V13};
+    use voxelcraft::world::world_type::{WorldKind, WorldOptions};
+
+    let _held = lock();
+    let dir = world_dir("pack-behaviour", "noise-support");
+    let mut manager = common::install(&dir);
+    let samples = [
+        (42, Dimension::Overworld, WorldKind::SingleBiome(Biome::Plains.into()), IVec3::new(0, 2, 0)),
+        (42, Dimension::Overworld, WorldKind::SingleBiome(Biome::PaleGarden.into()), IVec3::new(0, 2, 0)),
+        (42, Dimension::Overworld, WorldKind::SingleBiome(Biome::BambooJungle.into()), IVec3::new(0, 2, 0)),
+        (31, Dimension::Nether, WorldKind::Default, IVec3::new(3, 2, 0)),
+    ];
+    let generate = |(seed, dim, kind, at): &(u64, Dimension, WorldKind, IVec3)| {
+        let options = Arc::new(WorldOptions { kind: kind.clone(), structures: false });
+        [V12, V13].map(|version| Generator::with_options(*seed, *dim, version, options.clone()).generate(*at))
+    };
+    let before = samples.each_ref().map(generate);
+    let empty = r#"{"replace":true,"values":[]}"#;
+    pack(
+        &dir,
+        "support",
+        &[
+            ("data/minecraft/tags/block/supports_vegetation.json", empty),
+            ("data/minecraft/tags/block/supports_bamboo.json", empty),
+            ("data/minecraft/tags/block/supports_crimson_roots.json", empty),
+        ],
+    );
+    manager.reload_with(&["vanilla", "file/support"]).unwrap();
+    for (sample, [old, expected]) in samples.iter().zip(before) {
+        let [legacy, reopened] = generate(sample);
+        assert!(ChunkData::diff(&old, &legacy, 0).is_none(), "expected a change in generation 12 at {sample:?}");
+        assert!(ChunkData::diff(&expected, &reopened, 0).is_some(), "changed generation 13 at {sample:?}");
+    }
+
+    // The same bamboo feature run by /place still uses the active pack.
+    let mut world = World::new_remote(Arc::new(Generator::new(42)), 2);
+    let mut chunk = ChunkData::Uniform(Block::AIR);
+    chunk.set(8, 0, 8, Block::GRASS);
+    world.receive_chunk(IVec3::ZERO, Arc::new(chunk));
+    let p = IVec3::new(8, 1, 8);
+    assert_eq!(world.place_feature("bamboo_no_podzol", p), Some(true));
+    assert_eq!(world.get_block(p), Some(Block::AIR));
+    manager.reload_with(&["vanilla"]).unwrap();
+    assert_eq!(world.place_feature("bamboo_no_podzol", p), Some(true));
+    assert_eq!(world.get_block(p), Some(voxelcraft::world::overworld_blocks::BAMBOO));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn pack_block_tags_change_plants_climbing_and_blocks_until_reload() {
     let _held = lock();

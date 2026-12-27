@@ -16,7 +16,7 @@ use crate::world::colour_blocks::straw_bed;
 use crate::world::custom_dimension::Clock;
 #[cfg(test)]
 use crate::world::terrain::Dimension;
-use voxelcraft::commands::Output;
+use voxelcraft::commands::{Output, PlayedSound};
 use voxelcraft::rules::GameMode;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::session::stats::Custom;
@@ -380,6 +380,7 @@ impl Game {
         if moves && self.day_tick() != 0 {
             self.day_time = 0.0;
             self.day_count = self.day_count.saturating_add(1);
+            self.update_all_level_environments();
         }
         let gift_chance = self.dimension.cat_gift_chance(self.day_tick());
         if gift_chance > 0.0 {
@@ -429,6 +430,34 @@ impl Game {
             } else {
                 self.lan.show_overlay(name, line);
             }
+        }
+    }
+
+    /// Java 26.4.1 `PlayerList.respawn` sends a private sound packet at
+    /// the integer coordinates of the saved block after a death. Check
+    /// the block itself as the last charge and a forced spawn on an
+    /// anchor both play it. Failed spawns clear the location.
+    pub(super) fn anchor_respawn_sound(&self, session: &PlayerSession) -> Option<PlayedSound> {
+        let (pos, _) = session.respawn_ground(self.dimension)?;
+        crate::world::utilities::anchor_charges(self.world.get_block(pos)?)?;
+        let cue = voxelcraft::event_cues::Cue::RespawnAnchorDeplete;
+        Some(PlayedSound {
+            sound: cue.event().into(),
+            source: Sound::Event(cue).source().index(),
+            pos: pos.as_dvec3(),
+            volume: cue.volume(),
+            pitch: 1.0,
+        })
+    }
+
+    /// Local views share speakers. With listeners at their new bodies,
+    /// play on this computer alone, outside the level's LAN tap.
+    pub(super) fn local_respawn_sound(&mut self, who: &PlayerRef) {
+        if let Some(session) = self.player(who)
+            && let Some(sound) = self.anchor_respawn_sound(session)
+            && self.local_sound_level(session.id) == Some(self.dimension)
+        {
+            self.play_command_sound(&sound);
         }
     }
 

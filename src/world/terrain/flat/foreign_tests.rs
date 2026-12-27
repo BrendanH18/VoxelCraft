@@ -174,7 +174,7 @@ fn fault(land: &Land, p: IVec3, b: Block) -> Option<&'static str> {
     if eb::flower_age(b).is_some() {
         return (!eb::flower_survives(&at, p)).then_some("chorus flower");
     }
-    if (!b.is_opaque() || b == Block::CACTUS) && !stays(b, below) {
+    if (!b.is_opaque() || b == Block::CACTUS) && !stays(land.g.generation, b, below) {
         return Some("stands on nothing");
     }
     if !held(land, p, b) {

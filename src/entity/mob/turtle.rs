@@ -653,6 +653,22 @@ mod tests {
         }
     }
 
+    /// Java 26.4.1 `TurtleEggBlock.isSand` reads the block tag at every dust stage.
+    #[test]
+    fn turtle_nests_accept_suspicious_sand_but_not_suspicious_gravel() {
+        for dust in 0..=3 {
+            let mut w = Beach(Grid::flat(0));
+            let mut e = turtle(DVec3::new(0.5, 1.0, 0.5));
+            let m = &mut e.mobs[0];
+            m.animal.as_mut().unwrap().pregnant = true;
+            w.0.set(IVec3::ZERO, crate::world::archaeology::state(false, dust));
+            assert!(m.lay_egg_can_use(&w, &mut Rng::new(3)), "dust stage {dust}");
+            assert!(m.move_to_block_can_continue(&w, true));
+            w.0.set(IVec3::ZERO, crate::world::archaeology::state(true, dust));
+            assert!(!m.move_to_block_can_continue(&w, true));
+        }
+    }
+
     /// `TurtleLayEggGoal`: at home, a turtle with eggs on sand with air
     /// above digs for 200 ticks and lays one to four eggs, then falls in love
     /// for 600 ticks. A walled sand pit keeps it on the nest, so the result

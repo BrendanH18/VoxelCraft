@@ -826,41 +826,73 @@ impl Entities {
         removed
     }
 
+    /// A melee swing or projectile. Refused hits return None, accepted
+    /// hits report whether the victim died.
+    fn ordinary_mob_hit(
+        &mut self,
+        i: usize,
+        attacker: u32,
+        damage: f32,
+        knockback: DVec3,
+        melee: bool,
+    ) -> Option<bool> {
+        use super::loot_context::{Direct, Striker, mob_hit_damage};
+
+        let source = self.mobs.iter().find(|m| m.uid == attacker);
+        let hit = source.map_or("mob_attack", |a| mob_hit_damage(a.kind, melee));
+        let shot = self.mobs[i].striker.as_ref();
+        let striker = Striker {
+            direct: shot.and_then(|s| s.direct).or(Some(Direct::Attacker)),
+            ..Striker::mob(attacker, shot.map_or(hit, |s| s.damage))
+        };
+        // A tamed wolf's hit counts as its owner's.
+        let owner = source.filter(|a| a.kind == MobKind::Wolf).and_then(|a| a.animal.as_ref()).and_then(|a| a.owner);
+        let victim = &mut self.mobs[i];
+        victim.hurt_server_entry();
+        victim.expect_hit(striker.damage, striker.attacker);
+        if victim.refuses_hit(damage) {
+            return None;
+        }
+        victim.striker = Some(striker);
+        if let Some(owner) = owner {
+            victim.credit(owner);
+        }
+        // `Mob.doHurtTarget` applies the hurt push, then attack knockback.
+        // Hoglins, zoglins and iron golems supply their own impulses.
+        let pos = victim.pos;
+        let java = self
+            .mobs
+            .iter()
+            .find(|m| m.uid == attacker)
+            .filter(|a| melee && !matches!(a.kind, MobKind::Hoglin | MobKind::Zoglin | MobKind::IronGolem));
+        Some(if let Some(a) = java {
+            let level = u32::from(crate::mining::weapon_extras(a.main_hand()).0);
+            let extra = crate::knockback::attack_strength(a.attack_knockback(), level, false);
+            let dir = (pos - a.pos).with_y(0.0).normalize_or(DVec3::X);
+            let yaw = (-dir.x).atan2(dir.z).to_degrees() as f32;
+            let facing = (extra > 0.0).then(|| crate::knockback::Push::facing(f64::from(extra), yaw));
+            let hurt = Some(crate::knockback::Push::hurt(a.pos, pos));
+            self.mobs[i].damage_knocked(damage, hurt, facing.as_slice(), &mut self.rng)
+        } else {
+            self.mobs[i].damage(damage, Some(knockback), &mut self.rng)
+        })
+    }
+
     /// Mob melee and projectile hits share retaliation and kill attribution.
     pub fn resolve_mob_hits(&mut self, events: &mut Vec<EntityEvent>) {
-        // v1.0 gap Track 2b: a mob's spear contact that deals damage is a
-        // melee hit (`hurtServer` with the weapon's damage source, pushed
-        // away from the attacker); its facing push and dismount follow.
-        let stab_push = |s: &super::weapon_hits::MobStab, pos: Option<DVec3>| {
-            let away = pos.map_or(DVec3::ZERO, |p| (p - s.origin).with_y(0.0).normalize_or_zero());
-            away * 6.0 + DVec3::Y * 5.0
-        };
-        let hits: Vec<_> = events
-            .iter()
-            .filter_map(|e| match e {
-                &EntityEvent::MobHit { target, attacker, damage, knockback, melee } => {
-                    Some((target, attacker, damage, knockback, melee))
-                }
-                EntityEvent::MobStab(s) => s.damage.map(|damage| {
-                    let pos = self.mobs.iter().find(|m| m.uid == s.target).map(|m| m.pos);
-                    (s.target, s.attacker, damage, stab_push(s, pos), true)
-                }),
-                _ => None,
-            })
-            .collect();
-        let stabs: Vec<_> = events
-            .iter()
-            .filter_map(|e| match e {
-                EntityEvent::MobStab(s) => Some(*s),
-                _ => None,
-            })
-            .collect();
+        // Resolve a whole contact before the next hit. A stab's facing
+        // pushes and Thorns belong to that stab's own hurt result.
+        let hits = events.extract_if(.., |e| matches!(e, EntityEvent::MobHit { .. } | EntityEvent::MobStab(_)));
+        let mut reactions = Vec::new();
         // v1.2 Track 7: the attackers whose hit on a mob landed, for their
         // `playAttackSound`s.
         let mut landed: Vec<(u32, u32)> = Vec::new();
-        if !hits.is_empty() || !stabs.is_empty() {
-            events.retain(|e| !matches!(e, EntityEvent::MobHit { .. } | EntityEvent::MobStab(_)));
-            for (target, attacker, damage, knockback, melee) in hits {
+        for hit in hits {
+            if let EntityEvent::MobStab(stab) = hit {
+                if self.finish_mob_stab(stab, &mut reactions) {
+                    landed.push((stab.attacker, stab.target));
+                }
+            } else if let EntityEvent::MobHit { target, attacker, damage, knockback, melee } = hit {
                 let Some(i) = self.mobs.iter().position(|m| m.uid == target && m.alive()) else { continue };
                 let (kind, pos, burning) = (self.mobs[i].kind, self.mobs[i].pos, self.mobs[i].burning);
                 if melee && kind == MobKind::Piglin {
@@ -877,75 +909,15 @@ impl Entities {
                 // `Mob.doHurtTarget`: `EnchantmentHelper.modifyDamage` adds the
                 // main-hand weapon's Smite or Bane of Arthropods when the target
                 // is sensitive to it (Sharpness is already in the attack).
-                let weapon = if melee {
-                    self.mobs
-                        .iter()
-                        .find(|m| m.uid == attacker)
-                        .and_then(|a| a.main_hand())
-                        .map(|s| s.active_enchants())
-                } else {
-                    None
-                };
+                let source = self.mobs.iter().find(|m| m.uid == attacker);
+                let held = source.filter(|_| melee).and_then(Mob::main_hand);
+                let weapon = held.map(|s| s.active_enchants());
                 let damage =
                     damage + weapon.map_or(0.0, |w| crate::enchant::creature_damage_bonus(w, kind.enchant_target()));
-                // v1.0 gap Track 8d: a hit the hurt cooldown (or anything
-                // else in `hurtServer`) refuses leaves no trace.
-                self.mobs[i].hurt_server_entry();
-                if self.mobs[i].gate.is_some() {
-                    let kind = self.mobs.iter().find(|m| m.uid == attacker).map(|m| m.kind);
-                    let shot = self.mobs[i].striker.as_ref().map(|s| s.damage);
-                    let hit = kind.map_or("mob_attack", |k| super::loot_context::mob_hit_damage(k, melee));
-                    self.mobs[i].expect_hit(shot.unwrap_or(hit), Some(super::trident::Owner::Mob(attacker)));
-                }
-                if self.mobs[i].refuses_hit(damage) {
-                    continue;
-                }
-                landed.push((attacker, target));
-                // v1.8 Track 1: the hit's damage type and entities, for the
-                // death's loot context; a mob's projectile recorded its own.
-                let attacker_kind = self.mobs.iter().find(|m| m.uid == attacker).map(|m| m.kind);
-                let shot = self.mobs[i].striker.take();
-                self.mobs[i].striker = Some(super::loot_context::Striker {
-                    direct: shot.and_then(|s| s.direct).or(Some(super::loot_context::Direct::Attacker)),
-                    ..super::loot_context::Striker::mob(
-                        attacker,
-                        shot.map(|s| s.damage).unwrap_or_else(|| {
-                            attacker_kind.map_or("mob_attack", |k| super::loot_context::mob_hit_damage(k, melee))
-                        }),
-                    )
-                });
-                // v1.4: a tamed wolf's hit counts as its owner's.
-                let owner = self.mobs.iter().find(|m| m.uid == attacker && m.kind == MobKind::Wolf);
-                if let Some(owner) = owner.and_then(|m| m.animal.as_ref()).and_then(|a| a.owner) {
-                    self.mobs[i].credit(owner);
-                }
                 let anger = self.mobs[i].provocation();
                 let before = self.mobs[i].health;
-                // v1.0 second gap round R3: `Mob.doHurtTarget`'s knockback on
-                // a mob: `hurtServer`'s push away from the attacker, then
-                // `getKnockback` (`attack_knockback` plus its weapon's
-                // Knockback, over two) along its facing. Hoglins and zoglins
-                // toss (`throwTarget`) and iron golems lift instead, in their
-                // own impulses.
-                let java = self
-                    .mobs
-                    .iter()
-                    .find(|m| m.uid == attacker)
-                    .filter(|a| melee && !matches!(a.kind, MobKind::Hoglin | MobKind::Zoglin | MobKind::IronGolem))
-                    .map(|a| {
-                        let level = u32::from(crate::mining::weapon_extras(a.main_hand()).0);
-                        (a.pos, crate::knockback::attack_strength(a.attack_knockback(), level, false))
-                    });
-                let killed = match java {
-                    Some((from, extra)) => {
-                        let dir = (pos - from).with_y(0.0).normalize_or(DVec3::X);
-                        let yaw = (-dir.x).atan2(dir.z).to_degrees() as f32;
-                        let facing = (extra > 0.0).then(|| crate::knockback::Push::facing(f64::from(extra), yaw));
-                        let hurt = Some(crate::knockback::Push::hurt(from, pos));
-                        self.mobs[i].damage_knocked(damage, hurt, facing.as_slice(), &mut self.rng)
-                    }
-                    None => self.mobs[i].damage(damage, Some(knockback), &mut self.rng),
-                };
+                let Some(killed) = self.ordinary_mob_hit(i, attacker, damage, knockback, melee) else { continue };
+                landed.push((attacker, target));
                 // `doPostAttackEffects` on a hit that hurt: Bane's Slowness IV.
                 if let Some(w) = weapon
                     && self.mobs[i].health < before
@@ -959,14 +931,14 @@ impl Entities {
                 }
                 self.hurt_by_mob(i, attacker, true);
                 // R16b: a pufferfish's sting poisons and sounds once it hurts.
-                self.pufferfish_stung(i, attacker, events);
+                self.pufferfish_stung(i, attacker, &mut reactions);
                 // R12d: the wither skeleton's and cave spider's
                 // `doHurtTarget` effects on a mob, as on players.
                 if melee {
                     self.hostile_melee_effects(i, attacker);
                 }
                 // R11d: a bee's sting that hurt (`Bee.doHurtTarget`).
-                self.bee_stung_mob(i, attacker, events);
+                self.bee_stung_mob(i, attacker, &mut reactions);
                 let wolf_kill = self.mobs.iter().any(|m| {
                     m.uid == attacker && m.kind == MobKind::Wolf && m.animal.as_ref().is_some_and(|a| a.owner.is_some())
                 });
@@ -975,10 +947,8 @@ impl Entities {
                     self.creeper_disc(kind, pos, attacker);
                 }
             }
-            for stab in stabs {
-                self.finish_mob_stab(stab);
-            }
         }
+        events.extend(reactions);
         // v1.2 Track 7: `playAttackSound` after a hit on a mob that landed;
         // one that didn't is silent. Hits on players are the game's to
         // resolve (`AttackSound` with a player target goes on).
@@ -1053,16 +1023,24 @@ impl Entities {
     /// what it was admiring, then a baby runs and alerts the adults while an
     /// adult fights back alongside the adults around it.
     pub(super) fn nether_hurt(&mut self, index: usize, foe: Foe) {
+        let Some(victim) = self.mobs.get(index).filter(|m| m.nether.is_some()) else { return };
+        // Damage can arrive before the first sensing pass.
         let seen = match foe {
-            Foe::Mob(a) => self.nether_view.iter().find(|s| s.uid == a).copied(),
+            Foe::Mob(a) => self
+                .nether_view
+                .iter()
+                .find(|s| s.uid == a)
+                .copied()
+                .or_else(|| self.mobs.iter().find(|m| m.uid == a).map(Seen::from)),
             Foe::Player(_) => None,
         };
         let attacker = seen.map(|s| s.kind);
         // v1.12 Track 5: `Sensor.isEntityAttackable` (the hoglin's
         // `maybeRetaliate`) and `isEntityAttackableIgnoringLineOfSight` (the
         // piglin's) refuse an attacker the mob `isAlliedTo`.
-        let attackable = self.mobs.get(index).is_some_and(|m| !self.nether_allied(m.team, foe));
-        let Some(m) = self.mobs.get_mut(index) else { return };
+        let valid_kind = attacker.is_none_or(MobKind::can_be_mob_target);
+        let attackable = valid_kind && !self.nether_allied(victim.team, foe);
+        let m = &mut self.mobs[index];
         let (kind, pos, baby, uid, alive) = (m.kind, m.pos, m.baby, m.uid, m.alive());
         let Some(n) = m.nether.as_mut() else { return };
         if foe == Foe::Mob(uid) {
@@ -1070,8 +1048,10 @@ impl Entities {
         }
         match kind {
             MobKind::Zoglin => {
-                n.anger(foe);
-                n.sense_timer = 0.0;
+                if valid_kind {
+                    n.anger(foe);
+                    n.sense_timer = 0.0;
+                }
                 return;
             }
             MobKind::Hoglin => {
@@ -1242,7 +1222,7 @@ impl Entities {
         // hand (pocketing a loved item it held there, throwing anything else).
         if baby || !is_barter_currency(stack.item) {
             let m = &self.mobs[index];
-            if let Some(slot) = piglin_equip_slot(m, &stack) {
+            if let Some(slot) = super::mob_combat::equip_slot(m, &stack) {
                 if let Some(old) = self.piglin_equip(index, slot, stack) {
                     self.items.push(ItemEntity::new(
                         old,
@@ -1333,14 +1313,21 @@ impl Entities {
         }) else {
             return;
         };
+        self.piglin_take_item(index, j, events);
+    }
+
+    /// `PiglinAi.pickUpItem` for an item the piglin wants. Returns true
+    /// when the entire item entity was taken and removed from the list.
+    pub(super) fn piglin_take_item(&mut self, index: usize, j: usize, events: &mut Vec<EntityEvent>) -> bool {
         let item = self.items[j].stack.item;
         let take = if item == Item::GOLD_NUGGET { self.items[j].stack.count } else { 1 };
         let carried = Stack { count: take, ..self.items[j].stack };
         // `PiglinAi.pickUpItem`: a loved item is admired, food eaten, and
         // anything else equipped if `equipItemIfPossible` takes it (R12:
         // armor; R12b: weapons and the rest), else pocketed.
-        let equip =
-            (!is_food(item) && !is_loved(item)).then(|| piglin_equip_slot(&self.mobs[index], &carried)).flatten();
+        let equip = (!is_food(item) && !is_loved(item))
+            .then(|| super::mob_combat::equip_slot(&self.mobs[index], &carried))
+            .flatten();
         let mut overflow = None;
         if let Some(slot) = equip {
             overflow = self.piglin_equip(index, slot, carried);
@@ -1348,7 +1335,7 @@ impl Entities {
         let thrower = self.items[j].thrower;
         let m = &mut self.mobs[index];
         m.took_thrown(thrower, self.items[j].stack);
-        let Some(n) = m.nether.as_mut() else { return };
+        let Some(n) = m.nether.as_mut() else { return false };
         if is_food(item) {
             n.ate = EAT_COOLDOWN;
         } else if is_loved(item) {
@@ -1366,7 +1353,8 @@ impl Entities {
 
         let pos = m.pos;
         let stack = &mut self.items[j].stack;
-        if stack.count <= take {
+        let removed = stack.count <= take;
+        if removed {
             self.items.swap_remove(j);
         } else {
             stack.count -= take;
@@ -1374,6 +1362,7 @@ impl Entities {
         if let Some(stack) = overflow {
             self.throw_from_mob(stack, pos, None);
         }
+        removed
     }
 
     /// `AbstractPiglin.finishConversion` and `Hoglin.finishConversion`.
@@ -1720,19 +1709,6 @@ fn pocket(n: &mut NetherMob, mut stack: Stack) -> Option<Stack> {
     }
 }
 
-/// v1.0 second gap round R12: `Mob.canReplaceEqualItem`: more
-/// enchantments, then less wear, then a custom name over none.
-fn replaces_equal(new: &Stack, current: &Stack) -> bool {
-    let (a, b) = (new.enchants.iter().count(), current.enchants.iter().count());
-    if a != b {
-        return a > b;
-    }
-    if new.damage != current.damage {
-        return new.damage < current.damage;
-    }
-    new.name.as_str().is_some() && current.name.as_str().is_none()
-}
-
 /// v1.0 second gap round R12: `Piglin.canReplaceCurrentItem` for an armor
 /// `stack` against what the piglin wears in its slot (`None` for anything
 /// that isn't armor); [`piglin_can_replace`] for every slot.
@@ -1742,10 +1718,10 @@ pub(super) fn piglin_replaces_armor(m: &Mob, stack: &Stack) -> Option<bool> {
     Some(piglin_can_replace(m, stack, super::equipment::Slot::of_piece(piece)))
 }
 
-/// `#piglin_preferred_weapons` (a crossbow, a golden spear), which
+/// `#piglin_preferred_weapons` (by default a crossbow or golden spear), which
 /// `Piglin.getPreferredWeaponType` names for adults only.
 fn piglin_preferred(m: &Mob, item: Item) -> bool {
-    m.kind == MobKind::Piglin && !m.baby && (item == Item::CROSSBOW || item == crate::weapons::spear(Tier::Gold))
+    m.kind == MobKind::Piglin && !m.baby && super::mob_combat::prefers(m.kind, item) == Some(true)
 }
 
 /// v1.0 second gap round R12b: `Piglin.canReplaceCurrentItem(new, current,
@@ -1755,8 +1731,8 @@ fn piglin_preferred(m: &Mob, item: Item) -> bool {
 /// `Mob.canReplaceCurrentItem`: an empty slot takes anything, armor by
 /// `compareArmor` (`armor`, then `armor_toughness`), the main hand by
 /// `compareWeapons` (the preferred weapon, then attack damage), ties by
-/// [`replaces_equal`]. A brute (an `AbstractPiglin`, not a `Piglin`) keeps
-/// `Mob`'s rule, with no preferred weapon.
+/// [`super::mob_combat::can_replace_equal`]. A brute keeps `Mob`'s rule,
+/// with no preferred weapon.
 pub(super) fn piglin_can_replace(m: &Mob, new: &Stack, slot: super::equipment::Slot) -> bool {
     let current = m.equipment.get(slot);
     if m.kind == MobKind::Piglin {
@@ -1776,28 +1752,7 @@ pub(super) fn piglin_can_replace(m: &Mob, new: &Stack, slot: super::equipment::S
     if slot != super::equipment::Slot::MainHand {
         return false;
     }
-    // `compareWeapons`.
-    if m.kind == MobKind::Piglin && !m.baby {
-        let (np, cp) = (piglin_preferred(m, new.item), piglin_preferred(m, current.item));
-        if np != cp {
-            return np;
-        }
-    }
-    let (na, ca) = (super::mob_combat::attack_modifier(new), super::mob_combat::attack_modifier(current));
-    if na != ca { na > ca } else { replaces_equal(new, current) }
-}
-
-/// `Mob.equipItemIfPossible` for a piglin: the slot `stack` goes in, or
-/// `None`. An armor piece its slot won't take goes in an empty main hand.
-pub(super) fn piglin_equip_slot(m: &Mob, stack: &Stack) -> Option<super::equipment::Slot> {
-    use super::equipment::Slot;
-    let mut slot = super::mob_combat::slot_for(m.kind, stack);
-    let mut replace = piglin_can_replace(m, stack, slot);
-    if slot.is_armor() && !replace {
-        slot = Slot::MainHand;
-        replace = m.equipment.get(slot).is_none();
-    }
-    replace.then_some(slot)
+    super::mob_combat::compare_weapons(new, current, |item| piglin_preferred(m, item))
 }
 
 /// `#piglin_repellents`: soul torches, soul lanterns and soul campfires.
@@ -2209,7 +2164,8 @@ fn sense_zoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx
         .iter()
         .filter(|s| {
             s.uid != uid
-                && !matches!(s.kind, MobKind::Zoglin | MobKind::Creeper | MobKind::Ghast)
+                && s.kind.can_be_mob_target()
+                && !matches!(s.kind, MobKind::Zoglin | MobKind::Creeper)
                 // v1.12 Track 5: `Sensor.isEntityAttackable`'s `isAlliedTo`.
                 && !(team.is_some() && s.team == team)
                 && s.visible(world, pos, eye)

@@ -62,6 +62,26 @@ fn table_json(id: &str) -> Option<Value> {
     serde_json::from_str(index()[1].get(path(id))?).ok()
 }
 
+/// Find a built-in table that still needs a missing enchantment tag. Only
+/// failed bindings need to search the tables the game normally rolls in code.
+pub(crate) fn enchantment_tag_user(name: &str, replaced: impl Fn(&str) -> bool) -> Option<String> {
+    fn references(v: &Value, tag: &str) -> bool {
+        match v {
+            Value::Object(o) => o.iter().any(|(key, value)| {
+                (matches!(key.as_str(), "options" | "enchantments") && value == tag) || references(value, tag)
+            }),
+            Value::Array(a) => a.iter().any(|value| references(value, tag)),
+            _ => false,
+        }
+    }
+
+    let tag = format!("#{name}");
+    // Skip unrelated rows of the embedded file without parsing them.
+    let rows = index()[1].iter().filter(|(_, json)| json.contains(&tag)).map(|(id, _)| format!("minecraft:{id}"));
+    rows.chain(crate::world::loot::builtin_ids())
+        .find(|id| !replaced(id) && table_json(id).is_some_and(|v| references(&v, &tag)))
+}
+
 // Cache only known built-ins. A pack (or command) can ask about any
 // number of distinct missing ids over the lifetime of the process.
 static TABLES: LazyLock<BTreeMap<String, OnceLock<Option<Table>>>> = LazyLock::new(|| {

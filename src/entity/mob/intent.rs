@@ -358,7 +358,7 @@ impl Mob {
             Intent::Attack { speed, .. } => s.seen.and_then(|seen| {
                 let eye = seen.pos + DVec3::Y * seen.eye;
                 self.set_look_at(eye, super::head::ATTACK_LOOK, super::head::ATTACK_LOOK);
-                let reach = crate::entity::endermite::within_melee(self.pos, self.shape(), seen.pos, seen.shape);
+                let reach = self.in_melee_reach(seen.pos, seen.shape);
                 if reach && line_of_sight(world, self.look_eye(), eye) {
                     s.stalled = 0;
                     if s.wait == 0 {

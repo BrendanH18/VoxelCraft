@@ -1465,6 +1465,16 @@ impl Mob {
             return;
         }
         self.look_ready();
+        // A player standing on a happy ghast suspends even a rider's
+        // steering. `HappyGhastLookControl.tick` turns the heading and
+        // head together, leaving the body to its own control below.
+        if self.kind == MobKind::HappyGhast && !self.baby && self.happy_ghast.as_ref().is_some_and(|h| h.still()) {
+            let yaw = self.yrot();
+            self.set_yrot(yaw - crate::entity::happy_ghast::wrap_degrees_90(yaw));
+            self.look.head = self.yrot();
+            self.look.pitch = 0.0;
+            return;
+        }
         // A rider steering by hand sets the head to the body
         // (`tickRidden`: `yHeadRot = yBodyRot = yRot`).
         if self.mount.as_ref().is_some_and(|s| s.controlled()) {
@@ -1490,16 +1500,11 @@ impl Mob {
         let mut l = self.look;
         match control(self.kind, self.baby) {
             Control::HappyGhast => {
-                let still = self.happy_ghast.as_ref().is_some_and(|h| h.still());
-                // Its move code already turned `yRot` toward the request,
-                // the quarter turn or the movement.
-                if still || l.cooldown > 0 {
-                    l.cooldown = l.cooldown.saturating_sub(u8::from(!still));
-                    self.body_yaw = self.yaw;
+                // Both a look request and `faceMovementDirection` set the body.
+                self.body_yaw = self.yaw;
+                if l.cooldown > 0 {
+                    l.cooldown -= 1;
                     l.head = self.yrot();
-                } else {
-                    // `faceMovementDirection`: `yBodyRot = yRot`.
-                    self.body_yaw = self.yaw;
                 }
                 l.pitch = 0.0;
             }
@@ -1664,6 +1669,7 @@ impl crate::entity::Entities {
     /// mobs, and the eye of every mob being looked at.
     pub(crate) fn sense_looks<W: MobWorld + ?Sized>(&mut self, world: &W) {
         use crate::entity::mounts::MOB_VEHICLE;
+        use glam::Vec3Swizzles;
         let mut by_uid: rustc_hash::FxHashMap<u32, usize> = rustc_hash::FxHashMap::default();
         for (i, m) in self.mobs.iter().enumerate() {
             by_uid.insert(m.uid, i);
@@ -1685,9 +1691,19 @@ impl crate::entity::Entities {
         for i in 0..self.mobs.len() {
             self.mobs[i].head.carrying_mob = carrying[i];
             self.mobs[i].head.carrying_raider = raider[i];
-            let cart = self.mobs[i].riding.filter(|v| v & MOB_VEHICLE == 0);
-            self.mobs[i].head.in_boat =
-                cart.is_some_and(|id| self.minecarts.iter().any(|c| c.id == id && c.kind.boat().is_some()));
+            // Snapshot the same vehicle the rider is seated on, before
+            // either can move. A missing vehicle gives no extra reach.
+            let riding = self.mobs[i].riding;
+            let (boat, bounds) = match riding {
+                Some(id) if id & MOB_VEHICLE != 0 => {
+                    let mount = by_uid.get(&(id & !MOB_VEHICLE)).map(|&j| &self.mobs[j]);
+                    (false, mount.filter(|m| m.alive()).map(Mob::aabb))
+                }
+                Some(id) => self.cart(id).map_or((false, None), |c| (c.kind.boat().is_some(), Some(c.aabb()))),
+                None => (false, None),
+            };
+            self.mobs[i].head.in_boat = boat;
+            self.mobs[i].melee.vehicle = riding.zip(bounds).map(|(id, (min, max))| (id, min.xz(), max.xz()));
             let m = &self.mobs[i];
             if !m.simulation_active || !m.alive() || !senses_mobs(m.kind) {
                 continue;

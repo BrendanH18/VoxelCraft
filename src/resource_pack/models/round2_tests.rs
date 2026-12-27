@@ -24,6 +24,28 @@ fn faces_of<'a>(baked: &'a Baked, model: &StateModel) -> Vec<&'a BlockFace> {
 }
 
 #[test]
+fn piston_heads_keep_both_arm_lengths_for_motion() {
+    let pack = MemoryPack::default()
+        .with(
+            "minecraft/blockstates/piston_head.json",
+            json!({"variants": {
+                "short=false": {"model": "example:block/long"},
+                "short=true": {"model": "example:block/short"}
+            }}),
+        )
+        .with("example/models/block/long.json", cuboid([0; 3], [16; 3], "minecraft:block/stone"))
+        .with("example/models/block/short.json", cuboid([0; 3], [12; 3], "minecraft:block/stone"));
+    let baked = bake_all(&pack);
+    assert!(baked.warnings.is_empty(), "{:?}", baked.warnings);
+    let head = crate::world::redstone_blocks::piston_head(2, true);
+    let long = baked.blocks.loose_model(head, false).unwrap();
+    let short = baked.blocks.loose_model(head, true).unwrap();
+    assert_eq!(Some(long), baked.blocks.model_at(head, &|_| Block::AIR));
+    let reach = |m| faces_of(&baked, m).iter().flat_map(|f| f.pos.map(|p| p[0])).max().unwrap();
+    assert_eq!((reach(long), reach(short)), (16 * 256, 12 * 256));
+}
+
+#[test]
 fn a_fence_draws_the_arms_its_neighbours_give_it() {
     let baked = bake_all(&fence_pack());
     assert!(baked.warnings.is_empty(), "{:?}", baked.warnings);
@@ -60,6 +82,32 @@ fn a_fence_draws_the_arms_its_neighbours_give_it() {
     assert_eq!((reach(0), reach(2)), (4096, 4096));
     let low = |axis: usize| faces.iter().flat_map(|f| f.pos.iter().map(move |p| p[axis])).min().unwrap();
     assert_eq!((low(0), low(2)), (7 * 256, 7 * 256), "nothing reaches west or north");
+}
+
+#[test]
+fn note_models_use_the_same_substrate_and_head_as_playback() {
+    use crate::world::{copper, gadgets, skulls};
+    let pack = MemoryPack::default()
+        .with(
+            "minecraft/blockstates/note_block.json",
+            json!({"multipart": [
+                {"apply": {"model":"example:block/base"}},
+                {"when": {"instrument":"trumpet_exposed"}, "apply": {"model":"example:block/copper"}},
+                {"when": {"instrument":"creeper"}, "apply": {"model":"example:block/head"}}
+            ]}),
+        )
+        .with("example/models/block/base.json", cuboid([0, 0, 0], [16, 8, 16], "minecraft:block/stone"))
+        .with("example/models/block/copper.json", cuboid([0, 8, 0], [16, 12, 16], "minecraft:block/stone"))
+        .with("example/models/block/head.json", cuboid([0, 8, 0], [16, 16, 16], "minecraft:block/stone"));
+    let baked = bake_all(&pack);
+    assert!(baked.warnings.is_empty(), "{:?}", baked.warnings);
+    let copper = copper::block(copper::Family::Block, copper::Stage::Exposed, 0);
+    let head = skulls::item_block(skulls::Kind::Creeper);
+    for (below, above, height) in [(Block::AIR, Block::AIR, 8), (copper, Block::AIR, 12), (copper, head, 16)] {
+        let model = baked.blocks.model_at(gadgets::NOTE, &|d| if d.y == 1 { above } else { below }).unwrap();
+        let top = faces_of(&baked, model).iter().flat_map(|f| f.pos.map(|p| p[1])).max().unwrap();
+        assert_eq!(top, height * 256);
+    }
 }
 
 #[test]

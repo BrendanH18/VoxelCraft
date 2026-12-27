@@ -15,6 +15,7 @@ use crate::crafting::book::RecipeId;
 use crate::enchant::Enchantment;
 use crate::entity::custom::Summoned;
 use crate::inventory::Stack;
+use crate::loot_data::condition::Input;
 use crate::particles::Kind as ParticleKind;
 use crate::rules::GameMode;
 use crate::simulation::damage::DamageType;
@@ -69,13 +70,7 @@ impl ItemTest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Heightmap {
-    WorldSurface,
-    MotionBlocking,
-    MotionBlockingNoLeaves,
-    OceanFloor,
-}
+pub use crate::world::heightmap::Heightmap;
 
 /// An `if`/`unless` condition.
 #[derive(Clone, Debug)]
@@ -974,7 +969,7 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
             }
             // v1.6 Track 2: a fork, never the chain's last word.
             word if r.rest().split(' ').next() == Some("function") => {
-                r.token();
+                r.literal(&["function"])?;
                 r.space()?;
                 let f = super::function::function_ref(r)?;
                 if r.done() {
@@ -1025,7 +1020,7 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
     if r.rest().split(' ').next() == Some("predicate") {
         r.token();
         r.space()?;
-        return Ok(Condition::Predicate(super::items::resource_or_id(r, crate::loot_data::Condition::parse)?));
+        return Ok(Condition::Predicate(super::items::resource_or_id(r, |v| Input::Nbt.condition(v))?));
     }
     if r.rest().split(' ').next() == Some("data") {
         r.token();
@@ -1041,6 +1036,7 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
         "data",
         "dimension",
         "entity",
+        "function",
         "items",
         "loaded",
         "predicate",

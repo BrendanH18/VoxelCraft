@@ -397,6 +397,33 @@ fn health_boost_raises_and_then_caps_mob_health() {
     assert!(e.mobs[0].health <= base, "{}", e.mobs[0].health);
 }
 
+/// Java 26.4.1: restoring a hidden effect refreshes the attribute before
+/// `LivingEntity.onAttributeUpdated` clamps the current health.
+#[test]
+fn a_weaker_hidden_health_boost_caps_mobs_and_mounts_on_the_same_tick() {
+    use crate::entity::attributes::by_id;
+    use crate::entity::nether::{load_mob, save_mob};
+    let world = crate::physics::test_util::Grid::flat(0);
+    for kind in [MobKind::Cow, MobKind::Horse] {
+        let mut m = Mob::new(kind, DVec3::ZERO, 0.0);
+        if kind == MobKind::Horse {
+            m.attributes.get_or_insert_with(Default::default).set_base(by_id("max_health").unwrap(), 44.0);
+        }
+        let base = m.max_health();
+        m.effects.add(Effect::HealthBoost, 0, 3);
+        m.effects.add(Effect::HealthBoost, 1, 1);
+        m.health = base + 8.0;
+        let mut e = Entities::new(1);
+        e.mobs.push(load_mob(&save_mob(&m)).unwrap());
+        assert_eq!(e.mobs[0].health, base + 8.0);
+        for cap in [base + 4.0, base + 4.0, base] {
+            e.update(0.05, &world, &quiet_ctx());
+            assert_eq!(e.mobs[0].max_health(), cap, "{kind:?}");
+            assert_eq!(e.mobs[0].health, cap, "{kind:?}");
+        }
+    }
+}
+
 /// v1.0 R2: Invisibility hides a mob's body (`isBodyVisible`) but not its
 /// eyes layer (`EyesLayer`): an invisible spider still shows its eyes, an
 /// invisible cow nothing.

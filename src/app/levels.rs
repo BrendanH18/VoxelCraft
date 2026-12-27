@@ -100,10 +100,58 @@ impl Level {
     }
 }
 
+/// A command can open a dimension and use its loot tables before the
+/// level has ever ticked. Carry the same clock and faded weather into it
+/// that the other running levels see.
+#[derive(Clone, Copy)]
+struct LevelEnvironment {
+    day_ticks: i64,
+    raining: bool,
+    rain: f32,
+    thunder: f32,
+}
+
+impl LevelEnvironment {
+    fn current(game: &Game) -> Self {
+        Self {
+            day_ticks: game.day_ticks(),
+            raining: game.weather.is_raining(),
+            rain: game.weather.rain_level(),
+            thunder: game.weather.thunder_level(),
+        }
+    }
+
+    fn apply(self, world: &mut World, entities: &mut crate::entity::Entities) {
+        let weather = world.generator.dimension.can_have_weather();
+        world.raining = weather && self.raining;
+        world.rain_level = if weather { self.rain } else { 0.0 };
+        world.thunder_level = if weather { self.thunder } else { 0.0 };
+        world.loot_day_time = Some(self.day_ticks);
+        entities.set_loot_level(world);
+    }
+}
+
+impl Game {
+    pub(super) fn update_level_environment(&mut self) {
+        LevelEnvironment::current(self).apply(&mut self.world, &mut self.mobs.entities);
+    }
+
+    /// Immediate changes such as /time and /reload also reach the levels
+    /// held aside during a guest's command. They may be frozen indefinitely.
+    pub(super) fn update_all_level_environments(&mut self) {
+        let environment = LevelEnvironment::current(self);
+        environment.apply(&mut self.world, &mut self.mobs.entities);
+        for level in self.levels.iter_mut().chain(&mut self.across.held) {
+            environment.apply(&mut level.world, &mut level.entities);
+        }
+    }
+}
+
 /// Inputs needed to open another level without borrowing any player, or
 /// the current world's mutable state. A command may need these while it
 /// already holds both.
 pub(super) struct Loader {
+    environment: LevelEnvironment,
     source: crate::world::LevelSource,
     riders: Vec<(crate::entity::PlayerId, Dimension)>,
     mods: voxelcraft::mods::Mods,
@@ -115,6 +163,7 @@ pub(super) struct Loader {
 impl Loader {
     pub(super) fn new(game: &Game) -> Self {
         Self {
+            environment: LevelEnvironment::current(game),
             source: game.world.level_source(),
             riders: game.living_riders(),
             mods: game.mods.server.clone(),
@@ -129,6 +178,7 @@ impl Loader {
         root: &crate::world::storage::Storage,
         overworld: &std::collections::BTreeMap<String, String>,
         offline: &std::collections::BTreeMap<String, serde_json::Value>,
+        arrivals: &[super::portal_travel::PortalArrival],
         d: Dimension,
     ) -> (Level, Option<String>) {
         let (chunks, props, notice) = dimension::load_dimension(root, d, overworld);
@@ -137,8 +187,11 @@ impl Loader {
         world.set_background(true);
         let regions = dimension::attach_regions(&mut world, root, d, &props, self.writable);
         let mut entities = crate::entity::Entities::new(world.generator.seed);
+        // Loading a resident saved before its first tick can allocate an ID.
+        super::portal_travel::reserve_arrival_ids(arrivals, d, &mut entities);
         let mut tickets = Tickets::default();
         dimension::restore_contents(&mut world, &mut entities, &mut tickets, &props, &self.mods);
+        self.environment.apply(&mut world, &mut entities);
         dimension::reconcile_rides(&mut entities, d, &self.riders, offline, None);
         let level = Level::new(d, world, entities, tickets, EmptyTime::default());
         log::info!("the {} runs in the background", d.name());
@@ -275,7 +328,13 @@ impl Game {
         if let Some(i) = self.level_index(d) {
             return i;
         }
-        self.add_level(Loader::new(self).open(&self.storage, &self.overworld_props, &self.agents.offline, d))
+        self.add_level(Loader::new(self).open(
+            &self.storage,
+            &self.overworld_props,
+            &self.agents.offline,
+            &self.portal_arrivals,
+            d,
+        ))
     }
 
     pub(super) fn add_level(&mut self, (level, notice): (Level, Option<String>)) -> usize {
@@ -328,9 +387,12 @@ impl Game {
             if d == self.dimension {
                 continue;
             }
-            // v1.7 Track 5: and those with chunks `/forceload` keeps.
+            // A level with no running chunks can still hold another
+            // level's POI tickets. Open it for share_foreign_claims.
             let keeps = |props: &std::collections::BTreeMap<String, String>| {
-                props.contains_key(TICKETS_KEY) || props.contains_key(voxelcraft::world::border::FORCED_KEY)
+                props.contains_key(TICKETS_KEY)
+                    || props.contains_key(voxelcraft::world::border::FORCED_KEY)
+                    || crate::entity::Entities::has_saved_away_claims(props)
             };
             let ticketed = match d {
                 Dimension::Overworld => keeps(&self.overworld_props),
@@ -473,6 +535,7 @@ impl Game {
         let dt = crate::simulation::TICK_SECONDS;
         let frozen = !self.tick_rate.runs_normally();
         self.set_interaction_rules();
+        self.update_level_environment();
         if frozen {
             // New arrivals and forced chunks still need terrain. Do not
             // age the level's timed tickets until simulation resumes.
@@ -524,6 +587,8 @@ impl Game {
         if frozen {
             if attended {
                 self.tick_level_players(dt);
+                self.play_player_sounds();
+                self.play_composter_events();
             }
             // As the host's level: `entityManager.tick` runs all the same.
             self.mobs.entities.ensure_mob_ids();
@@ -539,9 +604,6 @@ impl Game {
             self.tick_level_players(dt);
         }
         self.sync_owned_pearls();
-        self.world.raining = self.weather.is_raining() && self.dimension.can_have_weather();
-        // R18: the faded level, for `BEES_STAY_IN_HIVE`.
-        self.world.rain_level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
         let ticks = self.environment_day_tick();
         let darken = crate::simulation::lighting::SpawnLight::for_dimension(
             self.dimension,
@@ -581,6 +643,7 @@ impl Game {
             self.gamerules.int("random_tick_speed") as u32,
             running,
         );
+        self.resolve_shrieks();
         let block_pushes = self.world.take_block_pushes();
         self.mobs.entities.apply_block_pushes(&block_pushes);
         self.mobs.entities.stalactite_hits(self.world.stalactite_hits());
@@ -630,6 +693,7 @@ impl Game {
         if attended {
             // v1.10 Track 1: its guests hear its blocks and see its
             // particles ([`Game::with_level`] taps the audio for them).
+            self.play_player_sounds();
             self.play_notes();
             // v1.12 Track 1: its crafters, composters, dispensers, brewing
             // stands and blocks lost to support too (`ServerLevel.levelEvent`
@@ -759,6 +823,66 @@ mod tests {
     use crate::world::portal::PortalTrip;
 
     #[test]
+    fn a_reload_restores_distant_villagers_poi_tickets_without_loading_their_chunks() {
+        use super::super::mods::tests::Folder;
+        use super::super::server::tests::start_test_server;
+        use crate::entity::{MobKind, PlayerId, minecart::CartKind};
+        use crate::world::block::Block;
+
+        let folder = Folder::new("distant-villagers");
+        let mut game = start_test_server(&folder.0);
+        let home = IVec3::new(4, 240, 4);
+        let bell = home + IVec3::X * 6;
+        game.world.load_ground_now(home, 0);
+        for p in [home - IVec3::X, home, bell] {
+            game.world.set_block(p - IVec3::Y, Block::STONE);
+        }
+        assert!(game.world.place_colored_bed(home - IVec3::X, IVec3::X, voxelcraft::color::DyeColor::Red));
+        game.world.set_block(bell, Block::BELL);
+
+        // Save the home owner in the level file and the bell's visitor
+        // in a region record. Neither destination has a chunk ticket.
+        for d in [Dimension::Nether, Dimension::End] {
+            let i = game.open_level(d);
+            let e = &mut game.mobs.entities;
+            let boat = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, home.as_dvec3());
+            e.spawn(MobKind::Villager, home.as_dvec3());
+            let passenger = e.mobs.last_mut().unwrap();
+            passenger.riding = Some(boat);
+            let v = passenger.villager.as_mut().unwrap();
+            v.home = (d == Dimension::Nether).then_some(home);
+            v.meeting = (d == Dimension::End).then_some(bell);
+            let trip = e.take_vehicle(boat).unwrap();
+            let level = &mut game.levels[i];
+            let arrival = IVec3::new(200, 64, 200);
+            if d == Dimension::Nether {
+                level.world.load_ground_now(arrival, 0);
+            }
+            level.entities.arrive(&trip.batch, arrival.as_dvec3(), None, 0.0, false);
+            assert!(level.tickets.save().is_none());
+            assert_eq!(level.entities.away_claims().len(), 1);
+        }
+        assert!(game.stop_server());
+        for d in [Dimension::Nether, Dimension::End] {
+            let props = dimension::storage_for(&game.storage, d).load_level().unwrap().props;
+            assert_eq!(props["stored_index"].is_empty(), d == Dimension::Nether);
+        }
+        drop(game);
+
+        let mut game = start_test_server(&folder.0);
+        game.world.load_ground_now(home, 0);
+        for d in [Dimension::Nether, Dimension::End] {
+            let level = &game.levels[game.level_index(d).unwrap()];
+            assert!(!level.world.column_loaded(200, 200));
+        }
+        game.share_foreign_claims();
+        let e = &mut game.mobs.entities;
+        let id = e.create_or_extend_raid(&game.world, PlayerId::HOST, home + IVec3::Z, 0, true).unwrap();
+        assert_eq!(e.raids.get(id).unwrap().center, home + IVec3::X * 3);
+        assert!(game.stop_server());
+    }
+
+    #[test]
     fn missing_packs_keep_travellers_without_opening_a_level() {
         let text = r#"[{"to":"demo:away/land","route":"at","pos":[1,2,3],"batch":[["items","[]"]]}]"#;
         let arrivals = parse_arrivals(text);
@@ -784,7 +908,7 @@ mod tests {
                 width: 0.9,
                 height: 1.4,
                 yaw: 0.0,
-                batch: vec![("nether_mobs".into(), "{}".into())],
+                batch: vec![("nether_mobs".into(), "{}".into())].into(),
             },
             PortalArrival {
                 to: Dimension::End,
@@ -792,7 +916,7 @@ mod tests {
                 width: 0.25,
                 height: 0.25,
                 yaw: 0.0,
-                batch: Vec::new(),
+                batch: Default::default(),
             },
         ];
         let arrivals = parse_arrivals(&arrivals_text(&arrivals));

@@ -224,6 +224,41 @@ fn a_save_in_the_v0_8_layout_loads_with_every_entity_and_reloads_each_chunk() {
 }
 
 #[test]
+fn overlapping_golems_keep_each_legacy_record_and_each_uuid_once() {
+    use voxelcraft::entity::holder::Uuid;
+
+    let dir = temp_dir("overlapping-golems");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("level.txt"), FIXTURE).unwrap();
+    let storage = Storage::new(&dir);
+    let mut level = storage.load_level().unwrap();
+    let mut e = Entities::new(level.seed);
+    e.load_props(&level.props);
+    let old = e.mobs.iter().find(|m| m.kind == MobKind::IronGolem).unwrap();
+    assert!(old.built && old.uid == 0 && !old.uuid.is_some());
+    let pos = old.pos;
+    // Save before the next tick assigns local uids. Another anonymous
+    // golem and two with UUIDs share the v0.8 golem's exact position.
+    e.spawn(MobKind::IronGolem, pos);
+    e.mobs.last_mut().unwrap().health = 42.0;
+    for (uuid, at) in [(42, pos), (43, pos), (42, pos + DVec3::X)] {
+        e.spawn(MobKind::IronGolem, at);
+        e.mobs.last_mut().unwrap().uuid = Uuid(uuid);
+    }
+    e.save_props(&mut level.props);
+    storage.save_level(&level).unwrap();
+    let mut back = Entities::new(level.seed);
+    back.load_props(&storage.load_level().unwrap().props);
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let golems: Vec<_> = back.mobs.iter().filter(|m| m.kind == MobKind::IronGolem).collect();
+    assert_eq!(golems.len(), 4);
+    assert!(golems.iter().all(|m| m.uid == 0 && m.pos == pos));
+    assert!(golems[0].built && !golems[1].built && golems[1].health == 42.0);
+    assert_eq!((golems[2].uuid, golems[3].uuid), (Uuid(42), Uuid(43)));
+}
+
+#[test]
 fn entities_saved_in_unloaded_chunks_survive_a_restart() {
     let dir = temp_dir("restart");
     let generator = Arc::new(Generator::new(42));

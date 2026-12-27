@@ -48,6 +48,32 @@ pub fn height<W: BlockSource + ?Sized>(world: &W, p: IVec3, cell: FluidCell) -> 
     if fluid_of(world, p + IVec3::Y).is_some_and(|a| a.fluid == cell.fluid) { 1.0 } else { own_height(Some(cell)) }
 }
 
+/// Java 26.4.1 `Entity.collidedWithFluid` for a lava cell the box visits.
+/// `Fluid.getAABB` adds the height to the cell's Y as a float. Damage uses
+/// this volume, independently of the 0.001 margin for swimming and currents.
+pub(super) fn hits_lava<W: BlockSource + ?Sized>(
+    world: &W,
+    p: IVec3,
+    block: Block,
+    min: DVec3,
+    max: DVec3,
+    delta: DVec3,
+) -> bool {
+    let Some(lava) = fluid_at(block).filter(|c| c.fluid == Fluid::Lava) else { return false };
+    let top = f64::from(p.y as f32 + height(world, p, lava));
+    if delta.y == 0.0 || (delta.x == 0.0 && delta.z == 0.0) {
+        // For a stationary or axis-aligned step the cell scan established
+        // overlap on the other axes. Only the top can exclude the box.
+        return min.y + delta.y.min(0.0) + crate::physics::JAVA_EPSILON < top;
+    }
+    // AABB.collidedAlongVector: trace the box's low corner against the
+    // fluid expanded by the box's size, excluding mere face contact.
+    let margin = DVec3::splat(crate::physics::JAVA_EPSILON);
+    let lo = p.as_dvec3() - (max - min) + margin;
+    let hi = (p.as_dvec3() + DVec3::ONE).with_y(top) - margin;
+    crate::physics::ray_aabb(min, delta, lo, hi).is_some_and(|t| t <= 1.0)
+}
+
 /// `FluidState.getHeightForCamera`: a source under a sturdy bottom face fills its cell.
 pub(super) fn camera_height<W: BlockSource + ?Sized>(world: &W, p: IVec3, cell: FluidCell) -> f32 {
     let above = p + IVec3::Y;
@@ -59,12 +85,12 @@ pub(super) fn camera_height<W: BlockSource + ?Sized>(world: &W, p: IVec3, cell: 
 
 /// `FlowingFluid.isSolidFace` for falling fluid beside `p`.
 fn solid_face<W: BlockSource + ?Sized>(world: &W, p: IVec3, side: IVec3, fluid: Fluid) -> bool {
-    if fluid_of(world, p).is_some_and(|c| c.fluid == fluid) {
-        return false;
-    }
-    // `IceBlock` (ice and frosted ice) never counts. Java asks for the face
-    // on the `side` the neighbour was found, its far face.
-    world.block(p).is_some_and(|b| b != Block::ICE && crate::world::mount_states::face_sturdy(b, side))
+    let Some(b) = world.block(p) else { return false };
+    // Java 26.4.1 excludes every IceBlock subclass and tests the
+    // neighbour's far face, in the direction the neighbour was found.
+    fluid_at(b).is_none_or(|c| c.fluid != fluid)
+        && !crate::world::ice_blocks::is_ice_block(b)
+        && crate::world::mount_states::face_sturdy(b, side)
 }
 
 /// `FlowingFluid.getFlow`: the normalised direction the fluid at `p` pushes.
@@ -330,6 +356,86 @@ mod tests {
         // Air on three sides with stone below is level ground: only the
         // source pushes, along +X.
         assert!((f - DVec3::X).length() < 1e-9, "{f:?}");
+    }
+
+    #[test]
+    fn falling_currents_ignore_ice_block_subclasses_beside_and_above() {
+        use crate::world::{
+            frosted_ice::frosted_ice, gadgets::PACKED_ICE, ice_blocks::brittle, overworld_blocks::BLUE_ICE,
+        };
+
+        let p = IVec3::new(0, 4, 0);
+        for falling in [Block::FALLING_WATER, Block::FALLING_LAVA] {
+            let cell = fluid_at(falling).unwrap();
+            for side in [p + IVec3::X, p + IVec3::X + IVec3::Y] {
+                let mut world = Grid::flat(0);
+                world.set(p, falling);
+                for ice in [Block::ICE].into_iter().chain((0..=3).flat_map(|age| [frosted_ice(age), brittle(age)])) {
+                    world.set(side, ice);
+                    assert_eq!(flow(&world, p, cell), DVec3::ZERO, "{falling:?} beside {ice:?} at {side}");
+                }
+                for solid in [Block::STONE, PACKED_ICE, BLUE_ICE] {
+                    world.set(side, solid);
+                    assert_eq!(flow(&world, p, cell), DVec3::NEG_Y, "{falling:?} beside {solid:?} at {side}");
+                }
+            }
+        }
+    }
+
+    /// Java 26.4.1 Fluid.getAABB, AABB.collidedAlongVector and LavaFluid.entityInside.
+    #[test]
+    fn lava_damage_starts_below_each_surface_even_when_only_the_body_edge_reaches_it() {
+        use crate::player::Player;
+        use crate::simulation::{player_environment, survival::Vitals};
+        use crate::world::{World, chunk::ChunkData, terrain::Generator};
+        use std::sync::Arc;
+
+        let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
+        world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        let p = IVec3::new(4, 145, 4);
+        let lava = [(Block::LAVA, 8), (Block::FALLING_LAVA, 8)]
+            .into_iter()
+            .chain((1..=7).map(|level| (Block::flowing_lava(level), 8 - level)));
+        for (block, amount) in lava {
+            world.set_block(p, block);
+            let surface = f64::from(145.0_f32 + f32::from(amount) / 9.0);
+            for (offset, burns) in [(0.01, false), (0.0, false), (-5.0e-8, false), (-2.0e-7, true), (-0.0001, true)] {
+                let player = Player::new(DVec3::new(3.75, surface + offset, 4.5));
+                let env = player_environment(&player, &world, 0.0);
+                let mut vitals = Vitals::default();
+                let hurts = vitals.tick(0.05, &env, false);
+                assert_eq!(hurts.lava, if burns { 4.0 } else { 0.0 }, "{block:?} at {offset}");
+                assert_eq!(vitals.burning(), burns, "{block:?} at {offset}");
+            }
+        }
+        let mut player = Player::new(DVec3::new(4.5, 145.95, 4.5));
+        let (min, max) = player.collision_shape().aabb(player.pos);
+        let shallow = world.get_block(p).unwrap();
+        assert!(!hits_lava(&world, p, shallow, min, max, DVec3::ZERO));
+        world.set_block(p + IVec3::Y, Block::LAVA);
+        assert!(hits_lava(&world, p, shallow, min, max, DVec3::ZERO));
+        assert!(player.in_lava(&world));
+        // The cell scan deflates the horizontal bounds by 1e-5.
+        let edge = 4.0 - player.collision_shape().half_width;
+        player.pos.x = edge + 0.000_005;
+        assert!(!player.in_lava(&world));
+        player.pos.x = edge + 0.000_02;
+        assert!(player.in_lava(&world));
+        player.noclip = true;
+        assert!(!player.in_lava(&world));
+    }
+
+    #[test]
+    fn a_diagonal_sweep_must_be_low_enough_while_it_crosses_the_lava() {
+        let mut world = Grid::flat(0);
+        let p = IVec3::new(0, 4, 0);
+        let shallow = Block::flowing_lava(7);
+        world.set(p, shallow);
+        let min = DVec3::new(-2.6, 4.9, 0.2);
+        let max = min + DVec3::new(0.6, 1.8, 0.6);
+        let crosses = |dx| hits_lava(&world, p, shallow, min, max, DVec3::new(dx, -0.9, 0.0));
+        assert!(crosses(3.0));
+        assert!(!crosses(6.0), "the box leaves the cell before dropping below the surface");
     }
 
     #[test]

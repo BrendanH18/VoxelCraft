@@ -50,8 +50,7 @@ pub enum Effect {
     /// makes Java's power-5 fiery explosion there ([`World::take_anchor_blasts`]),
     /// whoever used it.
     AnchorExploded,
-    /// A water cauldron washed the held item's `dyed_color` off
-    /// (`dyedItemIteration`, which plays no sound).
+    /// A water cauldron removed dye or one banner pattern.
     Washed,
 }
 
@@ -92,6 +91,23 @@ pub fn use_block(
     pos: IVec3,
     face: IVec3,
 ) -> Option<Effect> {
+    use_block_in_hand(world, entities, player, inventory, slot, false, mode, pos, face)
+}
+
+/// The session swaps the hands while trying an off-hand use. The held
+/// item is always in `slot`, but a separate result goes into the real grid.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn use_block_in_hand(
+    world: &mut World,
+    entities: &mut Entities,
+    player: &Player,
+    inventory: &mut Inventory,
+    slot: usize,
+    hands_swapped: bool,
+    mode: GameMode,
+    pos: IVec3,
+    face: IVec3,
+) -> Option<Effect> {
     let b = world.get_block(pos)?;
     let held = inventory.get(slot).map(|s| s.item);
     let creative = mode.is_creative();
@@ -128,7 +144,7 @@ pub fn use_block(
         // the pot is empty or holds less than a stack of the same; otherwise
         // (or empty-handed) it only wobbles.
         if let Some(stack) = inventory.get(slot)
-            && world.decorated_pot_insert(pos, Stack { count: 1, ..stack })
+            && world.decorated_pot_insert(pos, stack)
         {
             take(inventory);
             // v1.14 Track 8: the dust plume out of its neck.
@@ -159,24 +175,15 @@ pub fn use_block(
         {
             // `ItemUtils.createFilledResult(held, player, cleaned, false)`.
             world.set_block(pos, cauldron(next));
-            if creative {
-                if !inventory.slots.iter().flatten().any(|s| *s == cleaned) && inventory.add_stack(cleaned) != 0 {
-                    entities.throw(cleaned, player.eye(), player.forward().as_dvec3());
-                }
-            } else if held.count == 1 {
-                inventory.slots[slot] = Some(cleaned);
-            } else {
-                inventory.slots[slot] = Some(Stack { count: held.count - 1, ..held });
-                if inventory.add_stack(cleaned) != 0 {
-                    entities.throw(cleaned, player.eye(), player.forward().as_dvec3());
-                }
-            }
+            take(inventory);
+            crate::survival_items::HeldSlot { inventory, slot, hands_swapped }
+                .place_result(cleaned, creative, entities, player);
             return Some(Effect::Washed);
         }
         let item = held?;
         let (next, result) = super::cauldron::exchange(contents, item)?;
         world.set_block(pos, cauldron(next));
-        crate::survival_items::exchange(inventory, slot, result, creative, entities, player);
+        crate::survival_items::HeldSlot { inventory, slot, hands_swapped }.exchange(result, creative, entities, player);
         let fill = matches!(item, Item::WATER_BUCKET | Item::LAVA_BUCKET | Item::POWDER_SNOW_BUCKET)
             || item.as_potion().is_some();
         let kind = if fill { next } else { contents };

@@ -446,6 +446,12 @@ pub(super) struct Pads {
 }
 
 impl Pads {
+    pub(super) fn stop_sprint(&mut self, name: &str) {
+        if let Some(seat) = self.seats.iter_mut().find(|s| s.name == name) {
+            seat.sprinting = false;
+        }
+    }
+
     /// v1.13 Track 4: opens `menu` in seat `name`'s view.
     pub(super) fn show(&mut self, name: &str, menu: Menu) {
         if let Some(seat) = self.seats.iter_mut().find(|s| s.name == name) {
@@ -1362,12 +1368,6 @@ impl Game {
                     self.smash_players(id, &smash);
                 }
             }
-            Request::Stab(reach) => {
-                if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
-                    self.stab_players(id, &reach);
-                }
-            }
-            Request::Charge(reach) => self.charge_players(&super::lan::PlayerRef::Agent(name), &reach),
             Request::Sweep { target_box, strength, held } => {
                 self.sweep_lan_players(&super::lan::PlayerRef::Agent(name), target_box, strength, held);
             }
@@ -1428,9 +1428,7 @@ impl Game {
     /// Java's `setSprinting(false)` for the controller or agent `name`: clears a
     /// controller's sprint latch and the agent's held sprint input.
     pub(super) fn stop_sprint(&mut self, name: &str) {
-        if let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == name) {
-            seat.sprinting = false;
-        }
+        self.pads.stop_sprint(name);
         if let Some(bot) = self.agents.players.get_mut(name) {
             bot.agent.stop_sprint();
         }
@@ -1460,14 +1458,15 @@ impl Game {
             .into_iter()
             .chain(self.agents.players.values().filter(|b| b.active && b.id != id).map(|b| b.agent.session.player.pos))
             .collect();
-        body.actions.select(bot.agent.selected);
         // v1.11 Track 2: a dedicated server's spawn protection.
         let protected_spawn = self.spawn_protection_for_connection(name, !bot.lan_guest && !self.pads.seated(name));
         let cover = self.interaction_cover(session, bot.agent.selected);
         let bot = self.agents.players.get_mut(name)?;
+        // End a displaced main-hand bite before this tick chooses a hand.
+        Self::select_hotbar(&mut body.actions, &mut bot.agent.session, bot.agent.selected);
         bot.agent.session.operator = operator;
         bot.agent.session.protected_spawn = protected_spawn;
-        let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
+        let (result, mut requests, spear) = self.mobs.entities.with_interaction_cover(cover, |entities| {
             let mut actor = super::hands::Actor {
                 session: &mut bot.agent.session,
                 body: &mut *body,
@@ -1479,15 +1478,19 @@ impl Game {
                 sneaking,
                 sprinting,
                 others: &others,
+                spear: None,
                 requests: Vec::new(),
             };
             let result = f(&mut actor);
-            (result, actor.requests)
+            (result, actor.requests, actor.spear)
         });
         bot.agent.selected = body.actions.selected;
         bot.agent.creative = bot.agent.session.mode.is_creative();
-        if bot.agent.session.has_sign_click() {
-            let defer = bot.lan_guest;
+        let sign_click = bot.agent.session.has_sign_click().then_some(bot.lan_guest);
+        if let Some(spear) = spear {
+            requests.extend(self.finish_spear(&super::lan::PlayerRef::Agent(name.to_owned()), spear));
+        }
+        if let Some(defer) = sign_click {
             self.run_sign_click(Some(name), defer);
         }
         for request in &requests {
@@ -1756,15 +1759,7 @@ impl Game {
         let Some(bot) = self.agents.players.get(name) else { return false };
         let s = &bot.agent.session;
         body.attack_held
-            || s.mob_target_with(&self.world, &self.mobs.entities, bot.agent.selected).is_some()
-            || {
-                let (eye, dir) = (s.player.eye(), s.player.forward().as_dvec3());
-                let block = s.block_target_with(&self.world, bot.agent.selected).and_then(|(b, _)| {
-                    crate::physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + glam::DVec3::ONE)
-                });
-                let reach = block.map_or(s.entity_reach(), |d| d.min(s.entity_reach()));
-                self.mobs.entities.fight_raycast(eye, dir, reach).is_some()
-            }
+            || s.targets_mob_or_end_fight(&self.world, &self.mobs.entities, bot.agent.selected)
             || self.lan_player_target(&super::lan::PlayerRef::Agent(name.to_string())).is_some()
     }
 
@@ -1793,11 +1788,17 @@ impl Game {
     /// or they lie down.
     fn pad_use_block(&mut self, i: usize, pos: IVec3) {
         let Some(block) = self.world.get_block(pos) else { return };
+        if crate::world::chest::is_chest(block) {
+            // Either half opens six rows (`ChestMenu.sixRows`), with the
+            // controller's starting hotbar below all six.
+            let tab = Tab::Chest(pos);
+            let lists = self.pad_lists(&self.pads.seats[i].name, tab);
+            self.pads.seats[i].open(Menu::items_with_lists(tab, lists));
+            return;
+        }
         let seat = &mut self.pads.seats[i];
         if block == Block::CRAFTING_TABLE {
             seat.open(Menu::items(Tab::Crafting));
-        } else if crate::world::chest::is_chest(block) {
-            seat.open(Menu::items(Tab::Chest(pos)));
         } else if crate::world::furnace::is_furnace(block) {
             seat.open(Menu::items(Tab::Furnace(pos)));
         } else if block.is_brewing_stand() {

@@ -177,6 +177,145 @@ fn invalid_partner_cells_modes_stacks_and_other_players_do_not_spend_or_place() 
 }
 
 #[test]
+fn kelp_extends_above_a_head_of_any_age() {
+    extend_growing_head(voxelcraft::world::plant_ages::Head::Kelp, ob::KELP.into());
+}
+
+#[test]
+fn glow_berries_extend_below_aged_vines_and_preserve_existing_berries() {
+    use voxelcraft::world::plant_ages::Head;
+    for berries in [false, true] {
+        extend_growing_head(Head::CaveVines { berries }, Item::GLOW_BERRIES);
+    }
+}
+
+// Java 26.4.1 GrowingPlantBlock.canSurvive and GrowingPlant{Head,Body}Block.updateShape.
+fn extend_growing_head(kind: voxelcraft::world::plant_ages::Head, item: Item) {
+    use std::f32::consts::FRAC_PI_2;
+    use voxelcraft::world::plant_ages::{Head, MAX_AGE, head};
+    let (mut w, mut s, _) = scene(item);
+    let previous = AT - kind.grows();
+    w.set_block(previous - kind.grows(), Block::STONE);
+    // Aim straight at the growing end, including when it carries berries.
+    let new_head = if kind == Head::Kelp {
+        w.set_block(AT, Block::WATER);
+        s.player.pos = AT.as_dvec3() + DVec3::new(0.5, 1., 0.5);
+        s.player.pitch = -FRAC_PI_2;
+        Head::Kelp
+    } else {
+        w.set_block(AT - IVec3::Y, Block::AIR);
+        s.player.pos = AT.as_dvec3() + DVec3::new(0.5, -3., 0.5);
+        s.player.pitch = FRAC_PI_2;
+        s.player.sneaking = true;
+        Head::CaveVines { berries: false }
+    };
+    s.inventory.slots[0] = Some(Stack::new(item, MAX_AGE + 1));
+    for age in 0..=MAX_AGE {
+        w.set_block(previous, kind.at(age));
+        assert_eq!(s.block_target(&w), Some((previous, kind.grows())));
+        let result = s.place_held(0, &mut w, &[]);
+        assert!(matches!(result, Ok(Outcome::Placed { cell, .. }) if cell == AT), "{kind:?} age {age}: {result:?}");
+        assert_eq!(w.get_block(previous), Some(kind.body()));
+        assert!(matches!(w.get_block(AT).and_then(head), Some((h, a)) if h == new_head && a < MAX_AGE));
+        w.set_block(AT, Block::AIR);
+        assert!(matches!(w.get_block(previous).and_then(head), Some((h, a)) if h == kind && a < MAX_AGE));
+    }
+    assert_eq!(s.inventory.get(0), None);
+}
+
+#[test]
+fn nether_vines_need_the_full_face_of_a_slab_or_stair() {
+    use voxelcraft::world::block::Facing;
+    use voxelcraft::world::slab_stair_states::{Slab, SlabType, StairShape, Stairs, slab_id, stairs_id};
+    for vine in [nb::Vine::Twisting, nb::Vine::Weeping] {
+        let top = vine == nb::Vine::Twisting;
+        let support = AT - vine.grows();
+        let slab =
+            |top| slab_id(Slab { family: 0, kind: if top { SlabType::Top } else { SlabType::Bottom }, wet: false });
+        let stair =
+            |top| stairs_id(Stairs { family: 0, facing: Facing::West, top, shape: StairShape::Straight, wet: true });
+        for (good, other, bad) in [(slab(top), stair(top), slab(!top)), (stair(top), slab(top), stair(!top))] {
+            let item = Item::from_block(vine.head(0));
+            let (mut w, mut s, _) = scene(item);
+            w.set_block(support, bad);
+            assert_eq!(s.place_held(0, &mut w, &[]), Err("block cannot survive here"));
+            assert_eq!(s.inventory.get(0), Some(Stack::new(item, 1)));
+            w.set_block(support, good);
+            s.place_held(0, &mut w, &[]).unwrap();
+            let tip = AT + vine.grows();
+            w.set_block(tip, vine.head(25));
+            w.set_block(support, other);
+            assert_eq!(w.get_block(AT), Some(vine.plant()));
+            assert_eq!(w.get_block(tip), Some(vine.head(25)));
+            w.set_block(support, bad);
+            assert_eq!(w.get_block(AT), Some(vine.plant()));
+            w.set_block(support, good);
+            w.tick_block_ticks();
+            assert_eq!(w.get_block(AT), Some(vine.plant()), "the face was restored in time");
+            w.set_block(support, bad);
+            w.tick_block_ticks();
+            assert_eq!(w.get_block(AT), Some(Block::AIR));
+            assert_eq!(w.get_block(tip), Some(vine.head(25)));
+            w.tick_block_ticks();
+            assert_eq!(w.get_block(tip), Some(Block::AIR));
+        }
+    }
+}
+
+#[test]
+fn placing_in_a_gap_reattaches_the_loose_end_as_a_body() {
+    use voxelcraft::world::plant_ages::Head;
+    let nether = nb::Vine::ALL.map(|v| (Item::from_block(v.head(0)), v.grows(), v.head(17), v.plant()));
+    let overworld = [
+        (Item::from_block(ob::KELP), IVec3::Y, Head::Kelp.at(17), ob::KELP_PLANT),
+        (Item::GLOW_BERRIES, IVec3::NEG_Y, Head::CaveVines { berries: true }.at(17), ob::CAVE_VINES_PLANT),
+    ];
+    for (item, growth, head, body) in nether.into_iter().chain(overworld) {
+        let (mut w, mut s, _) = scene(item);
+        let tip = AT + growth;
+        w.set_block(AT - growth, Block::STONE);
+        w.set_block(AT, head);
+        w.set_block(tip, head);
+        w.set_block(AT, Block::AIR);
+        assert_eq!(w.get_block(tip), Some(head));
+        let placed = s.place_held(0, &mut w, &[]).unwrap();
+        assert!(matches!(placed, Outcome::Placed { cell, block, .. } if cell == AT && block == body));
+        assert_eq!(s.inventory.get(0), None);
+        w.tick_block_ticks();
+        assert_eq!(w.get_block(AT), Some(body));
+        assert_eq!(w.get_block(tip), Some(head));
+    }
+}
+
+#[test]
+fn growing_plants_check_the_current_support_shape_at_placement() {
+    use voxelcraft::world::shulker_box::{Dir, State, block};
+    for (item, direction, water) in [
+        (Item::from_block(nb::TWISTING_VINES), IVec3::Y, false),
+        (Item::from_block(nb::WEEPING_VINES), IVec3::NEG_Y, false),
+        (Item::GLOW_BERRIES, IVec3::NEG_Y, false),
+        (Item::from_block(ob::KELP), IVec3::Y, true),
+        (Item::from_block(ob::SEAGRASS), IVec3::Y, true),
+    ] {
+        let (mut w, mut s, _) = scene(item);
+        let support = AT - direction;
+        w.set_block(support, block(State { colour: None, facing: Dir::East }));
+        if water {
+            w.set_block(AT, Block::WATER);
+        }
+        // A sideways lid leaves neither a sturdy top nor a sturdy bottom.
+        w.set_shulker_viewers(&[support]);
+        w.tick_shulker_boxes();
+        assert_eq!(s.place_held(0, &mut w, &[]), Err("block cannot survive here"), "{item:?}");
+        w.set_shulker_viewers(&[]);
+        for _ in 0..12 {
+            w.tick_shulker_boxes();
+        }
+        assert!(s.place_held(0, &mut w, &[]).is_ok(), "{item:?}");
+    }
+}
+
+#[test]
 fn vine_age_comes_from_shared_world_rng_and_failed_requests_do_not_advance_it() {
     let item = Item::from_block(nb::TWISTING_VINES);
     let (mut control, mut a, _) = scene(item);

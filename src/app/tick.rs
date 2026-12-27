@@ -67,9 +67,8 @@ impl Game {
         // the players left behind or tick the destination twice.
         let arriving = self.has_host() && self.tick_host_travel();
         self.tick_levels(true);
-        // v1.0 second gap round R8b: the curse's particle ages and goes.
-        self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended(arriving);
+        self.play_player_sounds();
         self.mod_level_tick();
         // R16c: the merchant's yes or no as its payment slots change.
         self.trade_notify();
@@ -122,6 +121,31 @@ impl Game {
             crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
     }
 
+    /// Resolve queued triggers with the players and wardens in the
+    /// current level. A player may leave while a vibration travels.
+    pub(super) fn resolve_shrieks(&mut self) {
+        if !self.world.has_shriek_triggers() {
+            return;
+        }
+        let host = self.host_present().then_some(&mut self.session);
+        let others =
+            self.agents.players.values_mut().filter(|b| b.active && !b.follows_host).map(|b| &mut b.agent.session);
+        let mut players: Vec<_> = host
+            .into_iter()
+            .chain(others)
+            .map(|s| crate::world::sculk::ShriekPlayer {
+                id: s.id,
+                pos: s.player.pos,
+                alive: !s.vitals.is_dead(),
+                spectator: s.mode == GameMode::Spectator,
+                untargetable: s.mode.is_creative(),
+                tracker: &mut s.vitals.warden,
+            })
+            .collect();
+        let entities = &self.mobs.entities;
+        self.world.resolve_shrieks(&mut players, |at| entities.warden_near(at));
+    }
+
     /// The host's level's tick, with the host's own.
     fn tick_attended(&mut self, arriving: bool) {
         // v1.0 final F11: its tickets (portals, pearls far away) load and
@@ -163,10 +187,7 @@ impl Game {
         // v1.14 Track 4: after the weather, and in a frozen game too, as in
         // `ServerLevel.tick`.
         self.update_sleep();
-        // Java's isRaining compares the faded rain level, not the target state.
-        self.world.raining = self.weather.is_raining() && self.dimension.can_have_weather();
-        // R18: the faded level, for `BEES_STAY_IN_HIVE`.
-        self.world.rain_level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
+        self.update_level_environment();
         self.update_weathering(runs);
         if host {
             self.tick_host_vitals(dt, arriving, moved);
@@ -239,6 +260,8 @@ impl Game {
         // scheduled functions, entities, block entities and time) waits
         // while the game is frozen (`isEntityFrozen`, `runsNormally`).
         if !runs {
+            // Players can still put books on lecterns and harvest hives.
+            self.play_composter_events();
             if self.has_host() {
                 self.sync_host_operator();
             }
@@ -270,34 +293,7 @@ impl Game {
         // command block minecarts set off last tick) run their commands.
         self.sync_operators();
         self.run_command_blocks();
-        // Shriekers that heard a player check everyone's warning levels.
-        {
-            let mut players = Vec::new();
-            if host {
-                let host = &mut self.session;
-                players.push(crate::world::sculk::ShriekPlayer {
-                    id: host.id,
-                    pos: host.player.pos,
-                    alive: !host.vitals.is_dead(),
-                    spectator: host.mode == GameMode::Spectator,
-                    untargetable: host.mode.is_creative(),
-                    tracker: &mut host.vitals.warden,
-                });
-            }
-            for bot in self.agents.players.values_mut().filter(|b| b.active) {
-                let s = &mut bot.agent.session;
-                players.push(crate::world::sculk::ShriekPlayer {
-                    id: s.id,
-                    pos: s.player.pos,
-                    alive: !s.vitals.is_dead(),
-                    spectator: s.mode == GameMode::Spectator,
-                    untargetable: s.mode.is_creative(),
-                    tracker: &mut s.vitals.warden,
-                });
-            }
-            let entities = &self.mobs.entities;
-            self.world.resolve_shrieks(&mut players, |at| entities.warden_near(at));
-        }
+        self.resolve_shrieks();
         // `Block.pushEntitiesUp` for snow layers and farmland turned to dirt.
         let block_pushes = self.world.take_block_pushes();
         for &(cell, bottom, top) in &block_pushes {
@@ -399,6 +395,9 @@ impl Game {
         self.tick_particles();
         (self.day_time, self.day_count) =
             crate::simulation::advance_day(self.day_time, self.day_count, dt, &self.gamerules);
+        // A function or a guest in another level can roll loot before
+        // the next host tick, including across a change of moon phase.
+        self.update_all_level_environments();
     }
 
     /// Handle portals before movement and before ticking either level.
@@ -616,14 +615,7 @@ impl Game {
             (hurts.magic, Cause::MAGIC),
         ] {
             if damage > 0.0 {
-                let before = self.session.vitals.health;
                 self.damage_player_armored(damage, cause);
-                // R16c: `lavaHurt`'s `GENERIC_BURN` on a hit that hurt
-                // (`PLAYERS`, 0.4, `2 + r × 0.4`).
-                if cause == Cause::LAVA && self.session.vitals.health < before {
-                    let cue = voxelcraft::event_cues::Cue::GenericBurn;
-                    self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
-                }
             }
         }
         if hurts.freeze > 0.0 {
@@ -687,7 +679,11 @@ impl Game {
             (hurts.starve, Cause::STARVE),
         ] {
             if damage > 0.0 {
+                let hits = self.session.vitals.hits_landed();
                 self.damage_player_armored(damage, cause);
+                if cause == Cause::LAVA {
+                    self.session.lava_burn_sound(hits, &mut self.mobs.entities);
+                }
             }
         }
         self.border_damage();

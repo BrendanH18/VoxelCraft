@@ -590,6 +590,10 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
         detail);
     let fine_high = ((w0 >> 5u) & 1u) | (((w0 >> 11u) & 1u) << 1u) | (((w0 >> 17u) & 1u) << 2u) | (((w0 >> 18u) & 1u) << 3u);
     out.layer = (w1 & 255u) | (select(layer_high, fine_high, fine) << 8u);
+    if model_face {
+        // Plane 29 stores layer bit 12 just above its five depth bits.
+        out.layer |= ((w1 >> 13u) & 1u) << 12u;
+    }
     if java_face {
         // Layer bit 12 (word 1 bit 25): the layers from 4096.
         out.layer |= ((w1 >> 25u) & 1u) << 12u;

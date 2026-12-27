@@ -12,8 +12,9 @@
 //! Target selector: `NearestAttackableTargetGoal<Mob>(10, mustSee, Enemy)`
 //! (1): one roll in `reducedTickDelay(10)`, the nearest `Enemy` (every
 //! `Monster`, and slimes, magma cubes, ghasts, phantoms, shulkers and
-//! hoglins: the game's hostile kinds but the sulfur cube) it sees within
-//! its 16-block follow range; `TargetGoal` keeps it while it can be
+//! hoglins: the game's hostile kinds but the sulfur cube) it can attack
+//! and see within 16 blocks. `Mob.canAttack` excludes ghasts.
+//! `TargetGoal` keeps it while it can be
 //! attacked within that range, seen within `reducedTickDelay(60)` full
 //! updates.
 //!
@@ -58,28 +59,31 @@ pub(crate) fn enemy(kind: MobKind) -> bool {
 
 impl Mob {
     fn snow_target(&self) -> Option<View> {
-        let w = self.wolf_ai()?;
-        match w.target? {
-            Foe::Mob(_) => w.view,
-            Foe::Player(_) => None,
-        }
+        self.wolf_ai()?.view.filter(|v| v.alive)
     }
 
-    /// `RangedAttackGoal.canUse`: a living target.
+    /// `RangedAttackGoal.canUse` remembers the mob's living target. The
+    /// ranged goal can outlast the target selector that picked it.
     pub(super) fn snow_golem_can_use(&mut self, _ctx: &Ctx, goal: u8) -> bool {
-        goal == RANGED && self.snow_target().is_some_and(|v| v.alive)
+        if goal != RANGED || self.snow_target().is_none() || self.wolf_target_mob().is_none() {
+            return false;
+        }
+        let w = self.wolf_ai_mut_pub();
+        w.goal_target = w.target;
+        true
     }
 
     /// `canContinueToUse`: `canUse`, or the goal's target alive with a path
     /// still running.
     pub(super) fn snow_golem_can_continue(&mut self, ctx: &Ctx, goal: u8) -> bool {
-        self.snow_golem_can_use(ctx, goal) || goal == RANGED && !self.nav.is_done()
+        self.snow_golem_can_use(ctx, goal) || goal == RANGED && self.snow_target().is_some() && !self.nav.is_done()
     }
 
     /// `stop`: `seeTime` 0, `attackTime` -1.
     pub(super) fn snow_golem_stop(&mut self, goal: u8) {
         if goal == RANGED {
             let w = self.wolf_ai_mut_pub();
+            w.goal_target = None;
             w.see_time = 0;
             w.next_attack = -1;
         }
@@ -126,7 +130,7 @@ impl Mob {
             return None;
         }
         let speed = self.goal_speed(SPEED);
-        if self.nav.is_done() {
+        if self.snow_target().is_none() || self.nav.is_done() {
             return Some((None, 0.0));
         }
         Some((self.follow_path(w, speed, true), speed))
@@ -195,13 +199,11 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
         w.unseen = 0;
         w.unseen_memory = UNSEEN_MEMORY;
         let target = w.found.take();
-        w.goal_target = target;
         self.m.set_wolf_target(target);
     }
 
     fn stop(&mut self, _goal: usize) {
         self.m.set_wolf_target(None);
-        self.m.wolf_ai_mut_pub().goal_target = None;
     }
 
     fn tick(&mut self, _goal: usize) {}
@@ -210,7 +212,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
 impl Entities {
     /// v1.1 Track 4: each snow golem's target selector (before its goals)
     /// and its target's view.
-    pub(in crate::entity) fn snow_golem_upkeep<W: MobWorld + ?Sized>(&mut self, world: &W, _ctx: &Ctx) {
+    pub(in crate::entity) fn snow_golem_upkeep<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) {
         if !self.mobs.iter().any(|m| m.kind == MobKind::SnowGolem) {
             return;
         }
@@ -222,21 +224,19 @@ impl Entities {
                 continue;
             }
             let (pos, uid) = (m.pos, m.uid);
-            let target = match m.wolf_target() {
-                Some(Foe::Mob(u)) => Some(u),
-                _ => None,
-            };
+            let target = m.wolf_ai().and_then(|w| w.target.or(w.goal_target));
             let view = |c: &Mob| View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() };
+            let eligible = |c: &Mob| enemy(c.kind) && c.kind.can_be_mob_target() && !m.allied_to_mob(ctx, c);
             let mut cands: Vec<(u32, View)> = Vec::new();
             self.mob_index.visit(pos, FOLLOW_RANGE + 2.0, |j| {
                 let c = &self.mobs[j];
-                if enemy(c.kind) && c.alive() && c.uid != uid {
+                if eligible(c) && c.alive() && c.uid != uid {
                     cands.push((c.uid, view(c)));
                 }
             });
-            if let Some(t) = target
+            if let Some(Foe::Mob(t)) = target
                 && !cands.iter().any(|c| c.0 == t)
-                && let Some(c) = self.mobs.iter().find(|c| c.uid == t)
+                && let Some(c) = self.mobs.iter().find(|c| c.uid == t && eligible(c))
             {
                 cands.push((t, view(c)));
             }
@@ -247,14 +247,14 @@ impl Entities {
             let mut sel = m.wolf_ai_mut_pub().tsel;
             let mut host = Targets { m, world, rng: &mut rng, cands: &cands };
             sel.tick(&TARGET_SPECS, full, &mut host);
-            let m = &mut self.mobs[i];
-            m.wolf_ai_mut_pub().tsel = sel;
-            // The target's latest view, for the ranged goal.
-            let seen = match m.wolf_target() {
+            let w = self.mobs[i].wolf_ai_mut_pub();
+            w.tsel = sel;
+            // Refresh even the ranged goal's fallback by uid. A stale view
+            // cannot tell us whether a lost target is still alive.
+            w.view = match w.target.or(w.goal_target) {
                 Some(Foe::Mob(u)) => cands.iter().find(|c| c.0 == u).map(|c| c.1),
                 _ => None,
             };
-            m.wolf_ai_mut_pub().view = seen;
         }
     }
 

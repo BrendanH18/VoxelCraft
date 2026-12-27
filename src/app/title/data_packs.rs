@@ -30,7 +30,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use voxelcraft::datapack::{DataPackConfig, Location, Pack, Repository};
 use winit::keyboard::KeyCode;
@@ -39,8 +38,8 @@ use super::TitleHost;
 use crate::app::gui::{BUTTON_H, Confirm, Key, Look, Raw, Rect, Screen, Size, Step, TextField, Widget, fit, style};
 use crate::app::options::pack_drop;
 use crate::app::options::resource_packs::{
-    Dir, Side, arrow, dragged_scroll, index, layer_icon, list_rect, max_scroll, pack_icon, row_rect, scroll_bar,
-    unknown_icon, unknown_icon_pixels, vanilla_icon,
+    Dir, PackWatcher, Side, arrow, dragged_scroll, index, layer_icon, list_rect, max_scroll, pack_icon, row_rect,
+    scroll_bar, unknown_icon, unknown_icon_pixels, vanilla_icon,
 };
 use crate::render::ui::{self, Color, Ui, WHITE};
 use voxelcraft::resource_pack::strings;
@@ -179,19 +178,6 @@ impl Model {
     }
 }
 
-/// The folder's entries and when each last changed, to notice packs
-/// added or removed (`PackSelectionScreen.Watcher`).
-fn signature(dir: &std::path::Path) -> Vec<(std::ffi::OsString, Option<std::time::SystemTime>)> {
-    let mut out: Vec<_> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| (e.file_name(), e.metadata().and_then(|m| m.modified()).ok()))
-        .collect();
-    out.sort();
-    out
-}
-
 pub(in crate::app) struct DataPacksScreen {
     model: Rc<RefCell<Model>>,
     out: Rc<RefCell<Option<PackChoice>>>,
@@ -204,8 +190,7 @@ pub(in crate::app) struct DataPacksScreen {
     size: Size,
     /// The list whose scroll bar is held, and the pointer's last height.
     dragging: Option<(Side, f32)>,
-    checked: Instant,
-    seen: Vec<(std::ffi::OsString, Option<std::time::SystemTime>)>,
+    watcher: PackWatcher,
     /// v1.7 Track 4: the choice the screen opened with (Done's check runs
     /// only when the selection changed, and Go Back returns to it).
     initial: DataPackConfig,
@@ -220,6 +205,7 @@ pub(in crate::app) struct DataPacksScreen {
 impl DataPacksScreen {
     /// Opens on `choice`'s folder and selection; Done writes them back.
     pub fn new(out: Rc<RefCell<Option<PackChoice>>>, choice: PackChoice) -> Self {
+        let watcher = PackWatcher::new(Some(&choice.dir));
         let mut repo = Repository::new(Some(choice.dir.clone()));
         repo.set_mods(&choice.mods);
         repo.reload();
@@ -251,7 +237,7 @@ impl DataPacksScreen {
         Self {
             model: Rc::new(RefCell::new(model)),
             out,
-            seen: signature(&choice.dir),
+            watcher,
             initial: choice.config,
             search: TextField::new(SEARCH_MAX).hint(strings::get("gui.packSelection.search")),
             icons: None,
@@ -262,7 +248,6 @@ impl DataPacksScreen {
             pointer: (0.0, 0.0),
             size: (0.0, 0.0),
             dragging: None,
-            checked: Instant::now(),
         }
     }
 
@@ -547,21 +532,16 @@ impl<H: TitleHost> Screen<H> for DataPacksScreen {
         if let Some(files) = dropped {
             let (copied, then) = pack_drop::finish(&files, &self.dir, |title, folder| host.toast(&title, &folder));
             if copied {
-                self.seen = signature(&self.dir);
+                self.watcher = PackWatcher::new(Some(&self.dir));
                 self.model.borrow_mut().rescan();
                 self.icons = None;
             }
             next = then;
         }
         // `PackSelectionScreen.tick`: look at the folder every second.
-        if self.checked.elapsed() >= Duration::from_secs(1) {
-            self.checked = Instant::now();
-            let now = signature(&self.dir);
-            if now != self.seen {
-                self.seen = now;
-                self.model.borrow_mut().rescan();
-                self.icons = None;
-            }
+        if self.watcher.changed(Some(&self.dir)) {
+            self.model.borrow_mut().rescan();
+            self.icons = None;
         }
         if self.icons.is_none() {
             self.load_icons(host);
@@ -819,6 +799,7 @@ fn wrap(text: &str, width: f32) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn pack_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("vc-dp-screen-{name}-{}", std::process::id()));
@@ -830,6 +811,71 @@ mod tests {
                 .unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn editing_folder_metadata_refreshes_both_lists_without_changing_the_selection() {
+        use std::io::Write;
+        use std::time::SystemTime;
+        use voxelcraft::datapack::repository::new_pack_mcmeta;
+
+        let mut host = crate::app::title::tests::Host::new("pack-edit");
+        let dir = pack_dir("edit");
+        // Rewrite the same file at the same length. Both modification
+        // times predate the folder, so taking the newer timestamp loses it.
+        let edit = |name: &str, text: &str, seconds| {
+            let mut file = std::fs::File::create(dir.join(name).join("pack.mcmeta")).unwrap();
+            file.write_all(new_pack_mcmeta(text).as_bytes()).unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)).unwrap();
+        };
+        for name in ["a", "b"] {
+            edit(name, "green", 1_600_000_000);
+        }
+        let config =
+            DataPackConfig { enabled: vec!["vanilla".into(), "file/a".into()], disabled: vec!["file/b".into()] };
+        let choice = PackChoice { dir: dir.clone(), config: config.clone(), mods: Vec::new() };
+        let mut screen = DataPacksScreen::new(Rc::default(), choice);
+        let mut poll = |screen: &mut DataPacksScreen| {
+            screen.watcher.elapse_interval();
+            screen.tick(&mut host);
+        };
+        screen.search.set("amber");
+        assert!(screen.shown(true).is_empty() && screen.shown(false).is_empty());
+        for (name, selected) in [("b", false), ("a", true)] {
+            edit(name, "amber", 1_600_000_010);
+            poll(&mut screen);
+            assert!(screen.shown(selected).is_empty(), "wait for the write to finish");
+            poll(&mut screen);
+            let shown = screen.shown(selected);
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].id, format!("file/{name}"));
+            assert_eq!(shown[0].description, "amber");
+            assert_eq!(screen.model.borrow().config(), config);
+        }
+        // A coarse filesystem can give two writes the same timestamp.
+        edit("b", "Amber", 1_600_000_010);
+        poll(&mut screen);
+        poll(&mut screen);
+        assert_eq!(screen.shown(false)[0].description, "Amber");
+        assert_eq!(screen.model.borrow().config(), config);
+        edit("b", "dark amber", 1_600_000_010);
+        poll(&mut screen);
+        poll(&mut screen);
+        assert_eq!(screen.shown(false)[0].description, "dark amber");
+        assert_eq!(screen.shown(true)[0].description, "amber");
+        assert_eq!(screen.model.borrow().config(), config);
+
+        // The writer truncates the selected pack just before a poll.
+        std::fs::write(dir.join("a/pack.mcmeta"), []).unwrap();
+        poll(&mut screen);
+        assert_eq!(screen.model.borrow().config(), config);
+        edit("a", "light amber", 1_600_000_011);
+        poll(&mut screen);
+        assert_eq!(screen.shown(true)[0].description, "amber");
+        poll(&mut screen);
+        assert_eq!(screen.shown(true)[0].description, "light amber");
+        assert_eq!(screen.model.borrow().config(), config);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

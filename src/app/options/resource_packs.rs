@@ -27,7 +27,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -55,8 +55,8 @@ const INCOMPATIBLE_FILL: u32 = 0xFF77_0000;
 const DARK_RED: Color = [0.667, 0.0, 0.0, 1.0];
 /// The icon's hover fill (-1601138544).
 const HOVER_FILL: u32 = 0xA090_9090;
-/// Java's `DirectoryWatcher` is checked each tick and reloads 20 ticks
-/// after a change; the folder's listing is compared once a second here.
+/// Java reloads 20 ticks after the last change. We poll once a second
+/// and reload on the first quiet interval after an edit.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -80,9 +80,7 @@ struct State {
     model: SelectionModel,
     /// Each pack's icon in the UI atlas (`None`: the unknown-pack icon).
     icons: HashMap<String, Option<[f32; 4]>>,
-    /// The folder's entries when last read, to see changes.
-    listing: Vec<(String, Option<SystemTime>)>,
-    checked: Instant,
+    watcher: PackWatcher,
 }
 
 pub(in crate::app) struct ResourcePacks {
@@ -134,21 +132,84 @@ pub(in crate::app) fn rect_part(r: ui::ImageRect) -> [f32; 4] {
     [r.x as f32, r.y as f32, r.w as f32, r.h as f32]
 }
 
-/// The folder's entries and when each last changed.
-fn listing(repo: &Repository) -> Vec<(String, Option<SystemTime>)> {
-    let Some(dir) = &repo.dir else { return Vec::new() };
-    let mut out: Vec<_> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| {
-            let changed = e.metadata().and_then(|m| m.modified()).ok();
-            let mcmeta = std::fs::metadata(e.path().join("pack.mcmeta")).and_then(|m| m.modified()).ok();
-            (e.file_name().to_string_lossy().into_owned(), changed.max(mcmeta))
-        })
-        .collect();
-    out.sort();
-    out
+/// Both pack screens watch the root and each immediate folder (Java 26.4.1
+/// `PackSelectionScreen.Watcher`). Poll the files shown in the lists once a
+/// second. An in-place edit leaves the folder's timestamp alone, and even
+/// the newer of the file and folder timestamps can hide a change.
+pub(in crate::app) struct PackWatcher {
+    listing: Vec<PackFile>,
+    checked: Instant,
+    pending: bool,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct PackFile {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    len: u64,
+    description: Option<u64>,
+}
+
+impl PackFile {
+    fn new(path: PathBuf, meta: &std::fs::Metadata) -> Self {
+        // Short edits on coarse filesystems can preserve both timestamp
+        // and length. Sample only regular metadata files, bounding the
+        // work per folder even when a pack has an enormous filter list.
+        let description = if meta.is_file() && path.ends_with("pack.mcmeta") {
+            use std::hash::{DefaultHasher, Hasher};
+            use std::io::Read;
+            std::fs::File::open(&path).ok().and_then(|file| {
+                let mut bytes = Vec::new();
+                file.take(64 * 1024).read_to_end(&mut bytes).ok()?;
+                let mut hash = DefaultHasher::new();
+                hash.write(&bytes);
+                Some(hash.finish())
+            })
+        } else {
+            None
+        };
+        Self { path, modified: meta.modified().ok(), len: meta.len(), description }
+    }
+}
+
+impl PackWatcher {
+    pub(in crate::app) fn new(dir: Option<&Path>) -> Self {
+        let mut watcher = Self { listing: Vec::new(), checked: Instant::now(), pending: false };
+        let Some(entries) = dir.and_then(|dir| std::fs::read_dir(dir).ok()) else { return watcher };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            let path = entry.path();
+            if meta.is_dir() {
+                for file in ["pack.mcmeta", "pack.png"] {
+                    let child = path.join(file);
+                    if let Ok(info) = std::fs::symlink_metadata(&child) {
+                        watcher.listing.push(PackFile::new(child, &info));
+                    }
+                }
+            }
+            watcher.listing.push(PackFile::new(path, &meta));
+        }
+        watcher.listing.sort_unstable();
+        watcher
+    }
+
+    pub(in crate::app) fn changed(&mut self, dir: Option<&Path>) -> bool {
+        if self.checked.elapsed() < WATCH_EVERY {
+            return false;
+        }
+        // In-place saves can truncate pack.mcmeta before rewriting it.
+        // Rescanning that intermediate file would drop the selection.
+        let mut next = Self::new(dir);
+        next.pending = self.listing != next.listing;
+        let reload = self.pending && !next.pending;
+        *self = next;
+        reload
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn elapse_interval(&mut self) {
+        self.checked -= WATCH_EVERY;
+    }
 }
 
 /// A 64 x 64 icon from the 16 x 16 texture layer `layer`.
@@ -217,11 +278,12 @@ impl State {
     fn new<H: OptionsHost>(host: &mut H) -> State {
         let mut repo = host.resource_packs().unwrap_or_else(|| Repository::new(None));
         // `PackSelectionScreen.reload`: the folder is read as the screen opens.
+        let watcher = PackWatcher::new(repo.dir.as_deref());
         repo.reload();
         let model = SelectionModel::new(&repo);
         host.upload_ui_image(ui::pack_icon_slot(0), &unknown_icon_pixels());
         host.upload_ui_image(ui::pack_icon_slot(1), &layer_icon(voxelcraft::world::block::tex::GRASS_SIDE));
-        let mut state = State { listing: listing(&repo), repo, model, icons: HashMap::new(), checked: Instant::now() };
+        let mut state = State { watcher, repo, model, icons: HashMap::new() };
         state.load_icons(host);
         state
     }
@@ -568,8 +630,8 @@ impl<H: OptionsHost> Screen<H> for ResourcePacks {
         {
             let (copied, next) = pack_drop::finish(&files, &dir, |title, folder| host.system_toast(&title, &folder));
             if copied && let Some(mut s) = self.state.take() {
+                s.watcher = PackWatcher::new(s.repo.dir.as_deref());
                 s.model.find_new_packs(&mut s.repo);
-                s.listing = listing(&s.repo);
                 s.load_icons(host);
                 self.state = Some(s);
             }
@@ -577,16 +639,7 @@ impl<H: OptionsHost> Screen<H> for ResourcePacks {
         }
         // `PackSelectionScreen.tick`'s watcher: read the folder again
         // when it changed, keeping the lists' order (`findNewPacks`).
-        let changed = self.state.as_mut().is_some_and(|s| {
-            if s.checked.elapsed() < WATCH_EVERY {
-                return false;
-            }
-            s.checked = Instant::now();
-            let now = listing(&s.repo);
-            let changed = now != s.listing;
-            s.listing = now;
-            changed
-        });
+        let changed = self.state.as_mut().is_some_and(|s| s.watcher.changed(s.repo.dir.as_deref()));
         if changed && let Some(mut s) = self.state.take() {
             s.model.find_new_packs(&mut s.repo);
             s.load_icons(host);

@@ -52,6 +52,17 @@ pub(crate) fn allied(a: Ally, b: Ally) -> bool {
     a.considers(b) || b.considers(a)
 }
 
+/// `TargetingConditions` checks alliances when picking a target, whereas
+/// `TargetGoal.canContinueToUse` compares only the two `getTeam()` results.
+/// A tame animal inherits its owner's team only if it has no team of its own.
+pub(crate) fn allied_for_target(a: Ally, b: Ally, continuing: bool) -> bool {
+    if !continuing {
+        return allied(a, b);
+    }
+    let team = |side: Ally| side.team.or(side.owner.and_then(|(_, team)| team));
+    same_team(team(a), team(b))
+}
+
 impl Mob {
     /// This mob's side of [`allied`], with `ctx` telling whether a tame
     /// animal's owner is in the level.

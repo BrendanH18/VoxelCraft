@@ -762,6 +762,31 @@ mod tests {
     }
 
     #[test]
+    fn firework_duration_survives_signed_nbt_bytes_and_mod_json() {
+        use crate::content::fireworks::{Fireworks, rocket};
+        use crate::mods::values::{item_json, read_item};
+        for flight in [0, 2, 127, 128, 255] {
+            let stack = rocket(Fireworks { flight, explosions: Vec::new() }, 3);
+            let tag = stack_tag(&stack);
+            let fireworks = tag.compound("components").unwrap().compound("minecraft:fireworks").unwrap();
+            assert_eq!(fireworks.get("flight_duration"), Some(&Tag::Byte(flight as i8)));
+            assert_eq!(stack_from_tag(&tag), Some(stack));
+            let json = item_json(Some(&stack));
+            assert_eq!(json["components"]["minecraft:fireworks"]["flight_duration"], flight);
+            assert_eq!(read_item(&json), Ok(Some(stack)));
+            let projectile = rocket(Fireworks { flight, explosions: Vec::new() }, 1);
+            let loaded = Stack::new(Item::CROSSBOW, 1).with_bolt(Some(projectile));
+            let restored = stack_from_tag(&stack_tag(&loaded)).unwrap();
+            assert_eq!(restored.charged_projectiles(), [projectile]);
+            let restored = read_item(&item_json(Some(&loaded))).unwrap().unwrap();
+            assert_eq!(restored.charged_projectiles(), [projectile]);
+            let bundle = Stack::new(crate::content::bundle::BUNDLE, 1)
+                .with_payload(crate::inventory::components::Payload::Bundle(vec![stack]));
+            assert_eq!(read_item(&item_json(Some(&bundle))), Ok(Some(bundle)));
+        }
+    }
+
+    #[test]
     fn block_state_stack_values_round_trip_as_strings() {
         for text in [
             r#"light[block_state={level:"3"}]"#,
@@ -862,6 +887,8 @@ mod tests {
         compass.lodestone = Some(crate::inventory::Lodestone {
             target: Some((glam::IVec3::new(1, -2, 3), crate::world::terrain::Dimension::Nether)),
         });
+        let json = crate::mods::values::item_json(Some(&compass));
+        assert_eq!(crate::mods::values::read_item(&json), Ok(Some(compass)));
         stacks.push(compass);
         let mut lost = Stack::new(Item::COMPASS, 1);
         lost.lodestone = Some(crate::inventory::Lodestone { target: None });

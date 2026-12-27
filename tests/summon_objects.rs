@@ -693,6 +693,54 @@ fn owner_references_drive_execute_on_origin_and_survive_reloading() {
 }
 
 #[test]
+fn rockets_and_fireballs_keep_left_owner_independent_of_the_owner_uuid() {
+    let mut g = Game::new();
+    let kinds = ["firework_rocket", "small_fireball", "fireball"];
+    for kind in kinds {
+        g.ok(&format!("summon {kind} ~ ~ ~ {{Owner:[I;1,2,3,4],LeftOwner:1b}}"));
+        g.check(kind, "LeftOwner", "1b");
+    }
+
+    // Java 26.4.1 Projectile stores the flag even if the shooter isn't loaded.
+    g.reload();
+    for kind in kinds {
+        let target = format!("@e[type={kind},limit=1]");
+        let get = format!("data get entity {target} LeftOwner");
+        g.check(kind, "LeftOwner", "1b");
+        g.ok(&format!("data merge entity {target} {{LeftOwner:0b}}"));
+        assert_eq!(g.err(&get), "Found no elements matching LeftOwner");
+        g.check(kind, "Owner", "[I; 1, 2, 3, 4]");
+
+        g.ok(&format!("data merge entity {target} {{LeftOwner:2}}"));
+        g.check(kind, "LeftOwner", "1b");
+        g.ok(&format!("data remove entity {target} Owner"));
+        assert_eq!(g.err(&format!("data get entity {target} Owner")), "Found no elements matching Owner");
+        g.check(kind, "LeftOwner", "1b");
+        g.ok(&format!("data remove entity {target} LeftOwner"));
+        assert_eq!(g.err(&get), "Found no elements matching LeftOwner");
+    }
+}
+
+#[test]
+fn commands_see_rockets_and_small_fireballs_clear_their_shooter_on_tick() {
+    let mut g = Game::new();
+    g.ok("summon pig 5 150 5 {UUID:[I;1,2,3,4],NoAI:1b}");
+    g.ok("summon firework_rocket 12 151 5 {Owner:[I;1,2,3,4],LifeTime:40}");
+    g.ok("summon small_fireball 12 151 6 {Owner:[I;1,2,3,4],LeftOwner:0b}");
+    let kinds = ["firework_rocket", "small_fireball"];
+    for kind in kinds {
+        let get = format!("data get entity @e[type={kind},limit=1] LeftOwner");
+        assert_eq!(g.err(&get), "Found no elements matching LeftOwner");
+    }
+    g.tick();
+    for kind in kinds {
+        g.check(kind, "LeftOwner", "1b");
+        let query = format!("execute as @e[type={kind}] on origin if entity @s[type=pig]");
+        assert_eq!(g.ok(&query), "Test passed. Count: 1", "{kind}");
+    }
+}
+
+#[test]
 fn commanded_arrow_hits_a_mob_with_its_base_damage_after_reload() {
     let mut g = Game::new();
     for x in 5..=12 {
@@ -896,6 +944,39 @@ fn never_despawn_and_never_pick_up_are_distinct_item_settings() {
 }
 
 #[test]
+fn dispensers_skip_a_locked_stand_and_the_equipped_shield_survives_reload() {
+    use voxelcraft::world::redstone_blocks as r;
+    let mut g = Game::new();
+    g.ok("summon armor_stand ~ ~ ~ {ShowArms:1b,DisabledSlots:32}");
+    g.ok("summon armor_stand ~ ~ ~ {ShowArms:1b,DisabledSlots:2097152}");
+    let dispenser = FEET.floor().as_ivec3() - IVec3::X;
+    g.world.set_block(dispenser, r::dispenser(2, false)); // east
+    let shield = Stack::new(Item::SHIELD, 1);
+    // The first pulse equips the second stand. Once its off hand is
+    // occupied, the next shield must come out as a dropped item.
+    for dropped in [0, 1] {
+        g.world.chest_mut(dispenser).unwrap().slots[0] = Some(shield);
+        g.world.set_block(dispenser - IVec3::Z, r::REDSTONE_BLOCK);
+        for _ in 0..5 {
+            g.world.tick_redstone();
+            g.world.tick_automation_entities_with(&mut g.entities, &mut []);
+        }
+        assert_eq!(g.world.chest(dispenser).unwrap().slots[0], None);
+        assert_eq!(g.entities.items.len(), dropped);
+        g.world.set_block(dispenser - IVec3::Z, Block::AIR);
+        g.world.tick_redstone();
+    }
+    assert_eq!(g.entities.items[0].stack, shield);
+    g.reload();
+    let hand = |bits| {
+        let stand = g.entities.decor.iter().find(|d| d.settings().disabled_slots == bits).unwrap();
+        stand.settings().hands[1]
+    };
+    assert_eq!(hand(1 << 5), None);
+    assert_eq!(hand(1 << (5 + 16)), Some(shield));
+}
+
+#[test]
 fn mannequin_pose_and_equipment_affect_the_hit_box_and_survive_real_hits() {
     let mut g = Game::new();
     g.ok("summon mannequin ~ ~ ~ {pose:'crouching',main_hand:'left',immovable:1b,description:'A, B; C',Rotation:[45f,-10f],hidden_layers:['jacket','hat'],Health:3f,equipment:{offhand:{id:'minecraft:bread'}}}");
@@ -925,12 +1006,17 @@ fn mannequin_pose_and_equipment_affect_the_hit_box_and_survive_real_hits() {
     for _ in 0..2 {
         let (_, hit) = g.entities.hurt_decor(high, DVec3::NEG_Z, 4., false).unwrap();
         assert_eq!(hit, Effect::HurtMannequin);
+        // Like any LivingEntity, a mannequin refuses an equal hit for ten ticks.
+        assert_eq!(g.entities.hurt_decor(high, DVec3::NEG_Z, 4., false).unwrap().1, Effect::Refused);
+        for _ in 0..10 {
+            g.tick();
+        }
     }
     g.check("mannequin", "Health", "1.0f");
     let (_, hit) = g.entities.hurt_decor(high, DVec3::NEG_Z, 4., false).unwrap();
     assert_eq!(hit, Effect::Broken(DecorKind::Mannequin));
     assert!(g.entities.decor.is_empty());
-    assert!(g.entities.items.iter().all(|i| i.stack.item != Item::ARMOR_STAND));
+    assert!(g.entities.items.is_empty(), "LivingEntity.dropEquipment is empty for a mannequin");
 }
 
 #[test]
@@ -1113,6 +1199,51 @@ fn ominous_projectiles_use_their_item_configuration_at_the_spawner() {
     assert!(g.entities.arrows[0].velocity().y < -18.);
     g.check("firework_rocket", "ShotAtAngle", "1b");
     g.check("egg", "Item.id", "\"minecraft:blue_egg\"");
+}
+
+#[test]
+fn tnt_cart_damage_keeps_the_first_cause_through_rehits_and_an_edited_fuse() {
+    use voxelcraft::entity::trident::Owner;
+    use voxelcraft::simulation::damage::Cause;
+
+    let mut g = Game::new();
+    g.ok("summon skeleton 14 150 14 {NoAI:1b}");
+    g.entities.ensure_mob_ids();
+    let player = Some(Owner::Player(PlayerId::HOST));
+    for (source, by) in [
+        ("in_fire by @e[type=skeleton,limit=1] from @s", player),
+        ("explosion by @s from @e[type=skeleton,limit=1]", Some(Owner::Mob(g.entities.mobs[0].uid))),
+        ("in_fire", None),
+    ] {
+        g.ok("summon tnt_minecart 10.5 150 8.5 {NoGravity:1b}");
+        g.ok(&format!("damage @e[type=tnt_minecart,limit=1] 1 {source}"));
+        let fuse = g.entities.minecarts[0].fuse.unwrap();
+        g.ok("damage @e[type=tnt_minecart,limit=1] 1 explosion by @s");
+        assert_eq!(g.entities.minecarts[0].fuse, Some(fuse));
+        // MinecartTNT.primeFuse checks ignitionSource independently of the
+        // fuse. Re-priming the same live entity cannot change the source.
+        g.ok("data merge entity @e[type=tnt_minecart,limit=1] {fuse:-1}");
+        assert_eq!(g.entities.minecarts[0].fuse, None);
+        g.ok("damage @e[type=tnt_minecart,limit=1] 1 explosion by @s");
+        assert!(g.entities.minecarts[0].fuse.is_some());
+        g.ok("data merge entity @e[type=tnt_minecart,limit=1] {fuse:0,explosion_power:2f}");
+        g.entities.tick_minecarts(&mut g.world, &[]);
+        let (cause, credit) = g
+            .tick()
+            .into_iter()
+            .find_map(|event| match event {
+                EntityEvent::CartExplosion { cause, credit_player, power: 2., .. } => Some((cause, credit_player)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!((cause.by, credit), (by, by == player));
+        assert!(cause.tnt);
+        match by {
+            Some(Owner::Player(_)) => assert_eq!(cause.text, Cause::PLAYER_EXPLOSION.text),
+            Some(Owner::Mob(_)) => assert_eq!(cause.text, "was blown up by a skeleton"),
+            None => assert_eq!(cause, Cause::TNT),
+        }
+    }
 }
 
 #[test]

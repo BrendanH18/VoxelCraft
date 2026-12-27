@@ -119,6 +119,29 @@ fn custom_layers_are_laid_up_to_the_height_of_the_world() {
     check_layers("no layers", none);
 }
 
+/// 26.4 added brittle ice to both heightmap tags. A pre-1.15 world
+/// places that layer after decoration and keeps its earlier ground level.
+#[test]
+fn generation_13_counts_brittle_ice_before_flat_decoration_and_keeps_thin_snow_late() {
+    use crate::world::ice_blocks::BRITTLE_ICE;
+    use crate::world::world_type::Layer;
+    let settings = bare(FlatSettings {
+        layers: vec![Layer::new(1, Block::STONE), Layer::new(1, BRITTLE_ICE), Layer::new(1, ob::SNOW_LAYER)],
+        ..Default::default()
+    });
+    let options = Arc::new(WorldOptions::new(WorldKind::Flat(settings)));
+    for (generation, height) in [(Generation::V12, -64), (Generation::V13, -63)] {
+        let g = Generator::with_options(SEED, Dimension::Overworld, generation, options.clone());
+        assert_eq!(g.column(0, 0).height, height);
+        let flat = g.flat.as_ref().unwrap();
+        assert_eq!(flat.surface, height);
+        assert_eq!(flat.late.last(), Some(&(-62, ob::SNOW_LAYER)));
+        let blocks = g.generate(IVec3::new(0, -2, 0));
+        assert_eq!(blocks.get(0, 1, 0), BRITTLE_ICE);
+        assert_eq!(blocks.get(0, 2, 0), ob::SNOW_LAYER);
+    }
+}
+
 /// The layers `MOTION_BLOCKING` doesn't see lie over what features and
 /// structures left, and only in the air (`FillLayerFeature`): the snow of
 /// Snowy Kingdom goes round a village's houses, and doesn't turn the grass
@@ -516,7 +539,7 @@ fn every_biomes_features_grow_on_flat_land() {
         let land = Land { g: &g, chunks: Default::default() };
         for (p, b) in grown {
             let below = land.block(p - IVec3::Y).unwrap();
-            if !b.is_opaque() && !features::stays(b, below) {
+            if !b.is_opaque() && !features::stays(g.generation, b, below) {
                 floating.entry((biome.name(), b.name(), below.name())).or_insert(p);
             }
             if let Some((kind, upper)) = ob::generated_double_of(b) {

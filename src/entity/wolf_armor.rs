@@ -14,7 +14,6 @@ pub use crate::inventory::components::DYED;
 pub struct State {
     pub armor: Option<Stack>,
     fall_distance: f64,
-    pub(super) pending_fall: f32,
     /// R16b: the last hit was absorbed (`getHurtSound`'s
     /// `item.wolf_armor.damage`), and the crack or break it made.
     pub(super) absorbed: bool,
@@ -135,24 +134,7 @@ impl Mob {
         }
         if landed {
             let distance = std::mem::take(&mut s.fall_distance);
-            self.note_landing(below, distance);
-            let Some(s) = &mut self.wolf_armor else { return };
-            // v1.0 gap Track 1: `Block.fallOn` and `calculateFallDamage` as
-            // for every other mob (hay, slime, a dripstone tip).
-            if distance > 0.0
-                && let Some(landing) = super::mob::hazards::landing(below)
-            {
-                let damage = super::mob::hazards::fall_damage(
-                    MobKind::Wolf,
-                    landing.fallen(distance),
-                    landing.modifier,
-                    self.effects.jump_boost(),
-                );
-                if damage > 0.0 {
-                    s.pending_fall += damage;
-                    self.pending_fall_cause = landing.cause;
-                }
-            }
+            self.land_after_fall(below, distance);
         }
     }
 }

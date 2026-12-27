@@ -416,7 +416,7 @@ impl super::Entities {
         self.orbs.retain_mut(|orb| !hit(orb.aabb()) || orb.hurt(LIGHTNING_DAMAGE));
         let carts: Vec<u32> = self.minecarts.iter().filter(|c| hit(c.aabb())).map(|c| c.id).collect();
         for id in carts {
-            self.shoot_cart(id, LIGHTNING_DAMAGE, false, false, false, DVec3::ZERO);
+            self.shoot_cart(id, LIGHTNING_DAMAGE, crate::simulation::damage::Cause::LIGHTNING, None);
         }
         let crystals: Vec<u32> = self.crystals.touching(low, high).map(|c| c.id).collect();
         for id in crystals {

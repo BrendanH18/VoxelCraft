@@ -1296,14 +1296,12 @@ pub(super) fn dress_baby_standoff(m: &Mob, p: &mut Parts, head: Part) {
 /// x, a scale of 1.07, `translate(0, 0.13, -0.34)` and a half turn about x,
 /// with the item's `ground` display transform
 /// (`HoldingEntityRenderState` resolves it with `ItemDisplayContext.GROUND`).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn crossed_arms_item(
     out: &mut EntityMesh,
+    m: &Mob,
     stack: crate::inventory::Stack,
     arms: &Part,
-    origin: Vec3,
-    body: Quat,
-    scale: f32,
+    (origin, body, scale): (Vec3, Quat, f32),
     light: ([u8; 4], u8),
 ) {
     use glam::Mat4;
@@ -1319,22 +1317,27 @@ pub(super) fn crossed_arms_item(
         * Mat4::from_scale(Vec3::splat(1.07))
         * Mat4::from_translation(Vec3::new(0.0, 0.13, -0.34))
         * Mat4::from_rotation_x(PI);
-    ground_item(out, stack, hand, light);
+    ground_item(out, m, stack, hand, light);
 }
 
-/// `HoldingEntityRenderState`: a stack's ground model, held by a villager
-/// or a witch in the frame `hand`.
+/// Java 26.4.1 `HoldingEntityRenderState` resolves the ground model for
+/// the living holder. Both the transform and the later item pass need it.
 pub(super) fn ground_item(
     out: &mut EntityMesh,
+    m: &Mob,
     stack: crate::inventory::Stack,
     hand: glam::Mat4,
     light: ([u8; 4], u8),
 ) {
-    let view = crate::resource_pack::models::View::new(
-        crate::resource_pack::models::DisplayContext::Ground,
-        crate::resource_pack::models::Holder::Living,
-    );
-    let _view = crate::resource_pack::models::enter(view);
+    use crate::resource_pack::models::{DisplayContext, Holder, View, enter};
+    let id = match m.kind {
+        MobKind::WanderingTrader => "wandering_trader",
+        _ => m.kind.name(),
+    };
+    // LivingEntity.getVisualRotationYInDegrees uses the body's heading.
+    let owner = out.display_dial.on_entity(m.pos, m.body_yaw);
+    let view = View::new(DisplayContext::Ground, Holder::Living).of(id).at(owner);
+    let _view = enter(view);
     let display = crate::content::item_display::drawn(&stack);
     let transform = hand * crate::content::item_display::Context::Ground.matrix(&display);
     out.push_held(HeldItemModel {
@@ -1343,7 +1346,7 @@ pub(super) fn ground_item(
         sky_light: f32::from(light.0[0]) / 255.0,
         block_light: f32::from(light.1) / 255.0,
         block: None,
-        icon: None,
+        icon: stack.item.dial_layer(owner.for_stack(&stack)),
         tint: None,
         view,
     });
@@ -1697,6 +1700,49 @@ mod tests {
         assert!((10.1..10.6).contains(&centre.x), "{centre}");
         assert!((0.8..1.3).contains(&centre.y), "{centre}");
         assert!(centre.z.abs() < 0.05, "{centre}");
+    }
+
+    /// Java 26.4.1 HoldingEntityRenderState supplies the living owner even
+    /// with the ground display transform. A pack can switch on its type.
+    #[test]
+    fn crossed_arms_items_identify_their_living_holder() {
+        use crate::entity::equipment::Slot;
+        use crate::inventory::Stack;
+        use crate::item::Item;
+        use crate::resource_pack::models::{DisplayContext, Holder, Shown, bake_all, tests::MemoryPack};
+        use serde_json::json;
+
+        let sprite = |name: &str| json!({"type": "minecraft:model", "model": format!("minecraft:item/{name}")});
+        let pack = MemoryPack::default().with(
+            "minecraft/items/compass.json",
+            json!({"model": {"type": "minecraft:select", "property": "minecraft:context_entity_type",
+                "cases": [
+                    {"when": "minecraft:villager", "model": sprite("apple")},
+                    {"when": "minecraft:wandering_trader", "model": sprite("diamond")},
+                    {"when": "minecraft:witch", "model": sprite("gold_ingot")}
+                ], "fallback": sprite("coal")}}),
+        );
+        let baked = bake_all(&pack);
+        for (kind, id, shown) in [
+            (MobKind::Villager, "villager", Item::APPLE),
+            (MobKind::WanderingTrader, "wandering_trader", Item::DIAMOND),
+            (MobKind::Witch, "witch", Item::GOLD_INGOT),
+        ] {
+            let mut m = Mob::new(kind, DVec3::new(10.0, 64.0, 2.0), 0.5);
+            m.body_yaw = 1.0;
+            m.equipment.set(Slot::MainHand, Some(Stack::new(Item::COMPASS, 1)));
+            let out = mesh(&m);
+            let [item] = out.held_items() else { panic!("{id} should hold one item") };
+            assert_eq!(item.view.context, DisplayContext::Ground);
+            assert_eq!(item.view.holder, Holder::Living);
+            assert_eq!(item.view.entity, Some(id));
+            let owner = item.view.dial.unwrap();
+            assert_eq!((owner.x, owner.z, owner.yaw), (m.pos.x, m.pos.z, m.body_yaw));
+            assert_eq!(item.icon, Item::COMPASS.dial_layer(owner));
+            let model = baked.items.shown(&item.stack, item.view, &Default::default());
+            let Shown::Flat { layer, .. } = model else { panic!("{id}: {model:?}") };
+            assert_eq!(Some(layer), shown.icon_layer(), "{id}");
+        }
     }
 
     /// `HumanoidArmorLayer` with `ZOMBIE_VILLAGER_ARMOR`: the adult wears its

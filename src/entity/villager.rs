@@ -6,6 +6,7 @@ use crate::item::Item;
 use crate::session::events::Trigger;
 use crate::world::block::Block;
 use glam::{DVec3, IVec3};
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 fn hash(mut seed: u64) -> u64 {
     crate::world::noise::splitmix64(&mut seed)
@@ -965,24 +966,33 @@ pub(crate) fn poi_stream_order(
     (pz - (cz - chunk_radius), px - (cx - chunk_radius), p.y.div_euclid(16), spread & (cap as u32 - 1), [p.y, p.z, p.x])
 }
 
+fn poi_section(p: IVec3) -> IVec3 {
+    p.div_euclid(IVec3::splat(16))
+}
+
+/// `PoiSection.getRecords` iterates the whole section's HOME set before
+/// `PoiManager.getInRange` filters by distance. Even beds outside a
+/// villager's search radius affect the hash buckets of beds inside it.
+fn home_pois<W: MobWorld + ?Sized>(world: &W) -> (Vec<IVec3>, FxHashMap<IVec3, usize>) {
+    let mut beds = Vec::new();
+    let mut counts = FxHashMap::default();
+    world.village_pois(&mut |p, b| {
+        if b.is_bed_head() {
+            beds.push(p);
+            *counts.entry(poi_section(p)).or_default() += 1;
+        }
+    });
+    (beds, counts)
+}
+
 /// R13b: the HOME POIs (bed heads) within `radius` blocks of `center`
 /// (`distSqr`) in Java's `PoiManager.getInRange` stream order.
 pub(crate) fn homes_in_range<W: MobWorld + ?Sized>(world: &W, center: IVec3, radius: i32) -> Vec<IVec3> {
-    let mut all: Vec<IVec3> = Vec::new();
-    world.village_pois(&mut |p, b| {
-        if b.is_bed_head() {
-            all.push(p);
-        }
-    });
-    let section = |p: IVec3| p.div_euclid(IVec3::splat(16));
-    let mut found: Vec<_> = all
-        .iter()
-        .copied()
+    let (beds, counts) = home_pois(world);
+    let mut found: Vec<_> = beds
+        .into_iter()
         .filter(|&p| block_dist_sqr(p, center) <= i64::from(radius) * i64::from(radius))
-        .map(|p| {
-            let n = all.iter().filter(|&&q| section(q) == section(p)).count();
-            (poi_stream_order(center, radius, p, n), p)
-        })
+        .map(|p| (poi_stream_order(center, radius, p, counts[&poi_section(p)]), p))
         .collect();
     found.sort_by_key(|&(order, _)| order);
     found.into_iter().map(|(_, p)| p).collect()
@@ -1169,6 +1179,7 @@ impl Entities {
 
     /// R13b: lends the world's random sequences to the entity pass.
     pub(crate) fn lend_sequences(&mut self, world: &mut crate::world::World) {
+        self.set_loot_level(world);
         self.trade_sequences = Some((std::mem::take(&mut world.loot_sequences), world.generator.seed));
     }
 
@@ -1304,16 +1315,25 @@ impl Entities {
     }
 
     pub fn target_merchant(&self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> Option<u64> {
-        let m = &self.mobs[self.target_villager(world, eye, dir, reach)?];
+        let (i, _) = self.raycast(eye, dir, world.entity_pick_reach(eye, dir, reach))?;
+        self.merchant_at(i)
+    }
+
+    pub(crate) fn merchant_at(&self, i: usize) -> Option<u64> {
+        let m = &self.mobs[i];
         let v = m.villager.as_ref()?;
-        (m.age >= 0 && !v.sleeping).then_some(v.id)
+        (matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader) && m.age >= 0 && !v.sleeping).then_some(v.id)
     }
 
     /// v1.0 gap Track 7f: `Villager.mobInteract` on a villager child (not
     /// asleep and not trading): it shakes its head (`setUnhappy`) and the
     /// use is spent. Returns whether a child was there.
     pub fn pester_child(&mut self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> bool {
-        let Some(i) = self.target_villager(world, eye, dir, reach) else { return false };
+        let Some((i, _)) = self.raycast(eye, dir, world.entity_pick_reach(eye, dir, reach)) else { return false };
+        self.pester_child_at(i)
+    }
+
+    pub(crate) fn pester_child_at(&mut self, i: usize) -> bool {
         let m = &mut self.mobs[i];
         let Some(v) = m.villager.as_mut().filter(|v| !v.sleeping && !v.trading) else { return false };
         if m.kind != MobKind::Villager || m.age >= 0 {
@@ -1345,24 +1365,6 @@ impl Entities {
         }
     }
 
-    /// The villager or wandering trader the eye's ray reaches first, not
-    /// behind a block.
-    fn target_villager(&self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> Option<usize> {
-        let (i, t) = self.raycast(eye, dir, reach)?;
-        // Use the shared voxel ray to prevent trading through walls.
-        if world.raycast(eye, dir, reach).is_some_and(|h| {
-            let hit = if world.get_block(h.0).is_some_and(|b| b.kind() == crate::world::block::RenderKind::Shaped) {
-                crate::physics::ray_shape(world, h.0, eye, dir).map(|(hit, _)| hit)
-            } else {
-                crate::physics::ray_aabb(eye, dir, h.0.as_dvec3(), h.0.as_dvec3() + 1.0)
-            };
-            hit.is_some_and(|hit| hit < t)
-        }) {
-            return None;
-        }
-        let m = &self.mobs[i];
-        (matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader) && m.villager.is_some()).then_some(i)
-    }
     /// v0.15 Track G: spawns each generation 4 village resident (Java's
     /// villager, cat, iron golem, animal and camel spawn pieces) once, when
     /// its cell ticks. The spawn cell joins `villager_births`, which is
@@ -1481,12 +1483,7 @@ impl Entities {
             }
             return;
         }
-        let mut beds: Vec<IVec3> = Vec::new();
-        world.village_pois(&mut |p, b| {
-            if b.is_bed_head() {
-                beds.push(p);
-            }
-        });
+        let (mut beds, counts) = home_pois(world);
         beds.sort_unstable_by_key(|p| p.to_array());
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
@@ -1527,21 +1524,11 @@ impl Entities {
             let home = v.home;
             // `PoiManager.find(HOME, .., close + 1, ANY)`: the first in the
             // stream, kept only within `close` of its centre.
-            let near: Vec<IVec3> = beds
+            let first = beds
                 .iter()
                 .copied()
                 .filter(|&b| block_dist_sqr(b, cell) <= i64::from((close + 1) * (close + 1)))
-                .collect();
-            let first = near
-                .iter()
-                .copied()
-                .min_by_key(|&b| {
-                    let n = near
-                        .iter()
-                        .filter(|q| q.div_euclid(IVec3::splat(16)) == b.div_euclid(IVec3::splat(16)))
-                        .count();
-                    poi_stream_order(cell, close + 1, b, n)
-                })
+                .min_by_key(|&b| poi_stream_order(cell, close + 1, b, counts[&poi_section(b)]))
                 .filter(|b| (b.as_dvec3() + 0.5).distance_squared(pos) < f64::from(close * close));
             let place = first
                 .or_else(|| {
@@ -1876,6 +1863,26 @@ impl Entities {
         // R13: `clock` marks villager times as game time (older saves: day clock).
         json!({"clock":"game","trader_spawner":[self.trader_spawner.delay,self.trader_spawner.chance],"next":self.next_villager_id,"mobs":mobs,"births":self.villager_births.iter().map(|p|p.to_array()).collect::<Vec<_>>()}).to_string()
     }
+    /// Merchants are checked by merchant id. Golems and trader llamas use
+    /// Java's PersistentEntitySectionManager UUID check. If either UUID is
+    /// missing, only a nonzero uid of the same kind can identify a repeat.
+    /// Older saves can have multiple anonymous mobs in the same place.
+    pub(super) fn accept_village_mob(&self, m: &mut Mob) -> bool {
+        let existing = if m.uid == 0 { None } else { self.mobs.iter().find(|o| o.uid == m.uid) };
+        if m.villager.is_none() {
+            let same_uuid = m.uuid.is_some() && self.mobs.iter().any(|o| o.uuid == m.uuid);
+            let same_uid = existing.is_some_and(|o| o.kind == m.kind && (!m.uuid.is_some() || !o.uuid.is_some()));
+            if same_uuid || same_uid {
+                return false;
+            }
+        }
+        if existing.is_some() {
+            // A different mob owns the local uid. Leave it for ensure_mob_ids.
+            m.uid = 0;
+        }
+        true
+    }
+
     pub fn load_villagers(&mut self, text: &str) {
         let Ok(root) = serde_json::from_str::<Value>(text) else { return };
         self.trader_spawner.delay = root["trader_spawner"][0].as_f64().unwrap_or(1200.0).clamp(0.0, 1200.0) as f32;
@@ -1929,9 +1936,6 @@ impl Entities {
                     return None;
                 }
                 if matches!(kind, MobKind::IronGolem | MobKind::SnowGolem | MobKind::TraderLlama) {
-                    if self.mobs.iter().any(|m| m.kind == kind && m.pos.distance_squared(p) < 0.01) {
-                        return None;
-                    }
                     let mut m = Mob::new(kind, p, yaw);
                     m.attrs = super::zombie::Attrs::load(&a["attributes"]);
                     if kind == MobKind::TraderLlama {
@@ -2073,12 +2077,12 @@ impl Entities {
                 m.riding = a["riding"].as_u64().and_then(|u| u32::try_from(u).ok());
                 m.restore_fall_distance(a["fall_distance"].as_f64().unwrap_or(0.0));
                 m.free_itself_after_loading();
-                // v1.0 Track 3b: the uid it had, unless another mob has it.
-                if let Some(uid) = a["uid"].as_u64().and_then(|u| u32::try_from(u).ok()).filter(|&u| u != 0)
-                    && !self.mobs.iter().any(|o| o.uid == uid)
-                {
-                    m.uid = uid;
-                    self.next_uid = self.next_uid.max(uid.saturating_add(1));
+                m.uid = a["uid"].as_u64().and_then(|u| u32::try_from(u).ok()).unwrap_or(0);
+                if !self.accept_village_mob(&mut m) {
+                    continue;
+                }
+                if m.uid != 0 {
+                    self.next_uid = self.next_uid.max(m.uid.saturating_add(1));
                 }
                 if let Some(v) = m.villager.as_ref() {
                     self.next_villager_id = self.next_villager_id.max(v.id.saturating_add(1));
@@ -2532,6 +2536,26 @@ mod tests {
             assert!(!offer.output.enchants.is_empty());
             assert!(offer.output.enchants.iter().all(|(e, _)| e.fits(Item::CROSSBOW)));
         }
+    }
+
+    #[test]
+    fn distinct_golem_uuids_survive_a_local_uid_collision() {
+        use crate::entity::holder::Uuid;
+
+        let mut e = Entities::new(5);
+        for id in [Uuid(21), Uuid(22)] {
+            e.spawn(MobKind::IronGolem, DVec3::ZERO);
+            let mob = e.mobs.last_mut().unwrap();
+            mob.uuid = id;
+            mob.uid = 7;
+        }
+        let mut restored = Entities::new(5);
+        restored.load_villagers(&e.villagers_to_string());
+        restored.ensure_mob_ids();
+        assert_eq!(restored.mobs.len(), 2);
+        assert_eq!((restored.mobs[0].uuid, restored.mobs[1].uuid), (Uuid(21), Uuid(22)));
+        assert_eq!(restored.mobs[0].uid, 7);
+        assert_ne!(restored.mobs[1].uid, 7);
     }
 
     #[test]

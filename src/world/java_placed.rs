@@ -428,10 +428,20 @@ impl Level for Overlay<'_, '_> {
         if let Some(slot) = self.seen.slot(p) {
             self.seen.cells[slot] = b;
         }
-        if crate::world::precipitation::motion_blocking(b) {
-            let top = self.tops.entry((p.x, p.z)).or_insert((i32::MIN, i32::MIN));
-            top.1 = top.1.max(p.y + 1);
-            if !b.is_leaves() {
+        use crate::world::heightmap::Heightmap;
+        let generation = self.base.g.generation;
+        let blocking = Heightmap::MotionBlocking.generated(generation, b);
+        let ground = Heightmap::MotionBlockingNoLeaves.generated(generation, b);
+        if blocking || ground {
+            // Either map can still be empty. Pale garden placement takes
+            // one below its first free y, so the old i32::MIN sentinel
+            // would wrap to a height above the world.
+            let empty = if generation >= super::Generation::V13 { WORLD_MIN_Y } else { i32::MIN };
+            let top = self.tops.entry((p.x, p.z)).or_insert((empty, empty));
+            if blocking {
+                top.1 = top.1.max(p.y + 1);
+            }
+            if ground {
                 top.0 = top.0.max(p.y + 1);
             }
         }
@@ -1305,6 +1315,26 @@ mod order_tests {
     use crate::world::chunk::ChunkData;
     use crate::world::terrain::{Dimension, Generation};
     use glam::IVec2;
+
+    #[test]
+    fn later_features_count_water_in_leaves_starting_with_generation_13() {
+        let p = IVec3::new(8, 230, 8);
+        for generation in [Generation::V12, Generation::V13] {
+            let g = Generator::with_generation(42, Dimension::Overworld, generation);
+            let mut base = Base::new(&g);
+            let mut view = Overlay::new(&mut base, 0, 0);
+            let ground = view.ground_top(p.x, p.z);
+            assert!(ground < p.y);
+            view.set(p, Block::LEAVES);
+            assert_eq!(view.ground_top(p.x, p.z), ground);
+            assert_eq!(view.heightmap("MOTION_BLOCKING", p.x, p.z), p.y + 1);
+            if generation == Generation::V13 {
+                assert_eq!(view.tops[&(p.x, p.z)], (WORLD_MIN_Y, p.y + 1));
+            }
+            view.set(p, Block::LEAVES.with_water(true));
+            assert_eq!(view.ground_top(p.x, p.z), if generation == Generation::V12 { ground } else { p.y + 1 });
+        }
+    }
 
     /// In one Java chunk's decoration a feature sees the blocks the ones
     /// before it placed: an oak whose trunk would run into a forest rock an

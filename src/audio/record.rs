@@ -104,9 +104,11 @@ fn start(stack: Arc<Stack>, sound: PackSound, running: &Arc<AtomicUsize>) -> Fee
     let writer = Arc::clone(&ring);
     let spawned = std::thread::Builder::new().name("record".into()).spawn(move || {
         let _place = place;
+        // The mixer owns the complete instance × entry gain for both
+        // jukeboxes and streamed events. Decode the file at unity.
         let opened = file_bytes(&stack, &sound)
             .ok_or_else(|| "missing".to_string())
-            .and_then(|bytes| Track::open(bytes, sound.stream, RATE as u32, sound.volume, sound.pitch));
+            .and_then(|bytes| Track::open(bytes, sound.stream, RATE as u32, 1.0, sound.pitch));
         drop(stack);
         match opened {
             Ok(track) => decode(&writer, track),

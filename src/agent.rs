@@ -3,6 +3,7 @@
 
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 use crate::crafting;
 use crate::entity::Entities;
@@ -36,7 +37,7 @@ pub enum Event {
     /// v1.0 gap Track 2h: `LivingEntity.spawnItemParticles` while eating
     /// `Item` (5 a chew, 16 on finishing; drinks have none).
     EatParticles(Item, u32),
-    /// Drew, loaded, fired or shot a bow or crossbow.
+    /// A bow, crossbow, spear or trident action.
     Shot(crate::session::ranged::Shot),
     /// Absorbed an experience orb; with the level-up chime volume when it
     /// reached a multiple of five levels.
@@ -73,6 +74,9 @@ pub use command::{
 
 pub struct Agent {
     pub session: crate::session::PlayerSession,
+    /// Set by the host alongside the profile UUID. Only a standalone
+    /// agent without a profile uses the default name.
+    profile_name: Cow<'static, str>,
     /// The player's crafting inputs must be reachable even when a LAN
     /// connection is being polled or has already gone away.
     pub grid: crate::crafting::Grid,
@@ -97,7 +101,7 @@ pub struct Agent {
     /// Holding "use" eats held food; `bite` counts the ticks chewed.
     eating: bool,
     bite: u32,
-    /// Holding "use" with a bow or crossbow until `remaining` ticks run out.
+    /// Holding "use" to draw or charge a weapon until `remaining` ticks run out.
     drawing: bool,
     cooldown: f64,
     /// The world's `keepInventory` rule, refreshed every tick so deaths
@@ -128,6 +132,7 @@ impl Agent {
     pub fn new(pos: DVec3) -> Self {
         Self {
             session: crate::session::PlayerSession::new(crate::entity::PlayerId::default(), pos),
+            profile_name: Cow::Borrowed("Player"),
             grid: crate::crafting::Grid::new(2),
             previous_pos: pos,
             creative: false,
@@ -149,6 +154,13 @@ impl Agent {
             immunity: Default::default(),
             limited_crafting: false,
         }
+    }
+
+    /// Bind a new or restored agent to the profile accepted by the host.
+    /// A book edit packet never supplies its own author.
+    pub fn bind_profile(&mut self, name: &str) {
+        self.session.profile_uuid = crate::waypoints::player_uuid(name);
+        self.profile_name = Cow::Owned(name.to_owned());
     }
 
     pub fn target(&self, world: &World) -> Option<(IVec3, IVec3)> {
@@ -407,10 +419,10 @@ impl Agent {
                 self.session.cancel_brushing();
             }
             Command::Block(duration) => {
-                if self.session.shield_cooldown() > 0 {
-                    return Err("the shield is disabled".into());
-                }
-                if !self.session.start_blocking(self.selected) {
+                if !self.session.start_blocking(self.selected, world) {
+                    if self.session.shield_cooldown() > 0 {
+                        return Err("the shield is disabled".into());
+                    }
                     return Err("hold a shield in either hand".into());
                 }
                 self.input = MoveInput::default();
@@ -422,11 +434,11 @@ impl Agent {
             Command::Eat => {
                 let duration = if self.session.start_brushing(self.selected, world) {
                     200
-                } else if self.session.start_bundle_use(self.selected, entities) {
+                } else if self.session.start_bundle_use(self.selected, world, entities) {
                     // v1.0 gap track 6: holding use empties a bundle.
                     crate::session::bundles::USE_TICKS
                 } else {
-                    self.session.consumption_duration_either(self.selected)?
+                    self.session.consumption_duration_either(self.selected, world)?
                 };
                 self.input = MoveInput::default();
                 self.remaining = duration;
@@ -472,10 +484,11 @@ impl Agent {
                 self.session.player.pitch = pitch.to_radians();
             }
             Command::Select(slot) => {
-                // Java keeps progress while the held stack is the same item and components.
+                if self.selected != slot && !self.session.consuming_offhand() {
+                    self.bite = 0;
+                    self.session.cancel_consumption();
+                }
                 self.selected = slot;
-                self.bite = 0;
-                self.session.cancel_consumption();
                 self.drawing = false;
                 self.session.cancel_draw();
             }
@@ -697,7 +710,7 @@ impl Agent {
                         return Err("nothing to attack within reach".into());
                     }
                     // Java's `causeExtraKnockback` stops the sprint until it is asked for again.
-                    crate::session::combat::Outcome::Hit { sprint_cancelled: true, .. } => self.stop_sprint(),
+                    _ if outcome.sprint_cancelled() => self.stop_sprint(),
                     _ => {}
                 }
             }
@@ -712,7 +725,7 @@ impl Agent {
             Command::Chest(take, slot) => {
                 let eye = self.session.player.eye();
                 let dir = self.session.player.forward().as_dvec3();
-                let reach = crate::entity::minecart::interaction_reach(world, eye, dir, self.session.entity_reach());
+                let reach = self.session.crosshair_with(world, self.selected).entity_reach;
                 let vehicle = self
                     .player
                     .vehicle
@@ -841,7 +854,7 @@ impl Agent {
             Command::Book { pages, title, offhand } => {
                 let slot = if offhand { crate::session::books::OFFHAND_SLOT } else { self.selected };
                 match title {
-                    Some(title) => self.session.sign_book(slot, &pages, &title, "Player")?,
+                    Some(title) => self.session.sign_book(slot, &pages, &title, &self.profile_name)?,
                     None => self.session.edit_book(slot, &pages)?,
                 }
             }
@@ -1051,7 +1064,7 @@ impl Agent {
             let used = inventory.get(slot)?;
             grid.cells[i] = Some(Stack { count: 1, ..used });
             inventory.take_one(slot);
-            if let Some(rest) = used.item.remainder() {
+            if let Some(rest) = used.item.crafting_remainder() {
                 remainders.push(Stack::new(rest, 1));
             }
         }
@@ -1215,14 +1228,15 @@ impl Agent {
         self.tick_rules(world, entities, difficulty, &crate::rules::GameRules::default());
     }
 
-    /// [`Agent::tick_difficulty`] with natural regeneration toggled.
+    /// [`Agent::tick_difficulty`] with natural regeneration toggled. Returns
+    /// whether a weapon push also needs to clear a controller's sprint latch.
     pub fn tick_rules(
         &mut self,
         world: &mut World,
         entities: &mut Entities,
         difficulty: crate::simulation::difficulty::Difficulty,
         rules: &crate::rules::GameRules,
-    ) {
+    ) -> bool {
         self.session.settle_wake(world);
         self.session.tick_lodestones(world);
         self.session.tick_recipe_book(world);
@@ -1241,7 +1255,7 @@ impl Agent {
         // pickups and timed commands must also wait for local terrain.
         let feet = self.session.player.pos.floor().as_ivec3();
         if !world.is_loaded(feet) || !world.is_loaded(feet - IVec3::Y) {
-            return;
+            return false;
         }
         // Every agent (CLI, controller and LAN hands) charges here once per tick.
         self.session.tick_attack_strength(self.selected);
@@ -1251,9 +1265,9 @@ impl Agent {
         if let Some(from) = self.session.finish_teleport(world, entities) {
             self.emit(Event::ChorusTeleport(from));
         }
-        if let Some(shot) = self.session.tick_weapons(entities) {
-            self.emit(Event::Shot(shot));
-        }
+        // Riptide can stop a sprint requested for the movement just below.
+        let spin = self.session.tick_weapons(entities);
+        let mut sprint_cancelled = self.weapon_tick(spin);
         // Java keeps the hook while a rod is in either hand.
         let holding_rod = [self.session.inventory.get(self.selected), self.session.inventory.offhand]
             .iter()
@@ -1272,7 +1286,7 @@ impl Agent {
             }
             self.remaining = 0;
             self.session.sleeping = None;
-            return;
+            return sprint_cancelled;
         }
         // v1.14 Track 9: nothing held moves who sees through another.
         let mut input = if self.session.camera.is_some() { MoveInput::default() } else { self.movement_input() };
@@ -1405,8 +1419,12 @@ impl Agent {
             (hurts.burn, Cause::ON_FIRE),
             (hurts.starve, Cause::STARVE),
         ] {
-            if damage > 0.0 && self.hurt(damage, cause, DVec3::ZERO, entities) > 0.0 {
-                self.session.sleeping = None;
+            if damage > 0.0 {
+                let hits = self.session.vitals.hits_landed();
+                self.hurt(damage, cause, DVec3::ZERO, entities);
+                if cause == Cause::LAVA {
+                    self.session.lava_burn_sound(hits, entities);
+                }
             }
         }
         // v0.15 Track D: silverfish from hits taken under Infested, and
@@ -1420,7 +1438,7 @@ impl Agent {
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
             self.remaining = 0;
-            return;
+            return sprint_cancelled;
         }
         if self.remaining == 0 && self.mining {
             self.session.cancel_mining();
@@ -1450,27 +1468,13 @@ impl Agent {
             }
             _ => {}
         }
-        self.draw(world, entities);
-        self.session.tick_blocking_unless_ticked(self.selected, self.eating && self.remaining > 0);
-        self.session.tick_tooting(self.selected, self.eating && self.remaining > 0);
-        if self.session.bundle_in_use() {
-            let using = self.eating && self.remaining > 0;
-            if let Some(out) = self.session.tick_bundle_use(self.selected, using, entities) {
-                self.swings += 1;
-                self.emit(Event::BundleThrown(out));
-            }
-        } else if self.session.brushing() && self.eating && self.remaining > 0 {
-            if let Some(stroke) = self.session.tick_brushing(self.selected, true, world) {
-                self.emit(Event::Brushed(stroke));
-            }
-        } else {
-            self.chew(world, entities);
-        }
+        sprint_cancelled |= self.draw(world, entities);
+        self.tick_held_use(world, entities);
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
             self.session.cancel_consumption();
             self.remaining = 0;
-            return;
+            return sprint_cancelled;
         }
         self.remaining = self.remaining.saturating_sub(1);
         if self.eating && self.remaining == 0 {
@@ -1498,6 +1502,7 @@ impl Agent {
         ) {
             self.emit(Event::Xp(chime));
         }
+        sprint_cancelled
     }
 
     /// Arrives where this agent's ender pearl landed, taking the landing's
@@ -1511,7 +1516,7 @@ impl Agent {
         self.previous_pos = pos;
         self.session.player.vel = DVec3::ZERO;
         self.session.vitals.reset_fall_at(pos.y);
-        self.damage(crate::entity::pearl::DAMAGE, Cause::ENDER_PEARL);
+        self.damage(crate::entity::pearl::DAMAGE, Cause::ENDER_PEARL, entities);
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
             self.remaining = 0;
@@ -1544,21 +1549,38 @@ impl Agent {
         self.emit(Event::Xp(chime));
     }
 
-    /// Advance the shared consumption clock; item-specific duration comes from
-    /// the reference content definition. Switching slots restarts the bite.
-    fn chew(&mut self, world: &World, entities: &mut Entities) {
-        // Controller/LAN hands drive their session's consumption through the desktop
-        // adapter; an idle CLI input must not cancel that other adapter's current tick.
-        if !self.eating || self.remaining == 0 {
-            self.bite = 0;
+    /// Advance held use once. Idle CLI input must not lower a controller
+    /// player's horn or stop their bundle after the device hands tick.
+    fn tick_held_use(&mut self, world: &mut World, entities: &mut Entities) {
+        self.bite = 0;
+        let held = self.eating && self.remaining > 0;
+        if !self.session.tick_blocking_unless_ticked(self.selected, held) {
             return;
         }
-        let result = self.session.tick_consumption_either(self.selected, true, entities);
+        self.session.tick_tooting(self.selected, held);
+        if self.session.bundle_in_use() {
+            if let Some(out) = self.session.tick_bundle_use(self.selected, held, entities) {
+                self.swings += 1;
+                self.emit(Event::BundleThrown(out));
+            }
+        } else if held && self.session.brushing() {
+            if let Some(stroke) = self.session.tick_brushing(self.selected, true, world) {
+                self.emit(Event::Brushed(stroke));
+            }
+        } else if held && (self.session.consuming() || !self.session.has_active_use()) {
+            // `Block` also holds use. Its shield keeps the click even if
+            // the other hand's food becomes available during the command.
+            self.chew(world, entities);
+        }
+    }
+
+    /// Advance the shared consumption clock for the hand that started the bite.
+    fn chew(&mut self, world: &World, entities: &mut Entities) {
+        let result = self.session.tick_consumption_either(self.selected, true, world, entities);
         let Ok(step) = result else {
-            self.bite = 0;
             self.session.cancel_consumption();
             // Held use with nothing to eat raises a shield, as a right-click does.
-            self.session.start_blocking(self.selected);
+            self.session.start_blocking(self.selected, world);
             return;
         };
         self.bite = (f64::from(step.progress) * EAT_TICKS as f64) as u32;
@@ -1582,27 +1604,36 @@ impl Agent {
             if let Some(from) = self.session.finish_teleport(world, entities) {
                 self.emit(Event::ChorusTeleport(from));
             }
-            self.damage(consumed.magic_damage, Cause::MAGIC);
+            self.damage(consumed.magic_damage, Cause::MAGIC, entities);
             if self.remaining <= 1 {
                 self.eating = false;
             }
         }
     }
 
-    /// One tick of holding use with a bow or crossbow: a crossbow loads when
-    /// its charge completes; a bow shoots when the requested ticks have passed.
-    fn draw(&mut self, world: &World, entities: &mut Entities) {
+    /// Apply a spin or charge contact even if the sound queue is full.
+    fn weapon_tick(&mut self, shot: Option<crate::session::ranged::Shot>) -> bool {
+        let Some(shot) = shot else { return false };
+        if shot.sprint_cancelled {
+            self.stop_sprint();
+        }
+        self.emit(Event::Shot(shot));
+        shot.sprint_cancelled
+    }
+
+    /// One tick of holding use, including a spear's contacts. A bow or
+    /// trident releases when the requested ticks have passed.
+    fn draw(&mut self, world: &World, entities: &mut Entities) -> bool {
         if !self.drawing {
-            return;
+            return false;
         }
         if self.remaining == 0 || self.session.vitals.is_dead() {
             self.drawing = false;
             self.session.cancel_draw();
-            return;
+            return false;
         }
-        if let Some(shot) = self.session.tick_draw(self.selected, true, world, entities) {
-            self.emit(Event::Shot(shot));
-        }
+        let shot = self.session.tick_draw(self.selected, true, world, entities);
+        let sprint_cancelled = self.weapon_tick(shot);
         if !self.session.drawing() {
             // Loaded, or the draw ended (the slot changed, the arrows ran out).
             self.drawing = false;
@@ -1613,6 +1644,7 @@ impl Agent {
                 self.swings += 1;
             }
         }
+        sprint_cancelled
     }
 
     fn emit(&mut self, event: Event) {
@@ -1690,15 +1722,15 @@ impl Agent {
     }
 
     /// Damage through protection enchantments (armor points aside).
-    fn damage(&mut self, amount: f32, cause: impl Into<Cause>) -> f32 {
-        self.damage_through(amount, cause.into(), false).1
+    fn damage(&mut self, amount: f32, cause: impl Into<Cause>, entities: &mut Entities) -> f32 {
+        self.damage_through(amount, cause.into(), false, entities).1
     }
 
     /// [`Agent::damage`], through armor points too when `armored`: the hurt
     /// cooldown sees `amount` before armor and enchantments, as Java's
     /// `hurtServer` does (v1.0 gap Track 8d). Returns what armor wears by
     /// and the damage taken.
-    fn damage_through(&mut self, amount: f32, cause: Cause, armored: bool) -> (f32, f32) {
+    fn damage_through(&mut self, amount: f32, cause: Cause, armored: bool, entities: &mut Entities) -> (f32, f32) {
         if self.immunity.blocks(cause) {
             return (0.0, 0.0);
         }
@@ -1717,6 +1749,9 @@ impl Agent {
             };
             crate::enchant::protect(a, &inv.armor, cause)
         });
+        if landed > 0.0 {
+            self.session.hurt_sound(cause, entities);
+        }
         if taken > 0.0 && self.session.vitals.is_dead() {
             self.session.totem_saves(self.selected);
         }
@@ -1727,10 +1762,11 @@ impl Agent {
         (if worn { landed } else { 0.0 }, taken)
     }
 
-    /// Damage from a mob, arrow, explosion or the world, through armor
+    /// Damage from a mob, arrow or the world, through armor
     /// unless its type is `#bypasses_armor`. Knockback only lands
     /// with damage (hurt immunity also stops repeated shoves), and a survival
-    /// agent killed this way drops everything. Returns the damage taken.
+    /// agent killed this way drops everything. Blasts use [`Self::hurt_blast`].
+    /// Returns the damage taken.
     pub fn hurt(&mut self, amount: f32, cause: impl Into<Cause>, knockback: DVec3, entities: &mut Entities) -> f32 {
         let cause = cause.into();
         let mut amount = amount;
@@ -1745,6 +1781,30 @@ impl Agent {
         self.hurt_through(amount, cause, true, knockback, None, entities)
     }
 
+    /// A blast checks the shield against its center even when there's no push.
+    /// [`PlayerSession::blast`](crate::session::PlayerSession::blast) already
+    /// applied explosion knockback resistance. Its push lands once, even
+    /// through a full block or the hurt cooldown.
+    pub fn hurt_blast(
+        &mut self,
+        amount: f32,
+        cause: Cause,
+        source: &'static str,
+        center: DVec3,
+        push: DVec3,
+        entities: &mut Entities,
+    ) -> f32 {
+        let toward = center - self.session.player.pos;
+        let left = self.shielded(amount, cause, toward, entities).unwrap_or(amount);
+        let taken = if left > 0.0 { self.hurt_through(left, cause, true, DVec3::ZERO, None, entities) } else { 0.0 };
+        if taken > 0.0 {
+            self.session.player.hurt_from(push);
+        }
+        self.session.player.vel += push;
+        self.session.blown_by(source);
+        taken
+    }
+
     /// A raised shield facing `toward` (horizontally, from this agent to the
     /// attacker) stops the hit. v1.0 second gap round R3: a mob's axe
     /// disables it (`Player.blockUsingItem`), and the shield's block,
@@ -1755,9 +1815,6 @@ impl Agent {
         self.session.expect_hit(cause);
         let hit = self.session.shield_intercept_by(self.selected, amount, toward, disables);
         self.session.shield_sounds(hit, entities);
-        if hit.blocked {
-            self.session.report_blocked(cause);
-        }
         hit.blocked.then_some(hit.left)
     }
 
@@ -1776,9 +1833,23 @@ impl Agent {
         hit: &crate::knockback::Hit,
         entities: &mut Entities,
     ) -> f32 {
+        self.hurt_knocked_from(amount, cause, hit, hit.away(), entities)
+    }
+
+    /// The direction away from the source determines whether a shield
+    /// blocks the hit. A spear has a source even though `#no_knockback`
+    /// skips both the default push and its directional hurt animation.
+    pub fn hurt_knocked_from(
+        &mut self,
+        amount: f32,
+        cause: impl Into<Cause>,
+        hit: &crate::knockback::Hit,
+        away: Option<DVec3>,
+        entities: &mut Entities,
+    ) -> f32 {
         let cause = cause.into();
         let mut amount = amount;
-        if let Some(away) = hit.away()
+        if let Some(away) = away
             && let Some(left) = self.shielded(amount, cause, -away, entities)
         {
             // A hoglin's or zoglin's `blockedByItem` tosses the agent all
@@ -1808,15 +1879,15 @@ impl Agent {
 
     /// Mounted falls bypass armor points, retaining protection and death/drop rules.
     pub fn hurt_fall(&mut self, amount: f32, entities: &mut Entities) {
-        self.damage(amount, Cause::FALL);
+        self.damage(amount, Cause::FALL, entities);
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
         }
     }
 
-    /// A warden's sonic boom (`SonicBoom.tick`): armor and enchantments don't
-    /// reduce it, a shield raised toward the warden at `from` stops it, and it
-    /// pushes by `push` (blocks per tick, before knockback resistance).
+    /// A warden's sonic boom (`SonicBoom.tick`) bypasses armor, enchantments
+    /// and ordinary shields. A custom blocker facing the warden at `from`
+    /// can still stop it. `push` is in blocks per tick before resistance.
     pub fn hurt_sonic_boom(&mut self, damage: f32, push: DVec3, from: DVec3, entities: &mut Entities) -> f32 {
         let left = self.shielded(damage, Cause::SONIC_BOOM, from - self.session.player.pos, entities);
         if left.is_some_and(|left| left <= 0.0) {
@@ -1859,7 +1930,12 @@ impl Agent {
         if self.session.vitals.is_dead() {
             return 0.0;
         }
-        let (wear, taken) = self.damage_through(amount, cause, armored);
+        let (wear, taken) = self.damage_through(amount, cause, armored, entities);
+        // Armor takes the landed amount before Resistance. A rejected
+        // hit or one that bypasses armor already has zero wear.
+        if wear > 0.0 {
+            self.session.inventory.wear_armor_by(wear, cause.kind);
+        }
         if taken <= 0.0 {
             return 0.0;
         }
@@ -1871,12 +1947,6 @@ impl Agent {
             self.session.player.hurt_from(knockback);
             self.session.player.vel +=
                 simulation::survival::knockback_taken(knockback, self.session.knockback_resistance());
-        }
-        // `doHurtEquipment` wears nothing for `#bypasses_armor` damage (no
-        // `hurtArmor` call) or a zero hit.
-        if wear > 0.0 {
-            // Fire spares netherite (`canBeHurtBy`, v1.0 second gap round R3).
-            self.session.inventory.wear_armor_by(wear, cause.kind);
         }
         self.session.sleeping = None;
         // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish).
@@ -2392,13 +2462,73 @@ mod tests {
         assert!(bare.inventory.get(0).is_none());
         assert_eq!(entities.items.iter().map(|i| i.stack.count).sum::<u8>(), 2);
     }
+
+    #[test]
+    fn a_spear_has_a_shield_direction_even_without_a_hurt_push() {
+        use crate::knockback::Hit;
+        use crate::session::stats::Custom;
+        use crate::simulation::damage::DamageType;
+
+        let mut entities = Entities::new(1);
+        let mut a = Agent::new(DVec3::ZERO);
+        a.player.yaw = 0.;
+        a.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+        assert!(a.start_blocking(0, &world()));
+        for _ in 0..crate::session::hands::SHIELD_DELAY {
+            a.tick_blocking(0, true);
+        }
+        let by = Some(crate::entity::trident::Owner::Mob(7));
+        let cause = Cause::new(DamageType::Spear, "was speared by a zombie").by(by);
+        let hit = Hit::default();
+        let motion = DVec3::new(1., 0., -3.);
+        a.player.vel = motion;
+        assert_eq!(a.hurt_knocked_from(6., cause, &hit, Some(DVec3::NEG_X), &mut entities), 0.);
+        assert_eq!(a.stats.get(Custom::DamageBlockedByShield), 60);
+        assert_eq!(a.player.vel, motion);
+        // A stronger hit from behind gets through the block's cooldown.
+        a.player.animation.hurt_direction = 1.5;
+        assert_eq!(a.hurt_knocked_from(6., cause, &hit, Some(DVec3::X), &mut entities), 6.);
+        assert!(!a.vitals.last_hit_fresh());
+        assert_eq!(a.vitals.kill_credit(), by);
+        assert_eq!(a.player.animation.hurt_direction, 1.5);
+        assert_eq!(a.player.vel, motion);
+
+        let mut fresh = Agent::new(DVec3::ZERO);
+        fresh.player.animation.hurt_direction = 1.5;
+        assert_eq!(fresh.hurt_knocked_from(6., cause, &hit, Some(DVec3::X), &mut entities), 6.);
+        assert!(fresh.vitals.last_hit_fresh());
+        assert_eq!(fresh.player.animation.hurt_direction, 0.);
+        assert_eq!(fresh.player.vel, DVec3::ZERO);
+    }
+
+    #[test]
+    fn a_partial_blast_block_precedes_resistance_and_the_push_survives_hurt_immunity() {
+        use crate::session::stats::Custom;
+
+        let mut entities = Entities::new(1);
+        let mut a = Agent::new(DVec3::ZERO);
+        let shield = r#"shield[blocks_attacks={damage_reductions:[{type:"explosion",base:0,factor:0.5}]}]"#;
+        a.inventory.offhand = Some(item_argument::parse(shield).unwrap());
+        assert!(a.start_blocking(0, &world()));
+        a.vitals.apply_effect(Effect::Resistance, 0, 200);
+        let push = DVec3::new(-6.0, 5.0, 0.0);
+        assert_eq!(a.hurt_blast(10.0, Cause::TNT, "tnt", DVec3::X, push, &mut entities), 4.0);
+        assert_eq!(a.stats.get(Custom::DamageBlockedByShield), 50);
+        assert_eq!(a.stats.get(Custom::DamageResisted), 10);
+        assert_eq!(a.inventory.offhand.unwrap().damage, 5);
+        assert_eq!(a.player.vel, push);
+        assert_eq!(a.hurt_blast(10.0, Cause::TNT, "tnt", DVec3::X, push, &mut entities), 0.0);
+        assert_eq!(a.vitals.health, 16.0);
+        assert_eq!(a.player.vel, 2.0 * push);
+    }
+
     #[test]
     fn device_hands_keep_a_raised_shield_up() {
         let mut world = world();
         let mut entities = Entities::new(1);
         let mut a = Agent::new(DVec3::new(0.5, 150.0, 0.5));
         a.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
-        assert!(a.session.start_blocking(0));
+        assert!(a.session.start_blocking(0, &world));
         for _ in 0..crate::session::hands::SHIELD_DELAY + 1 {
             // A controller or LAN adapter: held input, then its shared hands tick the shield.
             a.hold(MoveInput::default(), false, false);
@@ -2411,7 +2541,7 @@ mod tests {
         // agent's own tick raises the shield while use is held and lowers it on release.
         let mut b = Agent::new(DVec3::new(0.5, 150.0, 0.5));
         b.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
-        assert!(b.session.start_blocking(0));
+        assert!(b.session.start_blocking(0, &world));
         for _ in 0..crate::session::hands::SHIELD_DELAY + 1 {
             b.hold(MoveInput::default(), false, true);
             b.tick(&mut world, &mut entities);
@@ -3222,12 +3352,27 @@ mod tests {
         let lone = b.inventory.get(0).unwrap();
         assert_eq!((lone.count, lone.display_name()), (1, "lodestone compass"));
         assert!(b.inventory.slots[1..].iter().all(Option::is_none));
+        // EntityEquipment.tick also checks the off hand, independently of
+        // the selected slot. A target in another level is left alone.
+        let slot = a.inventory.slots.iter().position(|s| *s == Some(locked)).unwrap();
+        a.inventory.swap_offhand(slot);
+        a.tick(&mut world, &mut entities);
+        assert_eq!(a.inventory.offhand, Some(locked));
+        let mut nether = World::new_remote(Arc::new(Generator::for_dimension(1, Dimension::Nether)), 2);
+        nether.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        a.tick_lodestones(&nether);
+        assert_eq!(a.inventory.offhand, Some(locked));
         // `LodestoneTracker.tick`: with the lodestone gone it loses its target.
         world.set_block(pos, Block::AIR);
         b.tick_lodestones(&world);
         let lost = b.inventory.get(0).unwrap();
         assert_eq!(lost.lodestone.map(|l| l.target), Some(None));
         assert_eq!(stack_from_str(&stack_to_string(Some(lost))), Some(Some(lost)));
+        a.tick(&mut world, &mut entities);
+        let off = a.inventory.offhand.unwrap();
+        assert_eq!(off.lodestone, lost.lodestone);
+        assert_eq!(off.display_name(), "Home");
+        assert_eq!(Inventory::deserialize(&a.inventory.serialize()).unwrap().offhand, Some(off));
     }
 
     #[test]

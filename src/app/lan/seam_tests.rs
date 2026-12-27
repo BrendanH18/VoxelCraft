@@ -15,6 +15,8 @@ use voxelcraft::commands::riding::Camera;
 use voxelcraft::content::item_use::UseAnimation;
 use voxelcraft::simulation::damage::Cause;
 
+mod sound_delivery;
+
 const GUEST: &str = "Alex";
 
 /// A host that plays, as on the desktop, and Alex, its guest.
@@ -23,6 +25,189 @@ fn desktop(test: &str) -> (PathBuf, Box<Game>, Box<Game>) {
     host.server = None;
     host.lan.profile = "Host".into();
     (dir, host, guest)
+}
+
+/// ServerLevel forwards a horn to 256 blocks before either client's
+/// resource pack supplies its own file, volume and attenuation distance.
+#[test]
+fn a_guest_resolves_a_distant_horn_with_its_own_pack() {
+    use crate::audio::{SoundSource, named_tests::Pack};
+    let (dir, mut host, mut guest) = desktop("horn-pack");
+    above(&mut host, &mut [&mut guest]);
+    send(&mut host, &mut guest);
+    let listener = host.agents.players[GUEST].agent.session.player.pos;
+    let host_pack = Pack::with_java(
+        "horn-host",
+        r#"{
+        "item.goat_horn.sound.0": {"replace":true, "sounds":[{"name":"mypack:hiss", "volume":0.125}]}
+    }"#,
+    );
+    let guest_pack = Pack::with_java(
+        "horn-guest",
+        r#"{
+        "item.goat_horn.sound.0": {"replace":true, "sounds":[{"name":"mypack:hiss", "attenuation_distance":24}]}
+    }"#,
+    );
+    let local = Ear::new(&mut host.audio, Some(&host_pack));
+    let remote = Ear::new(&mut guest.audio, Some(&guest_pack));
+    for distance in [255., 256.] {
+        crate::app::items::horn_sound(&mut host.audio, 0, listener + DVec3::X * distance);
+    }
+    send(&mut host, &mut guest);
+    let horns = |ear: Ear| ear.heard().into_iter().filter(|h| h.source == SoundSource::Records).collect::<Vec<_>>();
+    let (here, there) = (horns(local), horns(remote));
+    assert_eq!(here.len(), 2, "{here:?}");
+    assert_eq!((here[0].sound, here[0].gain, here[0].range), (None, 2., 32.));
+    assert_eq!(there.len(), 1, "{there:?}");
+    assert_eq!((there[0].sound, there[0].gain, there[0].range), (None, 16., 384.));
+    assert_eq!(there[0].pos, here[0].pos);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The kill screen has its own message. This checks only the system chat
+/// sent by ServerPlayer.die and PlayerList.broadcastSystemToTeam.
+#[test]
+fn a_team_death_message_goes_to_the_other_teammates() {
+    let (dir, mut host, mut alex) = desktop("team-death");
+    let mut bo = join(&dir, &mut host, "Bo");
+    for command in ["team add red", "team join red Host", "team join red Alex"] {
+        host.run_console_command(command);
+    }
+    for (rule, victim, recipients) in [
+        ("hideForOtherTeams", GUEST, [true, false, false]),
+        ("hideForOtherTeams", "Host", [false, true, false]),
+        ("hideForOwnTeam", GUEST, [false, false, true]),
+        ("never", GUEST, [false; 3]),
+        ("always", GUEST, [true; 3]),
+    ] {
+        host.run_console_command(&format!("team modify red deathMessageVisibility {rule}"));
+        let marker = format!("fell-{victim}-{rule}");
+        host.announce_death(victim, &format!("{victim} {marker}"));
+        settle(&mut host, &mut alex);
+        pump(&mut host, &mut bo, |g| g.lan.ready && g.day_time == alex.day_time);
+        let received = [&host, &alex, &bo].map(|g| g.console.lines.iter().any(|line| line.as_str().contains(&marker)));
+        assert_eq!(received, recipients, "{marker}");
+    }
+    drop((host, alex, bo));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_elder_guardian_curses_each_affected_view_once() {
+    use crate::app::dimension::Arrival;
+    use crate::entity::{flags::Flag, model::CURSE_TICKS};
+    use voxelcraft::event_cues::Cue;
+    use voxelcraft::simulation::difficulty::Difficulty;
+    use voxelcraft::simulation::effects::Effect::MiningFatigue;
+
+    let (dir, mut host, mut guest) = desktop("elder-guardian");
+    let mut bo = join(&dir, &mut host, "Bo");
+    host.world.load_test_column(glam::IVec2::ZERO, 63);
+    let at = DVec3::new(8.5, 64., 8.5);
+    host.world.set_simulation_players([at]);
+    host.difficulty = Difficulty::Normal;
+    host.session.player.pos = at;
+    host.virtual_pad("play");
+    for (name, offset) in [(GUEST, 2.), ("Player2", 4.), ("Bo", 6.)] {
+        let agent = &mut host.agents.players.get_mut(name).unwrap().agent;
+        agent.set_mode(GameMode::Survival);
+        agent.session.player.pos = at + DVec3::X * offset;
+    }
+    host.session.set_mode(GameMode::Survival);
+    host.session.vitals.apply_effect(MiningFatigue, 2, 1200);
+    let other = &mut host.agents.players.get_mut("Bo").unwrap().agent.session;
+    other.vitals.apply_effect(MiningFatigue, 3, voxelcraft::simulation::effects::INFINITE);
+    host.sync_listeners();
+    send(&mut host, &mut guest);
+    pump(&mut host, &mut bo, |g| g.lan.ready && g.day_time == guest.day_time);
+    let local = Ear::new(&mut host.audio, None);
+    let remote = Ear::new(&mut guest.audio, None);
+    let bystander = Ear::new(&mut bo.audio, None);
+    let curses = |ear: &Ear| {
+        ear.heard()
+            .into_iter()
+            .filter(|s| s.sound == Some(Sound::Event(Cue::ElderGuardianCurse)))
+            .map(|s| s.pos)
+            .collect::<Vec<_>>()
+    };
+    host.mobs.entities.spawn(MobKind::ElderGuardian, at + DVec3::Z * 4.);
+    host.mobs.entities.ensure_mob_ids();
+    let pulse = |host: &mut Game| {
+        let m = host.mobs.entities.mobs.iter_mut().find(|m| m.kind == MobKind::ElderGuardian).unwrap();
+        // Guardian goals run before the walk animation advances tick_count.
+        m.tick_count = 1200 - m.uid % 1200;
+        m.persistent = true;
+        host.update_mobs(0.05);
+        let m = host.mobs.entities.mobs.iter().find(|m| m.kind == MobKind::ElderGuardian).unwrap();
+        assert_eq!((m.tick_count + m.uid) % 1200, 1);
+    };
+    pulse(&mut host);
+    send(&mut host, &mut guest);
+    pump(&mut host, &mut bo, |g| g.day_time == guest.day_time);
+    let seat = &host.agents.players["Player2"].agent.session;
+    for s in [seat, &host.agents.players[GUEST].agent.session, &guest.session] {
+        let active = s.vitals.effects.get(MiningFatigue).unwrap_or_else(|| panic!("missing fatigue on {:?}", s.id));
+        assert_eq!((active.amplifier, active.ticks), (2, 6000));
+    }
+    assert_eq!(
+        (curses(&local), curses(&remote), curses(&bystander)),
+        (
+            vec![Some(seat.player.pos.as_vec3().to_array())],
+            vec![Some(guest.session.player.pos.as_vec3().to_array())],
+            vec![]
+        ),
+    );
+    let seat_age = |g: &Game| g.agents.players["Player2"].view.elder_curse_age(g.client_ticks);
+    let age = |g: &Game| g.view.elder_curse_age(g.client_ticks);
+    assert_eq!((age(&host), seat_age(&host), age(&guest), age(&bo)), (None, Some(0), Some(0), None));
+    // Another pulse and snapshot must not restart the image or sound.
+    host.client_ticks += u64::from(CURSE_TICKS - 1);
+    guest.client_ticks += u64::from(CURSE_TICKS - 1);
+    pulse(&mut host);
+    send(&mut host, &mut guest);
+    assert!(curses(&remote).is_empty() && curses(&local).is_empty());
+    assert_eq!(seat_age(&host), Some(CURSE_TICKS - 1));
+    assert_eq!(age(&guest), Some(CURSE_TICKS - 1));
+    host.client_ticks += 1;
+    guest.client_ticks += 1;
+    assert_eq!((seat_age(&host), age(&guest)), (None, None));
+
+    // At 1199 ticks the host becomes eligible. Alex is close enough
+    // to hear a world sound, but this event is for the host alone.
+    host.session.vitals.effects.remove(MiningFatigue);
+    host.session.vitals.apply_effect(MiningFatigue, 2, 1199);
+    pulse(&mut host);
+    send(&mut host, &mut guest);
+    assert_eq!((age(&host), seat_age(&host), age(&guest)), (Some(0), None, None));
+    assert_eq!(curses(&local), [Some(at.as_vec3().to_array())]);
+    assert!(curses(&remote).is_empty());
+
+    // An elder marked Silent still sends the particle to its target.
+    let m = host.mobs.entities.mobs.iter_mut().find(|m| m.kind == MobKind::ElderGuardian).unwrap();
+    m.flags.set(Flag::Silent, true);
+    alex(&mut host).vitals.effects.remove(MiningFatigue);
+    pulse(&mut host);
+    send(&mut host, &mut guest);
+    assert_eq!(age(&guest), Some(0));
+    assert!(curses(&remote).is_empty() && curses(&local).is_empty());
+
+    // A change of level clears the old image and drops an event still
+    // waiting for its first snapshot in the level the guest left.
+    alex(&mut host).vitals.effects.remove(MiningFatigue);
+    pulse(&mut host);
+    let i = host.open_level(Dimension::End);
+    host.levels[i].world.load_test_column(glam::IVec2::ZERO, 63);
+    host.depart_player(GUEST, Dimension::End, TripRoute::At { pos: at });
+    host.resolve_player_trips();
+    send(&mut host, &mut guest);
+    assert_eq!(guest.dimension, Dimension::End);
+    assert_eq!(age(&guest), None);
+    assert_eq!(age(&host), Some(0));
+    assert!(host.switch_dimension(Dimension::End, Arrival::Command { pos: at }));
+    assert_eq!(age(&host), None);
+    drop((host, guest, bo));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Each guest hears the other from the moving replica, even in a level
@@ -129,7 +314,13 @@ fn a_guest_hears_the_end_flash_and_honey_slide_once() {
         g.world.particles.push(Request::Honey { pos, count: 2, sound: true });
         g.particles.portal_sounds.push(pos);
         g.particles.drip_sounds.push((pos, false, 0.5));
-        g.particles.bubble_sounds.push((pos, false));
+        g.particles.block_sounds.push(BlockSound {
+            pos,
+            cue: Cue::BubbleColumnUpwardsAmbient,
+            volume: 0.3,
+            pitch: 1.,
+            at_listener: false,
+        });
         g.particles.gas_sounds.push(pos);
         g.particles.block_sounds.push(BlockSound {
             pos,
@@ -150,7 +341,7 @@ fn a_guest_hears_the_end_flash_and_honey_slide_once() {
             Sound::Event(Cue::BeehiveDrip),
             Sound::Portal(crate::audio::sounds::PortalCue::Ambient),
             Sound::DripstoneDrip(false),
-            Sound::Environment(voxelcraft::env_cues::Cue::BubbleUpwardsAmbient),
+            Sound::Event(Cue::BubbleColumnUpwardsAmbient),
             Sound::Geyser(crate::world::potent_sulfur::Cue::NoxiousGas),
         ] {
             assert_eq!(count(sound), ambient, "{sound:?} in {heard:?}");
@@ -304,6 +495,224 @@ fn alex(host: &mut Game) -> &mut voxelcraft::session::PlayerSession {
     &mut host.agents.players.get_mut(GUEST).unwrap().agent.session
 }
 
+#[test]
+fn a_guests_spear_still_pushes_a_blocking_host_and_stops_the_guest_sprinting() {
+    use crate::app::keys::Action;
+    use crate::item::{ArmorMaterial, ArmorPiece};
+    use voxelcraft::enchant::Enchantment;
+    use voxelcraft::session::hands::SHIELD_DELAY;
+    use voxelcraft::weapons::Cue;
+
+    let (dir, mut host, mut guest) = desktop("spear-shield");
+    host.world.load_test_column(glam::IVec2::ZERO, 199);
+    host.lan.pvp = true;
+    host.session.set_mode(GameMode::Survival);
+    host.session.player.pos = AT + DVec3::X * 3.5;
+    host.session.player.vel = DVec3::ZERO;
+    host.session.player.yaw = std::f32::consts::PI;
+    host.body.actions.selected = 0;
+    host.session.inventory.slots[0] = Some(Stack::new(Item::SHIELD, 1));
+    let mut helmet = Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Leather), 1);
+    helmet.enchants = helmet.enchants.with(Enchantment::Thorns, 7);
+    host.session.inventory.armor[0] = Some(helmet);
+    assert!(host.session.start_blocking(0, &host.world));
+    for _ in 0..SHIELD_DELAY {
+        host.session.tick_blocking(0, true);
+    }
+    let s = alex(&mut host);
+    s.set_mode(GameMode::Survival);
+    s.player.pos = AT;
+    s.player.vel = DVec3::X * 5.0;
+    s.player.sprinting = true;
+    let mut spear = Stack::new(voxelcraft::weapons::spear(Tier::Iron), 1);
+    spear.damage = spear.durability().unwrap() - 1;
+    spear.enchants = spear.enchants.with(Enchantment::Lunge, 1).with(Enchantment::FireAspect, 1);
+    s.inventory.slots[0] = Some(spear);
+    for _ in 0..25 {
+        s.tick_attack_strength(0);
+    }
+    send(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.body.actions.selected = 0;
+    guest.settings.toggle_sprint = false;
+    for key in [Action::Forward, Action::Sprint] {
+        guest.keys.insert(guest.settings.keys.get(key));
+    }
+    (guest.session.player.yaw, guest.session.player.pitch) = (0.0, 0.0);
+    guest.attack_button(true);
+    settle(&mut host, &mut guest);
+    let peer = &mut host.lan.peers[0];
+    assert!(peer.input.movement().sprint);
+    peer.last_input = Instant::now();
+    let ear = Ear::new(&mut guest.audio, None);
+    host.drive_lan(0.05);
+    assert_eq!(host.session.vitals.health, 20.0);
+    assert!(!host.session.vitals.burning());
+    assert_eq!(host.session.stats.get(Custom::DamageBlockedByShield), 30);
+    assert_eq!(host.session.inventory.armor[0], Some(helmet));
+    assert!((host.session.player.vel.x - 8.0).abs() < 1e-6, "only the fixed facing push");
+    let a = &host.agents.players[GUEST].agent;
+    assert_eq!(a.vitals.health, 20., "a fully blocked stab cannot trigger Thorns");
+    assert_eq!(a.stats.get(Custom::DamageDealt), 0);
+    assert!(a.inventory.get(0).is_none(), "even a blocked stab spends the last use");
+    assert_eq!(a.player.vel, DVec3::X * 3.0);
+    assert!(!a.player.sprinting && !a.movement_input().sprint);
+    assert_eq!(a.movement_input().forward, 1.0);
+    send(&mut host, &mut guest);
+    assert!(!guest.session.player.sprinting);
+    assert!(guest.session.inventory.get(0).is_none());
+    let heard = ear.heard();
+    let count = |sound| heard.iter().filter(|h| h.sound == Some(sound)).count();
+    assert_eq!(count(Sound::Weapon(Cue::SpearHit)), 1, "{heard:?}");
+    assert_eq!(count(Sound::Event(voxelcraft::event_cues::Cue::ItemBreak)), 1, "{heard:?}");
+    assert_eq!(count(Sound::Weapon(Cue::Lunge1)), 0);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_guests_attack_click_during_spear_use_cannot_add_a_jab_to_the_charge_tick() {
+    use voxelcraft::enchant::Enchantment;
+    use voxelcraft::weapons::{self, Cue};
+
+    let (dir, mut host, mut guest) = desktop("spear-charge-click");
+    host.world.load_test_column(glam::IVec2::ZERO, 199);
+    host.lan.pvp = true;
+    host.session.set_mode(GameMode::Survival);
+    host.session.player.pos = AT + DVec3::X * 3.5;
+    host.session.player.vel = DVec3::ZERO;
+    let s = alex(&mut host);
+    s.set_mode(GameMode::Survival);
+    s.player.pos = AT;
+    s.player.vel = DVec3::X * 6.;
+    let mut spear = Stack::new(weapons::spear(Tier::Wood), 1);
+    spear.enchants = spear.enchants.with(Enchantment::Lunge, 2);
+    s.inventory.slots[0] = Some(spear);
+    for _ in 0..25 {
+        s.tick_attack_strength(0);
+    }
+    send(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.body.actions.selected = 0;
+    (guest.session.player.yaw, guest.session.player.pitch) = (0., 0.);
+    guest.use_button(true);
+    settle(&mut host, &mut guest);
+    for _ in 0..weapons::spear::kinetic(Tier::Wood).delay_ticks {
+        host.lan.peers[0].last_input = Instant::now();
+        host.drive_lan(0.05);
+    }
+    assert_eq!(host.session.vitals.health, 20.);
+    send(&mut host, &mut guest);
+    guest.attack_button(true);
+    assert!(guest.hand.swing_time().is_none(), "no predicted jab while charging");
+    settle(&mut host, &mut guest);
+    let ear = Ear::new(&mut guest.audio, None);
+    host.lan.peers[0].last_input = Instant::now();
+    host.drive_lan(0.05);
+    let a = &host.agents.players[GUEST].agent;
+    assert!(a.session.charging_spear());
+    assert_eq!(a.inventory.get(0).unwrap().damage, 1);
+    assert_eq!(a.session.attack_strength(0, 0.), 1.);
+    assert!((a.player.vel.x - 3.6).abs() < 1e-6);
+    assert_eq!(host.session.vitals.health, 15., "only 1 + floor(6 × 0.7)");
+    assert_eq!(a.stats.get(Custom::DamageDealt), 50);
+    send(&mut host, &mut guest);
+    let sounds: Vec<_> = ear
+        .heard()
+        .into_iter()
+        .filter_map(|h| match h.sound {
+            Some(Sound::Weapon(cue)) => Some(cue),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sounds, [Cue::SpearWoodHit]);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_blast_checks_the_host_and_guest_shields_from_each_players_side() {
+    use voxelcraft::combat_cues::Cue;
+    use voxelcraft::entity::trident::Owner;
+    use voxelcraft::session::hands::SHIELD_DELAY;
+    use voxelcraft::simulation::difficulty::Difficulty;
+
+    let (dir, mut host, mut guest) = desktop("blast-shield");
+    host.world.load_test_column(glam::IVec2::ZERO, 63);
+    host.difficulty = Difficulty::Easy;
+    let center = AT + DVec3::X * 2.0;
+    let shield = Stack::new(Item::SHIELD, 1);
+    // Both face east. Only Alex faces the blast between them.
+    host.body.actions.selected = 0;
+    host.agents.players.get_mut(GUEST).unwrap().agent.selected = 3;
+    for (s, slot, pos) in [
+        (&mut host.session, 0, center + DVec3::X * 2.0),
+        (&mut host.agents.players.get_mut(GUEST).unwrap().agent.session, 3, AT),
+    ] {
+        s.set_mode(GameMode::Survival);
+        (s.player.pos, s.player.vel, s.player.yaw) = (pos, DVec3::ZERO, 0.0);
+        s.inventory.slots[slot] = Some(shield);
+        assert!(s.start_blocking(slot, &host.world));
+        for _ in 0..SHIELD_DELAY {
+            s.tick_blocking(slot, true);
+        }
+        assert!(s.blocking());
+    }
+    let (_, push) = session(&host, GUEST).blast(&host.world, center, 2.0).unwrap();
+    assert!(push.x < 0.0);
+    let attacker = Some(Owner::Mob(7));
+    host.explode(center, 2.0, Cause::TNT.by(attacker), false);
+    // 11.5 before difficulty, 6.75 on Easy.
+    let s = &host.agents.players[GUEST].agent.session;
+    assert_eq!(s.vitals.health, 20.0);
+    // resolveMobResponsibleForDamage credits even a fully blocked hit.
+    assert_eq!(s.vitals.kill_credit(), attacker);
+    assert_eq!(s.stats.get(Custom::DamageBlockedByShield), 68);
+    assert_eq!(s.inventory.get(3).unwrap().damage, 7);
+    assert_eq!(s.player.vel, push, "blocking still takes the blast push, once");
+    assert_eq!(s.player.animation.hurt_direction, 0.0);
+    assert_eq!(host.mobs.entities.queued_combat_sounds(), [(Cue::ShieldBlock, AT)]);
+    assert_eq!(host.session.vitals.health, 13.25);
+    assert_eq!(host.session.vitals.kill_credit(), attacker);
+    assert_eq!(host.session.inventory.get(0), Some(shield));
+    assert_eq!(host.session.stats.get(Custom::DamageBlockedByShield), 0);
+    assert_eq!(host.session.player.vel, push.with_x(-push.x));
+    send(&mut host, &mut guest);
+    assert_eq!(guest.session.vitals.health, 20.0);
+    assert_eq!(guest.session.inventory.get(3).unwrap().damage, 7);
+
+    // The same tick's second full block cannot advance the statistic.
+    host.explode(center, 1.0, Cause::TNT, false);
+    assert_eq!(session(&host, GUEST).stats.get(Custom::DamageBlockedByShield), 68);
+    let finish_cooldowns = |host: &mut Game| {
+        host.session.vitals.tick(0.5, &Default::default(), false);
+        alex(host).vitals.tick(0.5, &Default::default(), false);
+    };
+    // At the edge there's one point of damage and no impulse to infer a direction from.
+    finish_cooldowns(&mut host);
+    host.explode(center, 1.0, Cause::TNT, false);
+    let s = session(&host, GUEST);
+    assert_eq!(s.vitals.health, 20.0);
+    assert_eq!(s.stats.get(Custom::DamageBlockedByShield), 78);
+    assert_eq!(s.player.vel, push);
+
+    // Now both face west. Alex takes the full hit from behind, the host blocks.
+    finish_cooldowns(&mut host);
+    host.session.player.yaw = std::f32::consts::PI;
+    alex(&mut host).player.yaw = std::f32::consts::PI;
+    host.explode(center, 2.0, Cause::TNT.by(attacker), false);
+    let s = session(&host, GUEST);
+    assert_eq!(s.vitals.health, 13.25);
+    assert_eq!(s.vitals.kill_credit(), attacker);
+    assert_eq!(s.inventory.get(3).unwrap().damage, 7);
+    assert_eq!(s.player.vel, push * 2.0);
+    assert_eq!(s.player.animation.hurt_direction, -std::f32::consts::FRAC_PI_2);
+    assert_eq!(host.session.inventory.get(0).unwrap().damage, 7);
+    assert_eq!(host.session.stats.get(Custom::DamageBlockedByShield), 68);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `Item.getUseAnimation`: a stack's own `consumable`, else its own
 /// `blocks_attacks`, chooses how it is held up, on its holder's screen and
 /// on everyone else's.
@@ -327,10 +736,10 @@ fn a_stacks_own_components_choose_how_it_is_held_up() {
         for _ in 0..3 {
             host.session.vitals.hunger.food = 10.0;
             if own.blocks_attacks().is_some() {
-                host.session.start_blocking(0);
+                host.session.start_blocking(0, &host.world);
                 host.session.tick_blocking(0, true);
             } else {
-                host.session.tick_consumption_either(0, true, &mut host.mobs.entities).unwrap();
+                host.session.tick_consumption_either(0, true, &host.world, &mut host.mobs.entities).unwrap();
             }
         }
         let used = host.session.using(0).unwrap_or_else(|| panic!("{stack} is in use"));
@@ -346,7 +755,7 @@ fn a_stacks_own_components_choose_how_it_is_held_up() {
         guest.use_button(true);
         assert!(guest.hand.swing_time().is_none(), "{stack} doesn't swing");
         guest.use_button(false);
-        host.session.tick_consumption_either(0, false, &mut host.mobs.entities).unwrap();
+        host.session.tick_consumption_either(0, false, &host.world, &mut host.mobs.entities).unwrap();
         host.session.stop_blocking();
     }
     drop((host, guest));

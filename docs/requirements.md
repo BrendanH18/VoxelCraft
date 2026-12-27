@@ -314,6 +314,14 @@ rows confirmed the totals below. DEF-03 (commands) and DEF-05 (packs)
 remain Partial. The owner requested a private draft and has not reported
 play on this build.
 
+**Changes beyond the 1.15 tag.** The [December 26 follow-up](verification/2026-12-26-v1.15-reliability.md)
+adds regression coverage for recovery, player data and custom levels.
+The [December 27 audit results](verification/2026-12-27-v1.15-audit.md)
+add evidence for combat, player input, packs, multiplayer, world
+generation and saves. The enchanting table retains original words
+and lettering. The audit counts individual findings separately.
+All 134 requirements kept their previous states.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |

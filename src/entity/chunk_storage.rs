@@ -184,16 +184,6 @@ impl EntityStorage {
         self.jobs.contains_key(&p) || self.disk.jobs.contains_key(&p)
     }
 
-    /// Every bed stored villagers have claimed.
-    pub(super) fn claimed_beds(&self) -> impl Iterator<Item = IVec3> + '_ {
-        self.beds.keys().chain(self.disk.beds.keys()).copied()
-    }
-
-    /// Every job site stored villagers have claimed.
-    pub(super) fn claimed_jobs(&self) -> impl Iterator<Item = IVec3> + '_ {
-        self.jobs.keys().chain(self.disk.jobs.keys()).copied()
-    }
-
     /// R13b: the tickets stored villagers (in memory and in records) hold
     /// in other dimensions.
     pub(super) fn away_claims(&self) -> impl Iterator<Item = Away> + '_ {
@@ -251,11 +241,12 @@ impl EntityStorage {
 /// v1.0 round 2 R1: the projectiles and primed TNT
 /// ([`super::saved_projectiles::KEYS`]) too, as Java's `EntityStorage`
 /// writes every saved entity of the chunk.
-pub const RECORD_KEYS: [&str; 29] = [
+pub const RECORD_KEYS: [&str; 30] = [
     "potion_clouds",
     "items",
     "orbs",
     "minecarts",
+    super::portal_travel::PORTAL_BOAT_LEASHES_KEY,
     "decor",
     "displays",
     "villagers",
@@ -334,6 +325,7 @@ impl Entities {
         // The projectile and its owner may be heading for different
         // region records. Capture their UUID while both are still here.
         self.capture_mob_references();
+        self.capture_boat_holders(None);
         let mobs = self.mobs.len();
         self.store_unloaded(world);
         if restored || self.mobs.len() != mobs {
@@ -515,6 +507,17 @@ impl Entities {
         out
     }
 
+    /// Region batches load in isolation, and in-memory chunks skip
+    /// deserialization. In either case a golem's or trader llama's UUID
+    /// may already have returned to the level while the chunk was away.
+    fn append_chunk_mobs(&mut self, mut mobs: Vec<Mob>) {
+        mobs.retain_mut(|m| {
+            !matches!(m.kind, MobKind::IronGolem | MobKind::SnowGolem | MobKind::TraderLlama)
+                || self.accept_village_mob(m)
+        });
+        self.mobs.append(&mut mobs);
+    }
+
     /// Brings back a loading chunk's entities from its record: each batch
     /// is read as the level file would be, then joins the level.
     fn restore_batches(&mut self, batches: Vec<Props>) {
@@ -535,7 +538,7 @@ impl Entities {
                 count_away(&mut self.storage.disk.away, m, false);
                 self.storage.disk_creakings.remove(&m.uid);
             }
-            self.mobs.append(&mut scratch.mobs);
+            self.append_chunk_mobs(scratch.mobs);
             self.raiders_returned();
             self.items.append(&mut scratch.items);
             self.orbs.append(&mut scratch.orbs);
@@ -663,7 +666,7 @@ impl Entities {
         for m in &c.mobs {
             self.storage.release_claims(m);
         }
-        self.mobs.extend(c.mobs);
+        self.append_chunk_mobs(c.mobs);
         self.raiders_returned();
         self.items.extend(c.items);
         self.orbs.extend(c.orbs);
@@ -688,27 +691,41 @@ impl Entities {
             let chunk = world.entity_chunk(p);
             (!world.chunk_loaded(chunk)).then_some(chunk)
         };
+        // Java saves a root with its whole passenger tree. In particular a
+        // portal can land a seat over an unloaded edge before the next ride
+        // tick. Give every intermediate mount the root's storage decision.
+        let mut passenger_chunks = FxHashMap::default();
+        let mut passengers = super::passengers::PassengerIndex::new(&self.mobs);
+        if !passengers.is_empty() {
+            let mut place = |id, pos, pinned| {
+                let riders = passengers.take_tree(id, &self.mobs);
+                if riders.is_empty() {
+                    return;
+                }
+                let chunk = if pinned || ancestors.contains(&id) { None } else { away(pos) };
+                for parent in riders.into_iter().filter_map(|i| self.mobs[i].riding) {
+                    passenger_chunks.insert(parent, chunk);
+                }
+            };
+            for c in &self.minecarts {
+                place(c.id, c.pos, c.occupied());
+            }
+            for m in self.mobs.iter().filter(|m| m.uid != 0 && m.riding.is_none()) {
+                let perched = m.animal.as_ref().is_some_and(|a| a.perched.is_some());
+                place(super::mounts::MOB_VEHICLE | m.uid, m.pos, perched || m.player_riders().next().is_some());
+            }
+        }
         let storage = &mut self.storage;
-        // Carts and boats are root vehicles; one carrying a player stays with them.
-        let mut stored_carts: FxHashMap<u32, IVec3> = FxHashMap::default();
         unload(
             &mut self.minecarts,
             |c| if c.occupied() || ancestors.contains(&c.id) { None } else { away(c.pos) },
-            |chunk, c| {
-                stored_carts.insert(c.id, chunk);
+            |chunk, mut c| {
+                // A chunk reload creates a new MinecartTNT in Java. Only its
+                // fuse survives, even when we keep the unloaded cart in memory.
+                c.ignition_source = None;
                 storage.entry(chunk).minecarts.push(c);
             },
         );
-        // v1.14 Track 5: any mob that carries one, a spider or a chicken too.
-        let ridden: rustc_hash::FxHashSet<u32> = self.mobs.iter().filter_map(|m| m.riding).collect();
-        let horse_chunks: FxHashMap<_, _> = self
-            .mobs
-            .iter()
-            .filter(|m| ridden.contains(&(super::mounts::MOB_VEHICLE | m.uid)))
-            .map(|m| {
-                (super::mounts::MOB_VEHICLE | m.uid, (world.entity_chunk(m.pos), m.player_riders().next().is_some()))
-            })
-            .collect();
         // R13b: raid members leaving with their chunk, which the raid keeps
         // counting until its next `updateRaiders`.
         let mut departed: Vec<(u32, super::raid::Departed)> = Vec::new();
@@ -718,19 +735,8 @@ impl Entities {
                 if m.player_riders().next().is_some() || ancestors.contains(&(super::mounts::MOB_VEHICLE | m.uid)) {
                     return None;
                 }
-                if let Some(vehicle) = m.riding
-                    && let Some(&(chunk, ridden)) = horse_chunks.get(&vehicle)
-                {
-                    return if ridden || world.chunk_loaded(chunk) { None } else { Some(chunk) };
-                }
-                if let Some(cart) = m.riding {
-                    // Passengers go with their vehicle, wherever they stand.
-                    if let Some(&chunk) = stored_carts.get(&cart) {
-                        return Some(chunk);
-                    }
-                    if self.minecarts.iter().any(|c| c.id == cart) {
-                        return None;
-                    }
+                if let Some(&chunk) = m.riding.and_then(|id| passenger_chunks.get(&id)) {
+                    return chunk;
                 }
                 let perched = m.animal.as_ref().is_some_and(|a| a.perched.is_some());
                 if perched { None } else { away(m.pos) }
@@ -940,6 +946,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tnt_cart_keeps_its_fuse_but_loses_ignition_credit_on_chunk_reload() {
+        use crate::entity::trident::Owner;
+        let column = IVec2::new(2, 0);
+        let mut w = world([column]);
+        let mut e = Entities::new(5);
+        let pos = at(72.5, 4.5);
+        let id = e.spawn_cart(CartKind::Tnt, pos);
+        let by = Some(Owner::Player(PlayerId(31)));
+        e.explode_by(&w, pos + DVec3::X, 2., (true, true), by);
+        let c = e.cart(id).unwrap();
+        assert_eq!(c.ignition_source.unwrap().by, by);
+        let fuse = c.fuse.unwrap();
+        w.unload_test_column(column);
+        e.sync_chunk_entities(&mut w);
+        assert!(e.cart(id).is_none());
+        w.load_test_column(column, GROUND);
+        e.sync_chunk_entities(&mut w);
+        let c = e.cart(id).unwrap();
+        assert_eq!((c.fuse, c.ignition_source), (Some(fuse), None));
+    }
+
+    #[test]
     fn unloading_a_chunk_stores_its_entities_and_reloading_restores_them_unchanged() {
         let columns = || (-1..=2).flat_map(|x| (-1..=1).map(move |z| IVec2::new(x, z)));
         let mut w = world(columns());
@@ -993,6 +1021,43 @@ mod tests {
         assert!(damage.is_empty());
         w.attach_regions(store, Some(Default::default()), 0, true);
         w
+    }
+
+    #[test]
+    fn a_boats_pending_lead_follows_it_into_a_region_and_back() {
+        use crate::entity::portal_travel::PORTAL_BOAT_LEASHES_KEY;
+        let dir = std::env::temp_dir().join(format!("voxelcraft-portal-boat-regions-{}", std::process::id()));
+        let column = IVec2::new(2, 0);
+        let mut w = region_world(&dir, [IVec2::ZERO, column]);
+        let mut from = Entities::new(1);
+        let id = from.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::ZERO);
+        let fence = IVec3::new(66, GROUND + 1, 9);
+        from.cart_mut(id).unwrap().leash = Some(Leash::Fence(fence));
+        let crossing = from.take_vehicle(id).unwrap();
+        let mut e = Entities::new(2);
+        let id = e.arrive(&crossing.batch, at(65.5, 9.5), None, 0., false).unwrap();
+        let mut props = BTreeMap::new();
+        e.save_props(&mut props);
+        assert!(props.contains_key(PORTAL_BOAT_LEASHES_KEY));
+        assert!(crate::optimize::STATE_KEYS.contains(&PORTAL_BOAT_LEASHES_KEY));
+        e.sync_chunk_entities(&mut w);
+        w.unload_test_column(column);
+        e.sync_chunk_entities(&mut w);
+        w.flush_regions().unwrap();
+        e.save_props(&mut props);
+        assert!(!props.contains_key(PORTAL_BOAT_LEASHES_KEY));
+        assert!(e.minecarts.is_empty() && e.stored_entities() == 0);
+
+        w.load_test_column(column, GROUND);
+        e.sync_chunk_entities(&mut w);
+        assert_eq!(e.cart(id).unwrap().leash, None);
+        w.set_block(fence, Block::OAK_FENCE);
+        e.tick_boat_leashes(0.05, &w, &Ctx::overworld(Vec::new(), 1.));
+        assert_eq!(e.cart(id).unwrap().leash, Some(Leash::Fence(fence)));
+        e.save_props(&mut props);
+        assert!(!props.contains_key(PORTAL_BOAT_LEASHES_KEY));
+        drop(w);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1263,6 +1328,102 @@ mod tests {
         (w, e)
     }
 
+    #[test]
+    fn a_returning_golem_cannot_duplicate_a_live_uuid() {
+        use crate::entity::holder::Uuid;
+
+        let dir = std::env::temp_dir().join(format!("voxelcraft-golem-uuid-{}", std::process::id()));
+        let column = IVec2::new(2, 0);
+        for disk in [true, false] {
+            let columns = [IVec2::ZERO, column];
+            let mut w = if disk { region_world(&dir, columns) } else { world(columns) };
+            let mut e = Entities::new(5);
+            e.spawn(MobKind::IronGolem, at(70.5, 4.5));
+            e.mobs[0].uuid = Uuid(42);
+            e.ensure_mob_ids();
+            w.unload_test_column(column);
+            e.sync_chunk_entities(&mut w);
+            assert!(e.mobs.is_empty());
+            if disk {
+                w.flush_regions().unwrap();
+            }
+
+            // /summon can give a new mob a UUID while its owner is unloaded.
+            e.spawn(MobKind::IronGolem, at(4.5, 4.5));
+            e.mobs[0].uuid = Uuid(42);
+            e.ensure_mob_ids();
+            w.load_test_column(column, GROUND);
+            e.sync_chunk_entities(&mut w);
+            assert_eq!(e.mobs.len(), 1, "disk = {disk}");
+            assert_eq!(e.mobs[0].pos, at(4.5, 4.5));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn crowded_golems_survive_a_restart_and_chunk_reloads_once_each() {
+        use crate::entity::holder::Uuid;
+        use crate::world::region::REGION_DIR;
+        use crate::world::storage::{LevelInfo, Storage};
+
+        let dir = std::env::temp_dir().join(format!("voxelcraft-crowded-golems-{}", std::process::id()));
+        let regions = dir.join(REGION_DIR);
+        let storage = Storage::new(&dir);
+        let mut w = region_world(&regions, [IVec2::ZERO]);
+        let mut e = Entities::new(5);
+        // The three kinds share a save path. The iron golems have only
+        // local uids, the snow golems also have command UUIDs.
+        for kind in [MobKind::IronGolem, MobKind::SnowGolem, MobKind::TraderLlama] {
+            e.spawn(kind, at(4.5, 4.5));
+            e.spawn(kind, at(4.5625, 4.5));
+        }
+        e.ensure_mob_ids();
+        e.mobs[0].built = true;
+        e.mobs[1].health = 42.0;
+        e.mobs[2].uuid = Uuid(12);
+        e.mobs[3].uuid = Uuid(13);
+        e.mobs[3].sheared = true;
+        let snapshot = |e: &Entities| {
+            e.mobs.iter().map(|m| (m.kind, m.uid, m.uuid, m.pos, m.built, m.health, m.sheared)).collect::<Vec<_>>()
+        };
+        let original = snapshot(&e);
+        storage.save_level(&LevelInfo { seed: 5, player: None, props: checkpoint(&mut w, &mut e) }).unwrap();
+        drop(w);
+
+        let level = storage.load_level().unwrap();
+        let (mut w, mut e) = reopen(&regions, &level.props);
+        assert_eq!(snapshot(&e), original, "each mob from the level file");
+        // The group moves into a new column. Replaying the same identities
+        // at their old positions must not add a second copy.
+        let column = IVec2::new(2, 0);
+        w.load_test_column(column, GROUND);
+        for m in &mut e.mobs {
+            m.pos.x += 64.0;
+        }
+        let moved = snapshot(&e);
+        e.load_villagers(&level.props["villagers"]);
+        assert_eq!(snapshot(&e), moved);
+        w.unload_test_column(column);
+        e.sync_chunk_entities(&mut w);
+        assert!(e.mobs.is_empty() && e.stored_entities() == 0);
+        w.flush_regions().unwrap();
+        drop(w);
+
+        // A restart before the next level save must prefer the newer
+        // region copies. Each subsequent unload must replace them.
+        let (mut w, mut e) = reopen(&regions, &storage.load_level().unwrap().props);
+        for _ in 0..2 {
+            e.sync_chunk_entities(&mut w);
+            assert!(e.mobs.is_empty() && e.stored_entities() == 0);
+            w.load_test_column(column, GROUND);
+            e.sync_chunk_entities(&mut w);
+            assert_eq!(snapshot(&e), moved, "each mob from the region record");
+            w.unload_test_column(column);
+        }
+        drop(w);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Review fix S6, round 2: a mob made after the last save and stored in
     /// a record keeps its uid to itself when the session that made it
     /// stopped before saving again.
@@ -1438,16 +1599,21 @@ mod tests {
         s.rider = Some(PlayerId(2));
         e.spawn(MobKind::Parrot, at(85.5, 4.5));
         e.mobs.last_mut().unwrap().animal.as_mut().unwrap().perched = Some(0);
+        e.spawn(MobKind::Chicken, at(60.5, 4.5));
         e.ensure_mob_ids();
+        let pig_seat = super::super::mounts::MOB_VEHICLE | e.mobs[0].uid;
+        e.mobs.last_mut().unwrap().riding = Some(pig_seat);
         w.unload_test_column(IVec2::new(2, 0));
         e.sync_chunk_entities(&mut w);
-        assert_eq!(e.stored_entities(), 2, "the cart and its passenger");
+        assert_eq!(e.stored_entities(), 3, "the cart, the pig aboard it and the chicken riding the pig");
         assert_eq!(e.minecarts.iter().map(|c| c.id).collect::<Vec<_>>(), [ridden]);
         assert_eq!(e.mobs.iter().map(|m| m.kind).collect::<Vec<_>>(), [MobKind::Horse, MobKind::Parrot]);
         w.load_test_column(IVec2::new(2, 0), GROUND);
         e.sync_chunk_entities(&mut w);
         let pig = e.mobs.iter().find(|m| m.kind == MobKind::Pig).unwrap();
         assert_eq!(pig.riding, Some(cart));
+        let chicken = e.mobs.iter().find(|m| m.kind == MobKind::Chicken).unwrap();
+        assert_eq!(chicken.riding, Some(pig_seat));
         assert!(e.minecarts.iter().any(|c| c.id == cart));
     }
 

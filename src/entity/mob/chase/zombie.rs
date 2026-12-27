@@ -124,6 +124,9 @@ pub(crate) struct ZombieGoals {
     egg: Egg,
     village: Village,
     pub(crate) sense: Option<VillageSense>,
+    /// Target of the current villager hunt. Its actual box also accounts
+    /// for babies and the scale attribute.
+    pub(crate) villager: Option<(u32, crate::physics::Shape)>,
     /// `MoveThroughVillageGoal.canUse` leaves `setCanOpenDoors(true)` on the
     /// zombie's navigation once it found a target, whatever
     /// `canBreakDoors` is (Java's own behaviour, kept until a reload).

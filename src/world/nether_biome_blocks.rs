@@ -162,6 +162,16 @@ impl Vine {
         }
     }
 
+    pub(super) fn is_segment(self, block: Block) -> bool {
+        Self::of(block).is_some_and(|(vine, _)| vine == self)
+    }
+
+    /// `GrowingPlantBlock.canSurvive` during play, for heads and bodies.
+    /// Generation keeps the older checks in `can_stay_on` and `hangs_from`.
+    pub(super) fn supported_by(self, support: Block) -> bool {
+        self.is_segment(support) || super::mount_states::face_sturdy(support, self.grows())
+    }
+
     /// The vine kind and the head's age (`None` for the plant part).
     pub const fn of(b: Block) -> Option<(Vine, Option<u8>)> {
         match b.0 {
@@ -367,21 +377,28 @@ pub fn is_nylium(b: Block) -> bool {
 
 /// Java's `SOUL_FIRE_BASE_BLOCKS` (soul fire stays lit only on these).
 pub fn soul_fire_base(b: Block) -> bool {
-    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SoulFireBaseBlocks, b) {
-        return v;
-    }
-    b == Block::SOUL_SAND || b == SOUL_SOIL
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    block_or(BlockTag::SoulFireBaseBlocks, b, || builtin_soul_fire_base(b))
+}
+
+fn builtin_soul_fire_base(b: Block) -> bool {
+    matches!(b, Block::SOUL_SAND | SOUL_SOIL)
 }
 
 /// Whether `block` can rest on `below` (`None`: not a block of this module).
 pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
+    can_stay_on_with(block, below, true)
+}
+
+pub(super) fn can_stay_on_with(block: Block, below: Block, live_tags: bool) -> Option<bool> {
     let bush = || matches!(below, Block::GRASS | Block::DIRT | Block::SNOWY_GRASS) || below.is_farmland();
     Some(match block {
         // FungusBlock / RootsBlock / NetherSproutsBlock `mayPlaceOn`.
         CRIMSON_FUNGUS | WARPED_FUNGUS | CRIMSON_ROOTS | WARPED_ROOTS | NETHER_SPROUTS => {
             is_nylium(below) || below == SOUL_SOIL || bush()
         }
-        SOUL_FIRE => soul_fire_base(below),
+        SOUL_FIRE if live_tags => soul_fire_base(below),
+        SOUL_FIRE => builtin_soul_fire_base(below),
         SOUL_TORCH => super::mount_states::supports_center(below, glam::IVec3::Y),
         b => match Vine::of(b) {
             // Twisting vines stand on a sturdy top or more of themselves.
@@ -393,14 +410,13 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
     })
 }
 
-// Match the full-block face support used by mounted redstone components.
-// Transparent glass is sturdy too; partial shapes need per-face support.
+// Historical generation check, including Superflat's decoration pass.
+// Placement and loss of support use Vine::supported_by.
 fn sturdy_face(b: Block) -> bool {
     b.is_opaque() || b == Block::GLASS || b.stained_glass_color().is_some()
 }
 
-/// Whether weeping vines can hang under `above`: a sturdy bottom face or
-/// more weeping vines.
+/// Whether generation keeps weeping vines under `above`.
 pub fn hangs_from(above: Block) -> bool {
     sturdy_face(above) || matches!(Vine::of(above), Some((Vine::Weeping, _)))
 }

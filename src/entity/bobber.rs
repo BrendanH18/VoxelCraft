@@ -17,6 +17,7 @@ use super::{Ctx, Mob, MobWorld, PlayerId, Rng};
 use crate::content::fishing::{self, Condition, Entry, Loot};
 use crate::inventory::Stack;
 use crate::particles::{Burst, Kind};
+use crate::physics::{self, CollisionContext, Shape};
 use crate::world::block::Block;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,8 +36,8 @@ pub struct Bobber {
     pub(super) vel: DVec3,
     state: State,
     on_ground: bool,
-    ground_time: f32,
-    /// Seconds of fractional ticks waiting to be applied to the bite clock.
+    ground_ticks: u16,
+    /// Fractional game ticks left over from the last update.
     tick_acc: f32,
     /// R16b: a fish bit since the last update (`FISHING_BOBBER_SPLASH`).
     pub(super) splashed: bool,
@@ -149,7 +150,7 @@ impl Bobber {
             vel,
             state: State::Flying,
             on_ground: false,
-            ground_time: 0.0,
+            ground_ticks: 0,
             tick_acc: 0.0,
             splashed: false,
             sign: None,
@@ -186,18 +187,27 @@ impl Bobber {
         {
             return false;
         }
-        if self.on_ground {
-            self.ground_time += dt as f32;
-            if self.ground_time >= 60.0 {
+        self.tick_acc += dt as f32 * 20.0;
+        let steps = (self.tick_acc as u32).min(40);
+        self.tick_acc -= steps as f32;
+        for _ in 0..steps {
+            // FishingHook.tick counts consecutive ticks on the ground.
+            self.ground_ticks = if self.on_ground { self.ground_ticks + 1 } else { 0 };
+            if self.ground_ticks >= 1200 {
                 return false;
             }
+            let start = self.pos;
+            match self.state {
+                State::Flying => self.fly(world, mobs, index, boss),
+                State::Bobbing => self.bob(world, rng),
+                State::Hooked => self.follow(mobs, boss),
+            }
+            self.block_effects(world, start);
         }
-        let start = self.pos;
-        match self.state {
-            State::Flying => self.fly(dt, world, mobs, index, boss),
-            State::Bobbing => self.bob(dt, world, rng),
-            State::Hooked => self.follow(mobs, boss),
-        }
+        true
+    }
+
+    fn block_effects<W: MobWorld + ?Sized>(&mut self, world: &W, start: DVec3) {
         // v1.0 gap Track 8d: `applyEffectsFromBlocks` after the move, then
         // `baseTick`'s burn.
         super::projectile::tick_fire(&mut self.fire, world, start, self.pos, 0.125, 0.25);
@@ -215,7 +225,6 @@ impl Bobber {
         {
             self.vel = slide * 20.0;
         }
-        true
     }
 
     /// v1.0 gap Track 8d: on fire (`isOnFire`).
@@ -228,22 +237,29 @@ impl Bobber {
         self.fire = if burning { self.fire.max(1) } else { 0 };
     }
 
-    fn fly<W: MobWorld + ?Sized>(
-        &mut self,
-        dt: f64,
-        world: &W,
-        mobs: &[Mob],
-        index: &MobIndex,
-        boss: &super::dragon::Boxes,
-    ) {
-        let ticks = dt * 20.0;
-        self.vel.y -= 12.0 * dt;
-        self.vel *= 0.92_f64.powf(ticks);
-        let delta = self.vel * dt;
-        let steps = ((delta.length() / 0.2).ceil() as u32).clamp(1, 32);
-        for _ in 0..steps {
-            let next = self.pos + delta / steps as f64;
-            let cell = next.floor().as_ivec3();
+    fn fly<W: MobWorld + ?Sized>(&mut self, world: &W, mobs: &[Mob], index: &MobIndex, boss: &super::dragon::Boxes) {
+        let was_grounded = std::mem::take(&mut self.on_ground);
+        if world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water()) {
+            self.vel *= DVec3::new(0.3, 0.2, 0.3);
+            self.state = State::Bobbing;
+            return;
+        }
+
+        // FishingHook.checkCollision traces the pre-gravity motion. The
+        // ray can hit a block before the hook's box actually lands on it.
+        let mut motion = self.vel / 20.0;
+        let block = if motion == DVec3::ZERO {
+            None
+        } else {
+            // Border slabs and unloaded cells can stop a move but aren't
+            // blocks to send a projectile hit to.
+            super::trident::clip(world, self.pos, motion)
+                .filter(|&(_, cell, _)| world.block(cell).is_some_and(|b| b != Block::AIR))
+        };
+        let reach = motion * block.map_or(1.0, |(t, ..)| t);
+        let steps = ((reach.length() / 0.2).ceil() as u32).clamp(1, 32);
+        for i in 1..=steps {
+            let next = self.pos + reach * (f64::from(i) / f64::from(steps));
             if let Some(mob) = self.snagged(next, mobs, index) {
                 self.hooked = Some(mob.uid);
                 self.vel = DVec3::ZERO;
@@ -260,25 +276,35 @@ impl Bobber {
                 self.follow(mobs, boss);
                 return;
             }
-            if world.block(cell).is_some_and(|b| b.holds_water()) {
-                self.vel.x *= 0.3;
-                self.vel.y *= 0.2;
-                self.vel.z *= 0.3;
-                self.pos = next;
-                self.state = State::Bobbing;
-                self.on_ground = false;
-                return;
-            }
-            if world.block(cell).is_some_and(|b| b.stops_flight()) {
-                self.vel = DVec3::ZERO;
-                if !self.on_ground {
-                    self.struck = Some(cell);
-                }
-                self.on_ground = true;
-                return;
-            }
-            self.pos = next;
         }
+        if let Some((_, cell, _)) = block {
+            // HitResult.distanceTo returns squared distance.
+            self.struck = Some(cell);
+            motion = motion.normalize_or_zero() * reach.length_squared();
+        }
+        if !was_grounded {
+            motion.y -= f64::from(0.03_f32);
+        }
+        if motion == DVec3::ZERO {
+            self.vel = DVec3::ZERO;
+            return;
+        }
+
+        // Entity.move on the server replaces onGround even on a zero
+        // move. Only a clipped downward step counts, never a wall hit.
+        let (min, max) = Shape::new(0.125, 0.25).aabb(self.pos);
+        let mut boxes = Vec::new();
+        let context = CollisionContext::entity(self.pos.y, 0.0, false);
+        physics::colliders_context(world, min.min(min + motion), max.max(max + motion), Some(context), &mut boxes);
+        let moved = physics::collide_with(&boxes, min, max, motion);
+        self.pos += moved;
+        self.on_ground = motion.y < 0.0 && moved.y != motion.y;
+        if self.on_ground || moved.x != motion.x || moved.z != motion.z {
+            motion = DVec3::ZERO;
+        } else if moved.y != motion.y {
+            motion.y = 0.0;
+        }
+        self.vel = motion * (0.92 * 20.0);
     }
 
     /// Java's `onHitEntity`: the first living mob whose box, widened by the
@@ -333,42 +359,36 @@ impl Bobber {
     /// toward the fluid surface weighted by a random factor, 0.9 sideways drag,
     /// a dip while a fish bites, gravity out of the water and 0.92 drag. The
     /// velocity is kept in blocks a second.
-    fn bob<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, rng: &mut Rng) {
-        self.tick_acc += dt as f32 * 20.0;
-        let mut steps = 0;
-        while self.tick_acc >= 1.0 && steps < 40 {
-            self.tick_acc -= 1.0;
-            steps += 1;
-            let cell = self.pos.floor().as_ivec3();
-            let in_water = world.block(cell).is_some_and(|b| b.holds_water());
-            let mut vy = self.vel.y / 20.0;
-            if in_water {
-                self.out_of_water = (self.out_of_water - 1).max(0);
-                let mut gap = self.pos.y + vy - f64::from(cell.y) - water_height(world, cell);
-                if gap.abs() < 0.01 {
-                    gap += gap.signum() * 0.1;
-                }
-                self.vel.x *= 0.9;
-                self.vel.z *= 0.9;
-                vy -= gap * f64::from(rng.next_f32()) * 0.2;
-                if self.biting {
-                    vy -= 0.1 * f64::from(rng.next_f32()) * f64::from(rng.next_f32());
-                }
-                let waiting = !self.biting;
-                self.tick_bite(world, cell, rng);
-                // v1.14 Track 19: `onSyncedDataUpdated`: a bite pulls the
-                // hook under.
-                if waiting && self.biting {
-                    vy = -0.4 * f64::from(0.6 + rng.next_f32() * 0.4);
-                }
-            } else {
-                self.out_of_water = (self.out_of_water + 1).min(10);
-                vy -= 0.03;
+    fn bob<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) {
+        let cell = self.pos.floor().as_ivec3();
+        let in_water = world.block(cell).is_some_and(|b| b.holds_water());
+        let mut vy = self.vel.y / 20.0;
+        if in_water {
+            self.out_of_water = (self.out_of_water - 1).max(0);
+            let mut gap = self.pos.y + vy - f64::from(cell.y) - water_height(world, cell);
+            if gap.abs() < 0.01 {
+                gap += gap.signum() * 0.1;
             }
-            self.vel.y = vy * 20.0;
-            self.pos += self.vel / 20.0;
-            self.vel *= 0.92;
+            self.vel.x *= 0.9;
+            self.vel.z *= 0.9;
+            vy -= gap * f64::from(rng.next_f32()) * 0.2;
+            if self.biting {
+                vy -= 0.1 * f64::from(rng.next_f32()) * f64::from(rng.next_f32());
+            }
+            let waiting = !self.biting;
+            self.tick_bite(world, cell, rng);
+            // v1.14 Track 19: `onSyncedDataUpdated`: a bite pulls the
+            // hook under.
+            if waiting && self.biting {
+                vy = -0.4 * f64::from(0.6 + rng.next_f32() * 0.4);
+            }
+        } else {
+            self.out_of_water = (self.out_of_water + 1).min(10);
+            vy -= 0.03;
         }
+        self.vel.y = vy * 20.0;
+        self.pos += self.vel / 20.0;
+        self.vel *= 0.92;
     }
 
     /// One Java tick of [`FishingHook.catchingFish`].
@@ -447,7 +467,7 @@ impl Bobber {
     #[cfg(test)]
     pub(super) fn retrieve<R: Random>(&self, rng: &mut Rng, loot: &mut R, owner_luck: i32, jungle: bool) -> Retrieve {
         let biome = Some(if jungle { "jungle" } else { "plains" });
-        let env = EntityEnv { dimension: crate::world::terrain::Dimension::Overworld, text: None, biome };
+        let env = EntityEnv { dimension: crate::world::terrain::Dimension::Overworld, text: None, biome, level: None };
         self.retrieve_in_level(rng, loot, owner_luck, &env, None)
     }
 
@@ -534,6 +554,9 @@ impl Bobber {
         }
         let hook = crate::loot_data::EntityView {
             kind: "minecraft:fishing_bobber".into(),
+            // Selectors in set_lore run as the hook in its entity level.
+            // A world borrowed for the biome or weather may be a proxy.
+            dimension: env.dimension.id().into(),
             pos: self.pos,
             velocity: self.vel,
             fishing_hook: Some(self.open_water),
@@ -773,6 +796,69 @@ mod tests {
 
     fn host_ctx() -> Ctx {
         Ctx::overworld(vec![super::super::Target::new(PlayerId::HOST, DVec3::new(0.5, 2.0, 0.5), true)], 1.0)
+    }
+
+    /// Java 26.4.1 server probe, a hook 0.1 above stone moving down 0.25
+    /// blocks per tick. The ray hits once. The box lands the next tick,
+    /// then a stationary move clears onGround even with stone still there.
+    #[test]
+    fn bobber_checks_the_ground_again_after_landing() {
+        let mut world = Grid::flat(-10);
+        world.set(IVec3::ZERO, Block::STONE);
+        let mut rng = Rng::new(2);
+        let mut b = Bobber::cast(PlayerId::HOST, DVec3::new(0.5, 1.1, 0.5), DVec3::NEG_Y, 0, 0, &mut rng);
+        b.vel = DVec3::NEG_Y * 5.0;
+        let ctx = host_ctx();
+        let heights = [1.0600000006705523, 1.0, 1.0, 1.0, 1.0, 0.9700000006705523, 0.9124000019580126];
+        for (i, y) in heights.into_iter().enumerate() {
+            if i == 4 {
+                world.set(IVec3::ZERO, Block::AIR);
+            }
+            assert!(b.update(0.05, &world, &mut rng, &ctx, &[], &MobIndex::default(), &Default::default()));
+            assert_eq!(b.struck.take(), (i == 0).then_some(IVec3::ZERO), "tick {i}");
+            assert_eq!(b.retrieve(&mut rng, &mut Rng::new(3), 0, false).wear, if i == 1 || i == 3 { 2 } else { 0 });
+            assert!((b.pos.y - y).abs() < 1e-10, "tick {i}: {}", b.pos.y);
+        }
+        assert_eq!(b.ground_ticks, 0);
+    }
+
+    #[test]
+    fn support_under_the_edge_of_the_hook_does_not_age_it_continuously() {
+        let mut world = Grid::flat(-10);
+        world.set(IVec3::ZERO, Block::STONE);
+        let mut rng = Rng::new(2);
+        let mut b = Bobber::cast(PlayerId::HOST, DVec3::new(-0.1, 1.01, 0.5), DVec3::NEG_Y, 0, 0, &mut rng);
+        b.vel = DVec3::ZERO;
+        let ctx = host_ctx();
+        let index = MobIndex::default();
+        let boss = Default::default();
+        // The server probe still had its hook after 1,204 ticks. Only
+        // its box reaches the block, so there's no ray hit.
+        for i in 0..1204 {
+            assert!(b.update(0.05, &world, &mut rng, &ctx, &[], &index, &boss));
+            assert_eq!(b.pos.y, 1.0);
+            assert_eq!(b.on_ground, i % 2 == 0);
+            assert_eq!(b.struck, None);
+        }
+        world.set(IVec3::ZERO, Block::AIR);
+        assert!(b.update(0.05, &world, &mut rng, &ctx, &[], &index, &boss));
+        assert!(b.pos.y < 1.0);
+        assert!(!b.on_ground);
+    }
+
+    #[test]
+    fn a_bobber_touching_a_wall_has_no_ground_below_it() {
+        let mut world = Grid::flat(-10);
+        world.set(IVec3::ZERO, Block::STONE);
+        let mut rng = Rng::new(2);
+        let mut b = Bobber::cast(PlayerId::HOST, DVec3::new(-0.24, 0.5, 0.5), DVec3::X, 0, 0, &mut rng);
+        b.vel = DVec3::X * 12.0;
+        for _ in 0..4 {
+            assert!(b.update(0.05, &world, &mut rng, &host_ctx(), &[], &MobIndex::default(), &Default::default()));
+            assert!(!b.on_ground);
+        }
+        assert_eq!(b.pos.x, -0.125, "the edge of the 0.25-wide box touches the wall");
+        assert!(b.vel.y < 0.0);
     }
 
     #[test]

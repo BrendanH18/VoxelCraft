@@ -13,8 +13,9 @@ use crate::atmosphere::{self, Rgb, Rgba, argb, rgb};
 use crate::commands::{display, parse::Particle};
 use crate::datapack::bare;
 use crate::particles::Kind;
+pub(crate) use attribute::expected_color;
 use attribute::{Entry, unit};
-use sound::{AmbientSounds, BackgroundMusic};
+pub(crate) use sound::{AmbientSounds, BackgroundMusic};
 
 /// Decode once. Ambient ticks can sample this list 1,334 times.
 fn provider(v: &Value) -> Result<Particle, String> {
@@ -153,7 +154,7 @@ impl Visuals {
         Ok(out)
     }
 
-    fn set(&mut self, name: &str, value: &Value) -> Result<(), String> {
+    pub(crate) fn set(&mut self, name: &str, value: &Value) -> Result<(), String> {
         let e = Entry::read(value)?;
         match name {
             "visual/fog_color" => self.fog_color = e.rgb(self.fog_color)?,
@@ -204,7 +205,7 @@ impl Visuals {
                 }
             }
             "audio/ambient_sounds" => self.ambient_sounds = AmbientSounds::parse(e.value()?)?,
-            "audio/background_music" => self.background_music = BackgroundMusic::parse(e.value()?)?,
+            "audio/background_music" => self.background_music = BackgroundMusic::parse(e.value()?, Value::as_bool)?,
             "audio/music_volume" => self.music_volume = e.unit(self.music_volume)?.clamp(0.0, 1.0),
             "audio/firefly_bush_sounds" => self.firefly_bush_sounds = e.boolean(self.firefly_bush_sounds)?,
             _ => return Err("unknown environment attribute".into()),

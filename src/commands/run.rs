@@ -24,7 +24,6 @@ use crate::particles::Request;
 use crate::rules::GameMode;
 use crate::simulation::damage::{Cause, DamageType};
 use crate::simulation::effects::Active;
-use crate::world::block::Block;
 use crate::world::terrain::{Biome, Dimension};
 
 const NOT_LOADED: &str = "That position is not loaded";
@@ -38,9 +37,13 @@ pub(super) const TOO_MUCH: &str = "The command does too much at once and stopped
 
 /// `Level.isInSpawnableBounds(BlockPos.containing(pos))` includes each
 /// negative edge, and excludes the positive one.
-pub(super) fn check_spawn_bounds(pos: DVec3) -> Result<(), String> {
+fn in_spawn_bounds(pos: DVec3) -> bool {
     let extent = DVec3::new(30_000_000.0, 20_000_000.0, 30_000_000.0);
-    if pos.cmpge(-extent).all() && pos.cmplt(extent).all() { Ok(()) } else { Err("Invalid position for summon".into()) }
+    pos.cmpge(-extent).all() && pos.cmplt(extent).all()
+}
+
+pub(super) fn check_spawn_bounds(pos: DVec3) -> Result<(), String> {
+    if in_spawn_bounds(pos) { Ok(()) } else { Err("Invalid position for summon".into()) }
 }
 
 /// v1.13 Track 7: takes the fuel for `n` of work from what a mod allows.
@@ -855,8 +858,7 @@ impl Server<'_> {
         pos: DVec3,
         rotation: Option<[f64; 2]>,
     ) -> Result<(), String> {
-        // `Level.isInSpawnableBounds`.
-        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
+        if !in_spawn_bounds(pos) {
             return Err("Invalid position for teleport".into());
         }
         let from = self.dimension_of(t);
@@ -907,7 +909,11 @@ impl Server<'_> {
             Target::Player(i) => {
                 let vitals = &mut self.players[i].session.vitals;
                 if !vitals.is_dead() {
-                    vitals.damage(f32::MAX, Cause::GENERIC_KILL, false);
+                    if vitals.damage(f32::MAX, Cause::GENERIC_KILL, false) > 0.0
+                        && let Some(l) = self.player_level(i)
+                    {
+                        self.players[i].session.hurt_sound(Cause::GENERIC_KILL, self.levels[l].entities);
+                    }
                     self.after_hit(i);
                 }
             }
@@ -944,6 +950,7 @@ impl Server<'_> {
         if self.rules.damage_immunity().blocks(cause) {
             return false;
         }
+        let level = self.player_level(i);
         let s = &mut *self.players[i].session;
         s.expect_hit(cause);
         let (points, toughness) = s.armor();
@@ -954,6 +961,9 @@ impl Server<'_> {
         });
         if landed <= 0.0 {
             return false;
+        }
+        if let Some(l) = level {
+            s.hurt_sound(cause, self.levels[l].entities);
         }
         if taken > 0.0 {
             s.sleeping = None;
@@ -1558,21 +1568,7 @@ fn facing(at: &At, to: DVec3) -> [f64; 2] {
 /// `Level.getHeight`: over the highest block of `cell`'s column that `map`
 /// counts, or the world's lowest cell in an empty one.
 pub(super) fn column_top(world: &crate::world::World, map: Heightmap, cell: IVec3) -> i32 {
-    let top = (world.min_y()..world.max_y())
-        .rev()
-        .find(|&y| world.get_block(cell.with_y(y)).is_some_and(|b| blocks_map(map, b)));
-    top.map_or(world.min_y(), |y| y + 1)
-}
-
-/// `Heightmap.Types.isOpaque`.
-fn blocks_map(map: Heightmap, b: Block) -> bool {
-    let solid = b.is_solid();
-    match map {
-        Heightmap::WorldSurface => b != Block::AIR,
-        Heightmap::OceanFloor => solid,
-        Heightmap::MotionBlocking => solid || b.is_fluid() || b.is_waterlogged(),
-        Heightmap::MotionBlockingNoLeaves => (solid || b.is_fluid() || b.is_waterlogged()) && !b.is_leaves(),
-    }
+    world.heightmap(map, cell.x, cell.z)
 }
 
 /// `AdvancementCommands.getAdvancements`.

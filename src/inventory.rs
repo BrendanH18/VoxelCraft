@@ -94,13 +94,14 @@ pub struct StackName(u32);
 type NameTable = (Vec<&'static str>, rustc_hash::FxHashMap<&'static str, u32>);
 static NAMES: std::sync::LazyLock<std::sync::RwLock<NameTable>> = std::sync::LazyLock::new(Default::default);
 
-/// v1.8 Track 5: the styles of the interned names that have some, by
-/// handle. A styled name's key in [`NAMES`] is [`STYLED_MARK`] and its
-/// component JSON, so it never meets a plain name's.
-static STYLED_NAMES: std::sync::LazyLock<std::sync::RwLock<rustc_hash::FxHashMap<u32, crate::text::Text>>> =
+/// Names stored as components, by handle. Both the intern key and the save
+/// field start with [`STYLED_MARK`]. Styled names follow with a JSON object.
+/// A literal name starting with the marker uses a JSON string, which older
+/// component readers also understand.
+static NAME_COMPONENTS: std::sync::LazyLock<std::sync::RwLock<rustc_hash::FxHashMap<u32, crate::text::Text>>> =
     std::sync::LazyLock::new(Default::default);
 
-/// What starts a styled name's key and its saved bytes.
+/// What starts a name stored as a component.
 const STYLED_MARK: char = '\u{1}';
 
 /// The most bytes a styled name's saved component JSON may take.
@@ -113,6 +114,9 @@ impl StackName {
         }
         if text.len() > STACK_NAME_MAX {
             return None;
+        }
+        if text.starts_with(STYLED_MARK) {
+            return Self::intern_component(&crate::text::Text::plain(text));
         }
         if let Some(&id) = NAMES.read().unwrap_or_else(|e| e.into_inner()).1.get(text) {
             return Some(Self(id));
@@ -142,6 +146,10 @@ impl StackName {
         if text.len() > STACK_NAME_MAX {
             return None;
         }
+        Self::intern_component(text)
+    }
+
+    fn intern_component(text: &crate::text::Text) -> Option<Self> {
         let key = format!("{STYLED_MARK}{}", crate::text::encode(text));
         if key.len() > STYLED_NAME_MAX {
             return None;
@@ -159,7 +167,7 @@ impl StackName {
         names.0.push(plain);
         let id = names.0.len() as u32;
         names.1.insert(key, id);
-        STYLED_NAMES.write().unwrap_or_else(|e| e.into_inner()).insert(id, text.clone());
+        NAME_COMPONENTS.write().unwrap_or_else(|e| e.into_inner()).insert(id, text.clone());
         Some(Self(id))
     }
 
@@ -173,8 +181,8 @@ impl StackName {
     /// v1.8 Track 5: the name with its styles (plain for most names).
     pub fn text(&self) -> Option<crate::text::Text> {
         let plain = self.as_str()?;
-        let styled = STYLED_NAMES.read().unwrap_or_else(|e| e.into_inner()).get(&self.0).cloned();
-        Some(styled.unwrap_or_else(|| crate::text::Text::from(plain)))
+        let component = NAME_COMPONENTS.read().unwrap_or_else(|e| e.into_inner()).get(&self.0).cloned();
+        Some(component.unwrap_or_else(|| crate::text::Text::from(plain)))
     }
 
     /// v1.12 Track 6: a styled name's component JSON, for records that keep
@@ -196,18 +204,32 @@ impl StackName {
     }
 
     pub(crate) fn to_hex(self) -> String {
-        let styled = self.text().filter(|t| t.is_styled()).map(|t| format!("{STYLED_MARK}{}", crate::text::encode(&t)));
-        let text = styled.as_deref().or(self.as_str()).unwrap_or("");
-        hex_text(text)
+        let plain = self.as_str().unwrap_or("");
+        match self.text() {
+            Some(text) if text.is_styled() || plain.starts_with(STYLED_MARK) => {
+                hex_text(&format!("{STYLED_MARK}{}", crate::text::encode(&text)))
+            }
+            _ => hex_text(plain),
+        }
     }
 
     pub(crate) fn from_hex(text: &str) -> Option<Self> {
         let decoded = read_hex_text(text, STYLED_NAME_MAX)?;
-        let text = decoded.as_str();
-        match text.strip_prefix(STYLED_MARK) {
-            Some(json) => Self::styled(&crate::text::from_json(&serde_json::from_str(json).ok()?)?),
-            None => Self::new(text),
+        if let Some(json) = decoded.strip_prefix(STYLED_MARK)
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(json)
+        {
+            if let Some(literal) = value.as_str().filter(|s| s.starts_with(STYLED_MARK)) {
+                return Self::new(literal);
+            }
+            if let Some(text) = crate::text::from_json(&value).filter(crate::text::Text::is_styled)
+                && let Some(name) = Self::styled(&text)
+            {
+                return Some(name);
+            }
         }
+        // Older saves wrote leading markers literally. Only a real component
+        // takes precedence when the same bytes could have meant either.
+        Self::new(&decoded)
     }
 }
 

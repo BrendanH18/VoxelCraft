@@ -307,11 +307,14 @@ pub fn precipitation(world: &World, x: i32, z: i32, ground: i32) -> Precipitatio
     }
 }
 
-/// How hard it rains on the player: the rain strength where they stand,
-/// or 0 in a dry biome.
+/// Rain strength in the listener's column, including rain on a roof.
+/// The mixer attenuates it under cover. For direct exposure use [`World::rains_on`].
 pub fn rain_at(world: &World, weather: &Weather, pos: DVec3) -> f32 {
+    if weather.strength <= 0.0 || !world.generator.dimension.can_have_weather() {
+        return 0.0;
+    }
     let p = pos.floor().as_ivec3();
-    let ground = world.surface_height(p.x, p.z).unwrap_or(p.y);
+    let ground = world.weather_surface(p.x, p.z).unwrap_or(p.y);
     match precipitation(world, p.x, p.z, ground) {
         Precipitation::Rain => weather.strength,
         _ => 0.0,

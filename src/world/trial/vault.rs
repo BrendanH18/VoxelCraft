@@ -56,12 +56,14 @@ impl Vault {
         }
     }
 
-    /// `ejectionProgress`: 0 at the first item, 1 at the last.
+    /// Java 26.4.1 `VaultServerData.ejectionProgress`, before popping the
+    /// stack. The last item, even a lone reward, has progress 1.
     pub fn ejection_progress(&self) -> f32 {
-        if self.total_ejections == 1 {
+        if self.total_ejections <= 1 {
             1.0
         } else {
-            1.0 - (self.items_to_eject.len() as f32 / self.total_ejections.max(1) as f32)
+            let remaining = self.items_to_eject.len().clamp(1, self.total_ejections as usize);
+            1.0 - (remaining - 1) as f32 / (self.total_ejections - 1) as f32
         }
     }
 

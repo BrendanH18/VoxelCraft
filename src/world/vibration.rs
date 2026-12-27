@@ -17,7 +17,7 @@
 //! when the event isn't in the listener's tag, from a spectator, from a
 //! source stepping carefully for the `ignore_vibrations_sneaking` events,
 //! from a source that dampens vibrations, or on a block in
-//! `dampens_vibrations`, and when wool occludes all six nudged rays.
+//! `dampens_vibrations`, and when tagged blocks occlude all six nudged rays.
 //! Accepted events become candidates of a `VibrationSelector`: per game
 //! tick the nearest wins, then the higher frequency. A candidate is chosen
 //! on a later tick, travels `floor(distance)` ticks and is received.
@@ -541,37 +541,39 @@ pub fn block_distance(a: DVec3, b: DVec3) -> f32 {
     (d.length_squared() as f32).sqrt()
 }
 
-/// Wool (`#minecraft:occludes_vibration_signals`).
+/// `#minecraft:occludes_vibration_signals` contains only full wool blocks by default.
 pub fn occludes(b: Block) -> bool {
     use crate::datapack::game_tags::{BlockTag, block_or};
     block_or(BlockTag::OccludesVibrationSignals, b, || b.wool_color().is_some())
 }
 
-/// `#minecraft:dampens_vibrations`: wool and carpets (VoxelCraft has no
-/// wool slabs or stairs).
+/// Java 26.4.1 `#minecraft:dampens_vibrations` includes wool carpets,
+/// stairs and slabs as well as full wool blocks.
 pub fn dampens(b: Block) -> bool {
-    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::DampensVibrations, b) {
-        return v;
-    }
-    let b = b.canonical();
-    b.wool_color().is_some() || b.carpet_color().is_some()
+    use crate::datapack::game_tags::{BlockTag, block_or};
+    block_or(BlockTag::DampensVibrations, b, || {
+        let b = b.canonical();
+        b.wool_color().is_some()
+            || b.carpet_color().is_some()
+            || super::slab_stair_states::family_base(b).is_some_and(|base| base.wool_color().is_some())
+    })
 }
 
 /// `VibrationSystem.Listener.isOccluded`: rays between the two cell
 /// centres, each nudged 1e-5 toward one of the six faces; occluded only
-/// when every ray meets wool.
+/// when every ray meets a block in `#occludes_vibration_signals`.
 pub fn occluded(get: impl Fn(IVec3) -> Option<Block>, from: DVec3, to: DVec3) -> bool {
     let from = from.floor() + DVec3::splat(0.5);
     let to = to.floor() + DVec3::splat(0.5);
     [DVec3::NEG_Y, DVec3::Y, DVec3::NEG_Z, DVec3::Z, DVec3::NEG_X, DVec3::X]
         .into_iter()
-        .all(|side| wool_in_line(&get, from + side * f64::from(1e-5_f32), to))
+        .all(|side| occluder_in_line(&get, from + side * f64::from(1e-5_f32), to))
 }
 
 /// `Level.isBlockInLine` with an occluding-block predicate: a voxel walk
 /// from `from` to `to`. A listener is at most 16 blocks away, so the walk
 /// is bounded.
-fn wool_in_line(get: &impl Fn(IVec3) -> Option<Block>, from: DVec3, to: DVec3) -> bool {
+fn occluder_in_line(get: &impl Fn(IVec3) -> Option<Block>, from: DVec3, to: DVec3) -> bool {
     let delta = to - from;
     let step = IVec3::from_array(delta.to_array().map(|v| {
         if v > 0. {
@@ -634,8 +636,7 @@ impl World {
     /// Posts `event` at `pos` (Java `GameEventDispatcher.post`): every
     /// block listener in range considers it now, and entity listeners
     /// (wardens) on their next tick. `affected` is the block the event
-    /// concerns (`GameEvent.Context.affectedState`); vibrations off wool
-    /// and carpets are dampened.
+    /// concerns (`GameEvent.Context.affectedState`), checked by [`dampens`].
     pub fn emit_game_event(&mut self, pos: DVec3, event: GameEvent, source: EventSource, affected: Option<Block>) {
         if self.remote || !pos.is_finite() {
             return;
@@ -740,7 +741,7 @@ impl World {
         self.redstone.tick
     }
 
-    /// Whether wool occludes every ray from `from` to `to`.
+    /// Whether tagged blocks occlude every ray from `from` to `to`.
     pub fn vibration_occluded(&self, from: DVec3, to: DVec3) -> bool {
         occluded(|p| self.get_block(p), from, to)
     }

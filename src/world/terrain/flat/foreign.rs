@@ -83,7 +83,18 @@ pub(super) fn place(level: &mut FlatLevel, cfg: &Value, rng: &mut Rng, p: IVec3)
             true
         }
         "chorus_plant" => {
-            if level.at(p) != Block::AIR || !eb::supports_chorus(level.at(p - IVec3::Y)) {
+            if level.at(p) != Block::AIR {
+                return Some(false);
+            }
+            // Java 26.4.1 ChorusPlantFeature checks #supports_chorus_plant.
+            // As in the End, its built-in value is just End stone.
+            let below = level.at(p - IVec3::Y);
+            let supported = if level.generation().live_support_tags() {
+                eb::supports_chorus(below)
+            } else {
+                below == Block::END_STONE
+            };
+            if !supported {
                 return Some(false);
             }
             let empty = |q: IVec3| level.at(q) == Block::AIR;

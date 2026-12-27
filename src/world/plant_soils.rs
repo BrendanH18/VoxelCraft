@@ -11,9 +11,14 @@
 
 use std::sync::LazyLock;
 
+use glam::IVec3;
+
 use super::block::{Block, StateSet};
+use super::mount_states::face_sturdy;
+use super::nether_biome_blocks::Vine;
+use super::{overworld_blocks as ob, plant_ages};
 use crate::commands::blocks::state_java_id;
-use crate::datapack::game_tags::{BlockTag, plant_support, support_tag};
+use crate::datapack::game_tags::{BlockTag, block_or, plant_support, support_tag};
 
 /// The tags of the plants [`Block::can_stay_on`] refuses some soil.
 const TAGS: [BlockTag; 9] = [
@@ -28,9 +33,26 @@ const TAGS: [BlockTag; 9] = [
     BlockTag::SupportsCrimsonFungus,
 ];
 
-/// Whether `plant` stands on `below`. A pack that changed the plant's tag for
-/// that block decides alone, as in [`Block::can_stay_on`].
+/// Whether `plant` stands on `below` in a running world.
 pub fn stands_on(plant: Block, below: Block) -> bool {
+    // TurtleEggBlock only needs sand to hatch. Like Block, it stays even
+    // when the block beneath it changes (e.g. brushing suspicious sand).
+    if ob::egg_count(plant).is_some() {
+        return true;
+    }
+    // Java 26.4.1 GrowingPlantBlock.canSurvive accepts another head as
+    // well as a body, before the neighbour turns that head into a body.
+    if plant_ages::is_kelp(plant) {
+        return !block_or(BlockTag::CannotSupportKelp, below, || below == Block::MAGMA)
+            && (plant_ages::is_kelp(below) || face_sturdy(below, IVec3::Y));
+    }
+    if matches!(Vine::of(plant), Some((Vine::Twisting, _))) {
+        return Vine::Twisting.supported_by(below);
+    }
+    if matches!(plant, ob::SEAGRASS | ob::TALL_SEAGRASS) {
+        return !block_or(BlockTag::CannotSupportSeagrass, below, || below == Block::MAGMA)
+            && face_sturdy(below, IVec3::Y);
+    }
     static SOILS: LazyLock<[(StateSet, StateSet); TAGS.len()]> = LazyLock::new(|| {
         TAGS.map(|tag| {
             let soils = crate::datapack::active::builtin_tag("block", tag.name()).unwrap_or_default();
@@ -46,18 +68,51 @@ pub fn stands_on(plant: Block, below: Block) -> bool {
             && plant_support(plant, below).is_none()
 }
 
+/// Ceiling support for cave vines during play. Superflat decoration
+/// retains the original `overworld_blocks::hangs_from` rules.
+pub(super) fn supports_cave_vines(above: Block) -> bool {
+    plant_ages::is_cave_vines(above) || face_sturdy(above, IVec3::NEG_Y)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use glam::IVec3;
-
     use super::*;
     use crate::world::World;
-    use crate::world::overworld_blocks as ob;
 
     fn named(id: &str) -> Block {
         crate::java_registry::block(id, "").unwrap()
+    }
+
+    /// Java 26.4.1 `canSurvive` on the two vertical faces of slabs
+    /// and every stair shape. A double slab supports both directions.
+    #[test]
+    fn growing_plants_check_the_entire_face_they_touch() {
+        use crate::world::block::Facing;
+        use crate::world::slab_stair_states::{Slab, SlabType, StairShape, Stairs, slab_id, stairs_id};
+        let check = |support, up, down| {
+            for plant in [ob::KELP, ob::KELP_PLANT, ob::SEAGRASS, ob::TALL_SEAGRASS] {
+                assert_eq!(stands_on(plant, support), up && support != Block::MAGMA, "{plant:?} on {support:?}");
+            }
+            assert_eq!(supports_cave_vines(support), down, "{support:?}");
+            assert_eq!(stands_on(Vine::Twisting.plant(), support), up, "{support:?}");
+            assert_eq!(Vine::Weeping.supported_by(support), down, "{support:?}");
+        };
+        for wet in [false, true] {
+            for kind in [SlabType::Top, SlabType::Bottom, SlabType::Double] {
+                check(slab_id(Slab { family: 2, kind, wet }), kind != SlabType::Bottom, kind != SlabType::Top);
+            }
+            for shape in StairShape::ALL {
+                for facing in Facing::ALL {
+                    for top in [false, true] {
+                        check(stairs_id(Stairs { family: 0, facing, top, shape, wet }), top, !top);
+                    }
+                }
+            }
+        }
+        check(Block::MAGMA, true, true);
+        check(Block::OAK_FENCE, false, false);
     }
 
     /// `#supports_vegetation`, `#supports_dry_vegetation` and

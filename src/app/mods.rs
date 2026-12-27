@@ -644,8 +644,8 @@ impl Game {
         self.mods.busy = false;
     }
 
-    /// The time in ticks with the whole days before it.
-    fn day_ticks(&self) -> i64 {
+    /// The absolute Overworld clock shared by mods, commands and level loot.
+    pub(super) fn day_ticks(&self) -> i64 {
         self.day_count.saturating_mul(24_000).saturating_add((self.day_time * 24_000.0).round() as i64)
     }
 
@@ -713,6 +713,7 @@ impl Game {
                 Change::DayTime(ticks) => {
                     self.day_count = ticks.div_euclid(24_000);
                     self.day_time = ticks.rem_euclid(24_000) as f64 / 24_000.0;
+                    self.update_all_level_environments();
                 }
                 Change::Weather(rain, thunder, ticks) => self.weather.command(rain, thunder, ticks),
                 Change::Rules => {

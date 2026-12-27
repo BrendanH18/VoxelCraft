@@ -623,7 +623,6 @@ fn monster_swim(kind: MobKind) -> bool {
             | K::PiglinBrute
             | K::Hoglin
             | K::Zoglin
-            | K::Strider
             | K::Pillager
             | K::Stray
             | K::Bogged
@@ -908,6 +907,8 @@ mod tests {
         assert_eq!(next_step(MobKind::Warden, 2.5), 3.05);
         assert_eq!(next_step(MobKind::Cow, 2.5), 3.0);
         assert_eq!(swim(MobKind::Zombie, false, false, None), Some(StepCue::HostileSwim));
+        // Strider extends Animal, inheriting Entity's swim sound.
+        assert_eq!(swim(MobKind::Strider, false, false, None), Some(StepCue::GenericSwim));
         assert_eq!(swim(MobKind::Cow, false, false, None), Some(StepCue::GenericSwim));
         assert_eq!(swim(MobKind::Salmon, false, false, None), Some(StepCue::FishSwim));
         assert_eq!(swim(MobKind::SkeletonHorse, false, true, None), Some(StepCue::SkeletonHorseStepWater));

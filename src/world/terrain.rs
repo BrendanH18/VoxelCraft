@@ -182,11 +182,14 @@ pub enum Generation {
     /// v1.9, so it keeps its own output, pinned by
     /// `generation_11_chunk_hashes_stay_identical`.
     V12 = 12,
+    /// v1.15: continuous stairs in the original woodland mansion templates
+    /// and Java 26.4.1's heightmap tags for terrain and generation herds.
+    V13 = 13,
 }
 
 impl Generation {
     /// What new worlds use.
-    pub const LATEST: Generation = Generation::V12;
+    pub const LATEST: Generation = Generation::V13;
     /// The `level.txt` key.
     pub const KEY: &'static str = "worldgen";
 
@@ -208,6 +211,7 @@ impl Generation {
             Some(Ok(10)) => Generation::V10,
             Some(Ok(11)) => Generation::V11,
             Some(Ok(12)) => Generation::V12,
+            Some(Ok(13)) => Generation::V13,
             Some(_) => {
                 log::warn!("unknown world generation {value:?}; using {:?}", Generation::LATEST);
                 Generation::LATEST
@@ -217,6 +221,13 @@ impl Generation {
 
     pub fn number(self) -> u8 {
         self as u8
+    }
+
+    /// Unedited chunks regenerate after pack reloads. From generation 13,
+    /// feature placement and cleanup both use built-in support rules.
+    /// Earlier worlds keep the original pack-dependent checks.
+    pub(super) fn live_support_tags(self) -> bool {
+        self < Self::V13
     }
 }
 
@@ -715,7 +726,7 @@ impl Generator {
             Some(s) => options::sets_for_biomes(options.structure_sets(shape), s.terrain().possible()),
             None => options::structure_sets(&options, shape),
         };
-        let flat = flat::Flat::of(&options, shape);
+        let flat = flat::Flat::of(&options, shape, generation);
         let fixed_biome = options::fixed_biome(&options, shape)
             .or_else(|| source.filter(|_| shape == Dimension::Overworld)?.terrain().fixed());
         let p = |salt: u64| Perlin::new(seed ^ salt.wrapping_mul(0x2545_F491_4F6C_DD1D));
@@ -2444,7 +2455,7 @@ impl Generator {
                 let i = index(l.x as usize, 0, l.z as usize);
                 if p.y - 1 == col.height
                     && blocks[i] == Block::AIR
-                    && super::eyeblossom::CLOSED.can_stay_on(self.ground_block(col, p.x, p.z))
+                    && super::eyeblossom::CLOSED.can_generate_on(self.generation, self.ground_block(col, p.x, p.z))
                 {
                     blocks[i] = super::eyeblossom::CLOSED;
                 }
@@ -2454,7 +2465,8 @@ impl Generator {
                 continue;
             }
             let (x, y, z) = (l.x as usize, l.y as usize, l.z as usize);
-            if blocks[index(x, y, z)] == Block::AIR && super::eyeblossom::CLOSED.can_stay_on(blocks[index(x, y - 1, z)])
+            if blocks[index(x, y, z)] == Block::AIR
+                && super::eyeblossom::CLOSED.can_generate_on(self.generation, blocks[index(x, y - 1, z)])
             {
                 blocks[index(x, y, z)] = super::eyeblossom::CLOSED;
             }
@@ -3131,6 +3143,7 @@ mod tests {
         assert_eq!(Generation::from_prop(Some("10")), Generation::V10);
         assert_eq!(Generation::from_prop(Some("11")), Generation::V11);
         assert_eq!(Generation::from_prop(Some("12")), Generation::V12);
+        assert_eq!(Generation::from_prop(Some("13")), Generation::V13);
         assert_eq!(Generation::from_prop(Some("99")), Generation::LATEST);
         assert_eq!(Generation::from_prop(Some(&Generation::LATEST.number().to_string())), Generation::LATEST);
         assert_eq!(Generator::new(1).generation, Generation::LATEST);

@@ -96,7 +96,7 @@ impl Mob {
         if d2 >= threshold {
             return true;
         }
-        if crate::entity::endermite::within_melee(self.pos, self.shape(), v.pos, v.shape) {
+        if self.in_melee_reach(v.pos, v.shape) {
             return false;
         }
         // `navigation.getPath()`, else `createPath(target, 0)`: true only

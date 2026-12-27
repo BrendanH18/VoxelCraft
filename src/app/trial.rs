@@ -50,6 +50,10 @@ impl Game {
                         take_trial_omen(&mut bot.agent.session, ticks);
                     }
                 }
+                TrialOutcome::VaultEject { pos, pitch } => {
+                    let sound = crate::audio::Sound::Breeze(voxelcraft::entity::breeze::Cue::VaultEject);
+                    self.audio.play(sound, Some(pos), 1.0, (pitch, pitch));
+                }
             }
         }
         self.tick_cages();
@@ -68,4 +72,37 @@ impl Game {
         let players: Vec<glam::DVec3> = host.into_iter().chain(others).collect();
         self.world.tick_cages(|cage| players.iter().any(|p| p.distance_squared(cage) < 16.0 * 16.0));
     }
+}
+
+#[test]
+fn a_vault_forwards_one_pitched_block_sound_per_reward() {
+    use crate::audio::{Sound, SoundSource};
+    use crate::inventory::Stack;
+    use crate::world::block::Facing;
+    use crate::world::trial::{TRIAL_KEY, VaultState, vault::VaultUse, vault_block};
+    use glam::{DVec3, IVec2, IVec3};
+    let (mut game, dir) = super::server::tests::open_test_server("vault-audio");
+    game.world.load_test_column(IVec2::ZERO, 63);
+    let cell = IVec3::new(8, 64, 8);
+    game.world.set_block(cell, vault_block(Facing::North, VaultState::Active, false));
+    assert_eq!(game.world.use_vault(cell, 0, Some(Stack::new(TRIAL_KEY, 1))), VaultUse::Unlocked { consumed: 1 });
+    let n = game.world.trial_vault(cell).unwrap().total_ejections;
+    game.audio.tap = Some(Vec::new());
+    for _ in 0..(34 + n * 20) {
+        game.world.maps.game_ticks += 1;
+        game.tick_trial();
+    }
+    let sound = Sound::Breeze(voxelcraft::entity::breeze::Cue::VaultEject);
+    let tapped = game.audio.tap.take().unwrap();
+    let plays: Vec<_> = tapped.iter().filter(|p| p.0 == sound).collect();
+    assert_eq!(plays.len(), n as usize);
+    let center = cell.as_dvec3() + DVec3::splat(0.5);
+    for (i, &&(_, pos, gain, (lo, hi), source, hurt)) in plays.iter().enumerate() {
+        assert_eq!(hurt, None);
+        assert_eq!((pos, gain, lo, source), (Some(center), 1.0, hi, SoundSource::Blocks));
+        let expected = if n == 1 { 1.2 } else { 0.8 + 0.4 * i as f32 / (n - 1) as f32 };
+        assert!((lo - expected).abs() < 1e-6);
+    }
+    drop(game);
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -402,8 +402,11 @@ impl World {
                 }
             }
         }
-        if egg {
-            self.set_block_unlit(origin + IVec3::Y * 4, Block::DRAGON_EGG);
+        if egg && self.is_loaded(origin + IVec3::Y * 3) {
+            // EnderDragonFight.setDragonKilled uses MOTION_BLOCKING
+            // after rebuilding the portal. A player may have built above it.
+            let y = self.heightmap(super::heightmap::Heightmap::MotionBlocking, origin.x, origin.z);
+            self.set_block_unlit(origin.with_y(y), Block::DRAGON_EGG);
         }
         self.update_block_light();
     }
@@ -521,6 +524,25 @@ mod tests {
             }
         }
         assert!(found > 0);
+    }
+
+    #[test]
+    fn the_first_egg_uses_the_fights_heightmap_above_a_modified_podium() {
+        let g = Arc::new(Generator::with_generation(5, Dimension::End, crate::world::terrain::Generation::V13));
+        let origin = g.end().unwrap().podium();
+        let mut w = World::new_headless(g, Default::default(), 2);
+        w.load_ground_now(origin, 4);
+        let top = origin + IVec3::Y * 30;
+        w.set_block(top, Block::LEAVES);
+        w.edit_exact_flags(
+            top + IVec3::Y * 3,
+            crate::world::overworld_blocks::snow_layer(8),
+            crate::world::redstone_order::flags::STRICT,
+        );
+        w.open_exit_portal(true);
+        assert_eq!(w.get_block(top + IVec3::Y), Some(Block::DRAGON_EGG));
+        assert_eq!(w.get_block(top), Some(Block::LEAVES));
+        assert_eq!(w.get_block(origin + IVec3::Y * 4), Some(Block::AIR));
     }
 
     #[test]

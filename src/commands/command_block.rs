@@ -3,9 +3,8 @@
 //! `executeChain`, `BaseCommandBlock.performCommand` and
 //! `MinecartCommandBlock.activateMinecart`).
 //!
-//! The world notes which blocks' scheduled ticks fired
-//! ([`World::take_command_block_ticks`](crate::world::World::take_command_block_ticks))
-//! and the entities which carts an activator rail set off; this pass runs
+//! The world records the position and kind of each block whose tick fired
+//! and the entities record which carts an activator rail set off. This pass runs
 //! them once the world's tick is done, so a command can reach every level
 //! and every player as one typed in chat does.
 
@@ -16,6 +15,7 @@ use super::reader::{Reader, error_lines};
 use super::{SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
 use crate::entity::targets::Key;
+use crate::text::Text;
 use crate::world::command_block::{self as cb, Base, Kind};
 
 /// `BaseCommandBlock`'s easter egg: the command `Searge` (any case).
@@ -26,10 +26,8 @@ const SEARGE_OUTPUT: &str = "#itzlipofutzli";
 /// lines and the errors.
 struct Ran {
     successes: i32,
-    feedback: Vec<String>,
+    feedback: Vec<super::Feedback>,
     errors: Vec<String>,
-    /// v1.12 Track 6: the lines Java broadcasts to the operators.
-    told: Vec<crate::text::Text>,
 }
 
 /// `[HH:mm:ss] `, the stamp `LastOutput` starts with. `clock` is the local
@@ -47,9 +45,9 @@ impl Server<'_> {
     pub fn run_command_blocks(&mut self, clock: i64) {
         for l in 0..self.levels.len() {
             self.run_structure_edges(l);
-            let fired = self.levels[l].world.take_command_block_ticks();
-            for p in fired {
-                self.tick_command_block(l, p, clock);
+            let fired = self.levels[l].world.take_command_block_ticks_with_kind();
+            for (p, kind) in fired {
+                self.tick_command_block(l, p, kind, clock);
             }
             for i in self.levels[l].entities.take_command_carts() {
                 self.activate_command_cart(l, i, clock);
@@ -58,10 +56,11 @@ impl Server<'_> {
         self.finish();
     }
 
-    /// `CommandBlock.tick`.
-    fn tick_command_block(&mut self, l: usize, p: IVec3, clock: i64) {
+    /// `ServerLevel.tickBlock` checks the scheduled block type immediately
+    /// before `CommandBlock.tick`, even when two ticks are due together.
+    fn tick_command_block(&mut self, l: usize, p: IVec3, kind: Kind, clock: i64) {
         let world = &mut *self.levels[l].world;
-        let Some(s) = world.get_block(p).and_then(cb::decode) else { return };
+        let Some(s) = world.get_block(p).and_then(cb::decode).filter(|s| s.kind == kind) else { return };
         let Some(e) = world.command_block(p) else { return };
         let command_set = !e.base.command.is_empty();
         let was_met = e.condition_met;
@@ -148,7 +147,7 @@ impl Server<'_> {
             level: PermissionLevel::Gamemasters,
         };
         let now = world.command_game_time();
-        let name = base.name().to_string();
+        let name = base.display_name();
         let timed = !base.command.eq_ignore_ascii_case(SEARGE);
         let ran = self.perform(&mut base, &source, &name, now, clock);
         // Only the run's bookkeeping goes back: a command that changed this
@@ -186,7 +185,7 @@ impl Server<'_> {
             level: PermissionLevel::Gamemasters,
         };
         let now = self.levels[l].world.command_game_time();
-        let name = self.name(target);
+        let name = self.display_text(target);
         let timed = !base.command.eq_ignore_ascii_case(SEARGE);
         let ran = self.perform(&mut base, &source, &name, now, clock);
         if let Some(cart) = self.levels[l].entities.minecarts.get_mut(i) {
@@ -196,7 +195,7 @@ impl Server<'_> {
 
     /// `BaseCommandBlock.performCommand`. `false` when it already ran at
     /// this game time (which ends a chain).
-    fn perform(&mut self, base: &mut Base, source: &Source, name: &str, now: i64, clock: i64) -> bool {
+    fn perform(&mut self, base: &mut Base, source: &Source, name: &Text, now: i64, clock: i64) -> bool {
         if now == base.last_execution {
             return false;
         }
@@ -217,8 +216,7 @@ impl Server<'_> {
             base.success_count = ran.successes;
             // `CloseableCommandBlockSource` exists only with Track Output.
             if base.track_output {
-                let tells = self.tells();
-                let last = ran.errors.last().or(ran.feedback.last().filter(|_| tells));
+                let last = ran.errors.last().or_else(|| ran.feedback.iter().rev().find(|e| e.tell).map(|e| &e.line));
                 if let Some(line) = last {
                     base.last_output = Some(format!("{}{line}", stamp(clock)));
                 }
@@ -226,10 +224,8 @@ impl Server<'_> {
                 // only the lines Java broadcasts, to every operator while
                 // `send_command_feedback` is on and to the log while
                 // `log_admin_commands` is.
-                if self.rules.bool("command_block_output") {
-                    for line in &ran.told {
-                        self.inform_admins(None, &crate::text::Text::plain(name), line, true);
-                    }
+                for entry in &ran.feedback {
+                    self.inform_admins(None, name, entry, true);
                 }
             }
         }
@@ -241,7 +237,7 @@ impl Server<'_> {
     /// block. CommandSource.NULL discards success, error and admin output.
     pub(super) fn sign_command(&mut self, source: &Source, name: &str, input: &str) {
         let start = self.outputs.len();
-        self.command(source, name, input);
+        self.command(source, &Text::plain(name), input);
         self.finish();
         for output in &mut self.outputs[start..] {
             if let super::Output::World(id, line) = output {
@@ -251,14 +247,9 @@ impl Server<'_> {
     }
 
     /// `Commands.performPrefixedCommand` for a command block's line.
-    fn command(&mut self, source: &Source, name: &str, input: &str) -> Ran {
+    fn command(&mut self, source: &Source, name: &Text, input: &str) -> Ran {
         let line = input.strip_prefix('/').unwrap_or(input);
-        let refused = || Ran {
-            successes: 0,
-            feedback: Vec::new(),
-            errors: crate::agent::unknown_command(line).into(),
-            told: Vec::new(),
-        };
+        let refused = || Ran { successes: 0, feedback: Vec::new(), errors: crate::agent::unknown_command(line).into() };
         if !source.level.allows(line) {
             return refused();
         }
@@ -267,12 +258,12 @@ impl Server<'_> {
             Ok(c) if c.allowed(source.level) => c,
             Ok(_) => return refused(),
             Err(e) => {
-                return Ran { successes: 0, feedback: Vec::new(), errors: error_lines(line, &e), told: Vec::new() };
+                return Ran { successes: 0, feedback: Vec::new(), errors: error_lines(line, &e) };
             }
         };
         self.spent = 0;
         self.successes = 0;
-        let before = self.source_name.replace(name.to_string());
+        let before = self.source_name.replace(name.clone());
         // v1.6 Track 2: through the function queue, so `/function` runs.
         let result = self.run_in_context(source, &cmd);
         self.source_name = before;
@@ -286,13 +277,7 @@ impl Server<'_> {
         let mut errors = std::mem::take(&mut self.failures);
         errors.extend(result.err());
         let feedback = std::mem::take(&mut self.feedback);
-        let told = std::mem::take(&mut self.said)
-            .into_iter()
-            .zip(&feedback)
-            .filter(|((broadcast, _), _)| *broadcast)
-            .map(|((_, styled), line)| styled.unwrap_or_else(|| crate::text::Text::from(line.as_str())))
-            .collect();
-        Ran { successes, feedback, errors, told }
+        Ran { successes, feedback, errors }
     }
 }
 

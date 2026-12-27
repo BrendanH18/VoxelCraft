@@ -15,6 +15,8 @@
 pub mod builtin;
 pub mod component_preds;
 pub mod condition;
+pub(crate) mod enchantments;
+pub mod environment;
 pub mod function;
 pub mod lore;
 pub mod number;
@@ -215,6 +217,7 @@ pub struct EntityView {
     pub rotation: [f64; 2],
     pub bounds: Option<(DVec3, DVec3)>,
     pub pos: DVec3,
+    /// Blocks per second, as measured by movement predicates.
     pub velocity: DVec3,
     pub fall_distance: f64,
     /// Java's dimension id, namespaced.
@@ -277,7 +280,8 @@ pub trait Env {
     fn block(&self, _p: IVec3) -> Option<BlockView> {
         None
     }
-    /// The fluid there: Java's id and properties.
+    /// The fluid there, including `minecraft:empty` in a dry cell.
+    /// `None` means the cell is unavailable.
     fn fluid(&self, _p: IVec3) -> Option<BlockView> {
         None
     }
@@ -290,6 +294,16 @@ pub trait Env {
     }
     fn dimension(&self) -> String {
         "minecraft:overworld".into()
+    }
+    /// Live levels keep their immutable definition even if a later world
+    /// reuses the same resource key. Lightweight contexts can give just an id.
+    fn level(&self) -> Option<crate::world::terrain::Dimension> {
+        crate::world::terrain::Dimension::from_id(&self.dimension())
+    }
+    /// Faded weather strengths for environment attributes. The thunder
+    /// level is already scaled by rain.
+    fn weather(&self) -> crate::atmosphere::Weather {
+        crate::atmosphere::Weather { rain: f32::from(self.raining()), thunder: f32::from(self.thundering()) }
     }
     fn light(&self, _p: IVec3) -> i32 {
         15
@@ -510,6 +524,10 @@ pub struct Registries {
     /// their own snapshot, including during reload validation.
     sets: sets::Sets,
     potion_tags: BTreeMap<String, Vec<crate::potion::Potion>>,
+    enchantment_tags: Option<BTreeMap<String, Vec<String>>>,
+    /// Direct holder lists can refer to a pack definition without ever
+    /// using a tag. Validate them against the same candidate snapshot.
+    pack_enchantments: BTreeSet<String>,
     pub item_modifiers: BTreeMap<String, Function>,
     pub loot_tables: BTreeMap<String, Arc<table::Table>>,
     /// A broken pack file shadows the built-in table for this install.
@@ -607,6 +625,8 @@ impl Registries {
         );
         out.add_providers(&packs.files("context_float_provider"), &packs.files("context_int_provider"));
         out.sets = sets::Sets::load(packs, &out);
+        out.enchantment_tags = Some(crate::datapack::active::resolve_kind(packs, "enchantment"));
+        out.pack_enchantments = packs.ids("enchantment").into_iter().collect();
         out.potion_tags = resolve_tags(&packs.tags("tags/potion"), |id| Potion::from_id(id).is_some())
             .into_iter()
             .map(|(tag, ids)| (tag, ids.iter().filter_map(|id| Potion::from_id(id)).collect()))

@@ -535,15 +535,10 @@ impl Mob {
         path::static_type(world, cell) == path::PathType::Walkable
     }
 
-    /// `maxUpStep` for a walker (`STEP_HEIGHT`; 1.0 while steered by a rider).
+    /// `LivingEntity.maxUpStep`: a controlling player sets a minimum of 1.
     fn ground_step_height(&self) -> f64 {
-        if matches!(self.kind, MobKind::CopperGolem | MobKind::Ravager)
-            || self.mount.as_ref().is_some_and(|s| s.controlled())
-        {
-            1.0
-        } else {
-            self.step_height()
-        }
+        let step = self.step_height();
+        if self.mount.as_ref().is_some_and(|s| s.controlled()) { step.max(1.0) } else { step }
     }
 
     /// `LivingEntity.jumpFromGround`.

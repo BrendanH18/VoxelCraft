@@ -11,7 +11,7 @@ use voxelcraft::{
         World, bed_facing,
         block::{Block, Facing},
         chunk::ChunkData,
-        overworld_blocks as ob,
+        copper, gadgets, overworld_blocks as ob,
         plant_ages::{Head, MAX_AGE},
         snowy,
         storage::{LevelInfo, Storage},
@@ -21,6 +21,9 @@ use voxelcraft::{
 };
 
 const Y: i32 = 146;
+const SEAGRASS: IVec3 = IVec3::new(12, Y, 36);
+const NOTE: IVec3 = IVec3::new(24, Y, 34);
+const CHEST: IVec3 = IVec3::new(22, Y, 34);
 
 /// Every vine mask at its own cell, each face against glass so it holds;
 /// then the other states, old and new.
@@ -34,10 +37,17 @@ fn states() -> Vec<(IVec3, Block)> {
         let x = 1 + i as i32 * 2;
         out.push((IVec3::new(x, Y + 3, 20), Head::CaveVines { berries: false }.at(age)));
         out.push((IVec3::new(x, Y + 3, 22), Head::CaveVines { berries: true }.at(age)));
+        out.push((IVec3::new(x, Y, 36), Head::Kelp.at(age)));
     }
+    out.push((SEAGRASS, ob::TALL_SEAGRASS));
+    out.push((SEAGRASS + IVec3::Y, ob::TALL_SEAGRASS_TOP));
     out.push((IVec3::new(20, Y, 20), snowy::SNOWY_PODZOL));
     out.push((IVec3::new(22, Y, 20), snowy::SNOWY_MYCELIUM));
     out.push((IVec3::new(24, Y, 20), ob::PODZOL));
+    out.push((NOTE - IVec3::Y, copper::block(copper::Family::Block, copper::Stage::Weathered, 0)));
+    out.push((NOTE, gadgets::note(17, false)));
+    out.push((CHEST, Block::CHEST));
+    out.push((CHEST + IVec3::Y, Block::GLOWSTONE));
     // v1.15: all map-making states including wet partners and orientations.
     use voxelcraft::world::technical_blocks::{FIRST, LAST};
     for id in FIRST..=LAST {
@@ -136,6 +146,16 @@ fn block_states_worker() {
         for &(p, b) in &all {
             assert_eq!(world.get_block(p), Some(b), "loaded at {p}");
         }
+        world.set_block(SEAGRASS + IVec3::Y, Block::AIR);
+        assert_eq!(world.get_block(SEAGRASS), Some(Block::WATER));
+        assert_eq!(world.get_block(SEAGRASS + IVec3::Y), Some(Block::WATER));
+        // The original ids alone recover lid clearance and the instrument.
+        assert!(world.chest_opens(CHEST));
+        assert!(world.strike_note(NOTE));
+        assert_eq!(world.notes.pop(), Some((NOTE, 17, gadgets::Instrument::TrumpetWeathered as u8)));
+        world.set_block(NOTE - IVec3::Y, Block::OBSIDIAN);
+        assert!(world.strike_note(NOTE));
+        assert_eq!(world.notes.pop(), Some((NOTE, 17, gadgets::Instrument::BassDrum as u8)));
         // The saved original states mean what they meant: a one-face vine,
         // age-0 heads, a red bed whose head lies beside its foot.
         assert_eq!(vines::faces(ob::VINE), Some(bit(Facing::South)));

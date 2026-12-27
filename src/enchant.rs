@@ -962,21 +962,27 @@ fn offer_cost(rng: &mut JavaRandom, slot: usize, bookshelves: u32, item: Enchant
 }
 
 /// The enchantment set a roll draws from (the `options` holder set).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Options {
+#[derive(Clone, Copy, Debug)]
+enum Options<'a> {
     /// `#minecraft:in_enchanting_table` (= `#non_treasure`).
     Table,
     /// `#minecraft:on_random_loot`: `#non_treasure` plus both curses, frost
     /// walker and mending.
-    RandomLoot,
+    RandomLoot(Option<&'a crate::loot_data::Registries>),
 }
 
-impl Options {
+impl Options<'_> {
     /// The holder set in Java's iteration order (the tag's file order).
-    fn holders(self) -> &'static [Enchantment] {
+    fn holders(self) -> std::borrow::Cow<'static, [Enchantment]> {
+        use std::borrow::Cow;
         match self {
-            Options::Table => &NON_TREASURE,
-            Options::RandomLoot => &ON_RANDOM_LOOT,
+            Options::Table => Cow::Borrowed(&NON_TREASURE),
+            Options::RandomLoot(None) => Cow::Borrowed(&ON_RANDOM_LOOT),
+            Options::RandomLoot(Some(registry)) => {
+                use crate::loot_data::enchantments;
+                let ids = enchantments::tag(Some(registry), "on_random_loot").unwrap_or_default();
+                Cow::Owned(ids.iter().filter_map(|id| enchantments::by_id(id)).collect())
+            }
         }
     }
 }
@@ -984,10 +990,10 @@ impl Options {
 /// Java's `getAvailableEnchantmentResults`: the best level of each
 /// enchantment in `options` that a modified level of `power` can roll on
 /// `item`, in the options' order.
-fn available(power: u32, item: Item, options: Options) -> Vec<(Enchantment, u8)> {
+fn available(power: u32, item: Item, options: Options<'_>) -> Vec<(Enchantment, u8)> {
     let book = item == Item::BOOK;
     let mut out = Vec::new();
-    for &e in options.holders() {
+    for &e in options.holders().iter() {
         let d = e.def();
         if !(book || e.is_primary_item(item)) {
             continue;
@@ -1024,7 +1030,7 @@ fn select<R: crate::world::loot::Random>(
     rng: &mut R,
     item: impl Into<Enchantee>,
     cost: u32,
-    options: Options,
+    options: Options<'_>,
 ) -> Vec<(Enchantment, u8)> {
     let Enchantee { item, value } = item.into();
     // `Enchantable` holds any positive int; past this nothing changes.
@@ -1038,13 +1044,16 @@ fn select<R: crate::world::loot::Random>(
     level += rng.bounded((ench / 4 + 1) as u32) as i32;
     let f = (rng.float() + rng.float() - 1.0) * 0.15;
     level = ((level as f32 + level as f32 * f + 0.5).floor() as i32).max(1);
-    let mut options = available(level as u32, item, options);
-    if let Some(first) = weighted_pick(rng, &options) {
+    let mut candidates = available(level as u32, item, options);
+    if let Some(first) = weighted_pick(rng, &candidates) {
         picked.push(first);
         while rng.bounded(50) as i32 <= level {
             let (last, _) = *picked.last().expect("picked one");
-            options.retain(|&(e, _)| last.compatible(e));
-            match weighted_pick(rng, &options) {
+            candidates.retain(|&(e, _)| match options {
+                Options::Table => last.compatible(e),
+                Options::RandomLoot(r) => crate::loot_data::enchantments::compatible(r, last, e),
+            });
+            match weighted_pick(rng, &candidates) {
                 Some(next) => picked.push(next),
                 None => break,
             }
@@ -1075,7 +1084,8 @@ fn offer_list(rng: &mut JavaRandom, item: Enchantee, cost: u32) -> Vec<(Enchantm
 /// no enchantment is removed from a book.
 pub fn enchant_with_levels<R: crate::world::loot::Random>(rng: &mut R, item: Item, levels: u32) -> (Item, Enchants) {
     let mut enchants = Enchants::NONE;
-    for (e, level) in select(rng, item, levels, Options::RandomLoot) {
+    let registry = crate::datapack::game_loot::registries();
+    for (e, level) in select(rng, item, levels, Options::RandomLoot(registry.as_deref())) {
         enchants.set(e, level);
     }
     (if item == Item::BOOK { Item::ENCHANTED_BOOK } else { item }, enchants)
@@ -1627,15 +1637,17 @@ mod tests {
     /// crossbow's, and the curses, Frost Walker and Mending last.
     #[test]
     fn rolls_walk_the_options_in_tag_order() {
-        for (options, order) in [(Options::Table, &NON_TREASURE[..]), (Options::RandomLoot, &ON_RANDOM_LOOT[..])] {
+        for (options, order) in [(Options::Table, &NON_TREASURE[..]), (Options::RandomLoot(None), &ON_RANDOM_LOOT[..])]
+        {
             for power in [1, 15, 30, 50] {
                 let got: Vec<_> = available(power, Item::BOOK, options).into_iter().map(|(e, _)| e).collect();
                 let want: Vec<_> = order.iter().copied().filter(|e| got.contains(e)).collect();
                 assert_eq!(got, want, "{options:?} at {power}");
             }
         }
-        let at =
-            |power| available(power, Item::BOOK, Options::RandomLoot).into_iter().map(|(e, _)| e).collect::<Vec<_>>();
+        let at = |power| {
+            available(power, Item::BOOK, Options::RandomLoot(None)).into_iter().map(|(e, _)| e).collect::<Vec<_>>()
+        };
         let rod = at(30);
         let (luck, lure) = (
             rod.iter().position(|&e| e == Enchantment::LuckOfTheSea),
@@ -1846,7 +1858,9 @@ mod loot_metadata_tests {
         for power in 1..=100 {
             assert!(!available(power, legs, Options::Table).iter().any(|(e, _)| *e == Enchantment::SwiftSneak));
             assert!(
-                !available(power, Item::BOOK, Options::RandomLoot).iter().any(|(e, _)| *e == Enchantment::SwiftSneak)
+                !available(power, Item::BOOK, Options::RandomLoot(None))
+                    .iter()
+                    .any(|(e, _)| *e == Enchantment::SwiftSneak)
             );
         }
         let old = Enchants::NONE.with(Enchantment::Mending, 1).with(Enchantment::QuickCharge, 3);

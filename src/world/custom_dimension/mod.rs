@@ -20,6 +20,7 @@ use crate::datapack::DataPacks;
 pub use terrain::Terrain;
 pub use types::{BedRule, Clock, DimensionType, Gameplay};
 pub use visual::Visuals;
+pub(crate) use visual::{AmbientSounds, BackgroundMusic, expected_color};
 
 /// Limits on one world (also checked for a LAN host). A world may keep
 /// every level it visits open. They share one streaming worker pool.

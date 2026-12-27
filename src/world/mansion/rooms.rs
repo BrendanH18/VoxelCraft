@@ -26,6 +26,7 @@ use glam::IVec3;
 use super::{Mirror, Rotation, transform_facing};
 use crate::entity::MobKind;
 use crate::world::block::{Block, Facing};
+use crate::world::terrain::Generation;
 
 /// A data marker (`handleDataMarker`'s metadata).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -375,8 +376,21 @@ impl Template {
 
 /// Template `i` of [`TEMPLATES`], built on first use.
 pub fn template(i: u8) -> &'static Template {
-    static ALL: OnceLock<Vec<Template>> = OnceLock::new();
-    &ALL.get_or_init(|| TEMPLATES.iter().map(build).collect())[i as usize]
+    for_generation(i, Generation::LATEST)
+}
+
+/// The three rooms with flights changed in generation 13. All other
+/// templates are shared, including when two worlds are open together.
+pub(super) fn for_generation(i: u8, generation: Generation) -> &'static Template {
+    static ALL: [OnceLock<Template>; TEMPLATES.len()] = [const { OnceLock::new() }; TEMPLATES.len()];
+    static OLD: [OnceLock<Template>; 3] = [const { OnceLock::new() }; 3];
+    let f = &TEMPLATES[i as usize];
+    if generation < Generation::V13
+        && let Some(index) = ["entrance", "1x2_c_stairs", "1x2_d_stairs"].iter().position(|&name| name == f.name)
+    {
+        return OLD[index].get_or_init(|| build(f, true));
+    }
+    ALL[i as usize].get_or_init(|| build(f, false))
 }
 
 type P = (i32, i32, i32);
@@ -433,6 +447,7 @@ const LAVA: Cell = Cell { block: Block::LAVA, facing: None, iron_door: None, id:
 struct B {
     size: IVec3,
     cells: Vec<Option<Cell>>,
+    legacy_stairs: bool,
 }
 
 impl B {
@@ -495,10 +510,10 @@ impl B {
     }
 }
 
-fn build(f: &Facts) -> Template {
+fn build(f: &Facts, legacy_stairs: bool) -> Template {
     let size = IVec3::from(f.size);
     let fill = if f.filled { Some(AIR) } else { None };
-    let mut b = B { size, cells: vec![fill; (size.x * size.y * size.z) as usize] };
+    let mut b = B { size, cells: vec![fill; (size.x * size.y * size.z) as usize], legacy_stairs };
     design(f.name, &mut b);
     let markers: Vec<(Marker, IVec3)> = f.markers.iter().map(|&(m, p)| (m, IVec3::from(p))).collect();
     // A marker's own cell is not stored: Java skips the structure block.
@@ -694,7 +709,11 @@ fn entrance(b: &mut B) {
     for step in 0..8 {
         let z = 3 + step;
         b.fill((3, step + 1, z), (5, step + 1, z), stairs("cobblestone_stairs", S));
-        b.fill((3, 1, z), (5, step, z), c("cobblestone"));
+        // The floor supports the first stair. fill sorts its endpoints,
+        // so 1..=0 used to overwrite both that stair and the floor.
+        if step > 0 || b.legacy_stairs {
+            b.fill((3, 1, z), (5, step, z), c("cobblestone"));
+        }
     }
     b.fill((3, 8, 11), (5, 8, 11), c("cobblestone"));
     // Red carpet from the door to the stairs, on both floors.
@@ -1331,8 +1350,13 @@ fn stairs_room(name: &str, b: &mut B) {
     for step in 0..11 {
         let z = if front { 12 - step } else { 1 + step };
         b.fill((1, step + 1, z), (2, step + 1, z), stairs("cobblestone_stairs", if front { N } else { S }));
-        b.fill((1, 1, z), (2, step, z), c("cobblestone"));
-        b.fill((1, 11, z), (2, 11, z), AIR);
+        if step > 0 || b.legacy_stairs {
+            b.fill((1, 1, z), (2, step, z), c("cobblestone"));
+        }
+        // The last stair itself fills the opening at the landing.
+        if step < 10 || b.legacy_stairs {
+            b.fill((1, 11, z), (2, 11, z), AIR);
+        }
     }
     let (lo, hi) = if front { (2, 12) } else { (1, 11) };
     b.fill((3, 12, lo), (3, 12, hi), c("cobblestone_wall"));

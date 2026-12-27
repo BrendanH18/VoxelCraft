@@ -71,13 +71,18 @@ impl Mob {
         let alive = self.alive();
         let shape = self.shape();
         let cell = self.pos.floor().as_ivec3();
-        let ceiling = world.block(cell + IVec3::Y).is_some_and(monster_spawns::is_redstone_conductor);
         let Some(s) = &mut self.bat else {
             return;
         };
         let mut dm = self.vel * 0.05;
         let mut took_off = false;
         if alive {
+            // Bat.customServerAiStep probes the current position when
+            // hanging, and the block above when looking for a roost.
+            let above = cell + IVec3::Y;
+            let ceiling = world
+                .block(above)
+                .is_some_and(|b| world.redstone_conductor_at(if s.resting { cell } else { above }, b));
             if s.resting {
                 if !ceiling || s.wake {
                     s.resting = false;

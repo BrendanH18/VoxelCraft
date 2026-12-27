@@ -84,11 +84,11 @@ adds the names of those blocks.
 **Writing.** Unloading a chunk queues its record; an I/O thread (Java's
 `IOWorker`) writes it, and a chunk read while its record waits gets the
 queued one. At most 4096 chunks wait; past that the game waits for the
-disk. Autosaves queue only the loaded chunks whose blocks changed since
-their record was written, and the I/O thread writes the level files after
-every record queued before them, so a level file never names a record that
-isn't on disk. Every save first brings back the entities of chunks that
-loaded since the last game tick (streaming goes on while the game is
+disk. Autosaves queue changed blocks and refresh running fire delays
+even when the fire's age has stayed the same. The I/O thread writes
+the level files after every record queued before them, so a level file
+never names a record that isn't on disk. Every save first brings back
+the entities of chunks that loaded since the last game tick (streaming goes on while the game is
 paused), so the level file that now holds those chunks holds their
 entities. Quitting, changing dimension, `/save` and the LAN host's
 save wait until everything is written before the world closes. A failed
@@ -102,11 +102,29 @@ doesn't happen: the player stays, and steps out of the portal to try
 again; a respawn whose anchor is gone, and whose fall back to the
 Overworld can't be saved, leaves the player where they are.
 
+A partial update to an existing chunk needs the previous record. If reading
+or decoding it fails, the writer keeps the record intact and queues the
+update for the next save. A missing slot can start empty. If the problem
+persists and the game exits, the pending change is lost.
+
+After a read error the game can display regenerated terrain while
+the original record is unreadable. Until the blocks change, autosave
+and eviction preserve the original record's edits. If the record
+held the chunk's state, it also keeps its block entities, mobs and
+fire delays. The level file omits regenerated containers and time
+spent in the chunk, so saving again before revisiting it cannot
+overwrite the record with those temporary values. A falling block
+passing through the chunk stays in the level file with its motion.
+If the level file held the state, eviction transfers that state
+when the writer can read the record again. Editing the regenerated
+blocks can still replace the unread blocks. Items placed in a
+temporary container can disappear when the original record returns.
+
 **The level file and the records.** The level file still holds the state
-of the chunks that were loaded when it was saved, in the keys it always
-used, and `region_chunks` lists those chunks. Their records keep only their
-blocks: the rest is older than the level file and is ignored when such a
-chunk loads, until it unloads and its whole record is written again. The
+of the chunks loaded successfully when it was saved, in the keys it
+always used, and `region_chunks` lists those chunks. Loading one of those
+chunks reads its blocks and any current fire schedule from its record.
+The level file supplies the other state until the chunk unloads. The
 level file also holds `fluid_ticks` (the loaded chunks' scheduled fluid
 ticks, which before 1.0 were never saved), `stored_index` (the bed and job
 claims of villagers, and the heart-bound creakings, stored in records),
@@ -122,6 +140,39 @@ seven composter, sniffer egg, frogspawn, frosted ice or fire would otherwise
 start a timer as the chunk loads. The entry applies only to that exact
 state. Replacing it or scheduling a real tick clears the entry. Older
 saves without these entries keep the repair for missing ticks.
+
+Generated Nether fire also uses the idle marker. Lighting a new fire
+at the same position starts its own timer. The optional region property
+`fire_state` stores `generation|index,age;...` for idle fire cells in
+chunk block order. The generation here counts saves, independently
+of the terrain generator version. Active fires still use the record's
+delay list. A snapshot as recent as the level file, or a newer one
+from an interrupted save, can restore the correct delays. Older records
+without this property keep the existing missing-tick repair.
+
+The optional `bubble_edges` field in the level or a chunk record
+remembers a bubble column waiting
+for the next chunk above or below. Each `x,y,z,mask` entry identifies
+the start of a row and which of its 32 cells still need a check. A
+vertical bar separates entries. The field disappears once the work is
+done. The existing `fluid_ticks` format is unchanged.
+
+The same schedule now keeps pending ticks for sculk sensors, calibrated
+sensors, shriekers and catalysts. If an old save has already lost one of
+these ticks, the loader cannot tell it apart from intentional idle placement.
+
+Golems made of iron or snow and trader llamas can stand in the same spot.
+The loader uses their saved UUIDs or nonzero local IDs to detect duplicates.
+Old records with neither ID remain separate. An End fight with a living
+dragon appends an optional `;flight` section to its existing entry. Missing
+or unreadable flight data uses the old starting position.
+
+In 1.15 a firework rocket or small fireball that has cleared its shooter
+records `left_owner`. Older records check for clearance again on the
+next tick. A launched fireball with changed acceleration can also carry
+`expires`, so a deflection preserves its lifetime limit. A summoned
+fireball with explicit acceleration can still wait indefinitely. See the
+[projectile checks](verification/2026-12-27-v1.15-audit.md#arrows-and-fireballs).
 
 **Save generations.** Each level file save is numbered (`save_generation`,
 one more each save), and every record the game writes, and the header of
@@ -142,6 +193,14 @@ before the level file's entities load, so nothing loaded or spawned
 afterwards takes one.
 The session's own saves then number past every region file's.
 
+When the level file carries a falling block for a chunk whose record
+it could not read, the block keeps its entity UUID or gets one in the
+existing `falling` entry. If the chunk loads and unloads before the
+next save finishes, the record can contain a newer copy. The game
+then restores that copy once, including its motion. This check
+requires two saved identities to match. It cannot match a block that
+has already landed to a falling entity in an older save.
+
 **Entities between dimensions** (v1.0 final Track F2,
 [record](verification/2026-11-28-v1.0-final-f2-portals.md); since v1.0
 final F11, [record](verification/2026-11-28-v1.0-final-f11-dimensions.md),
@@ -158,14 +217,37 @@ the search has found an exit portal outside the loaded area, `at`;
 the level file's entity keys and texts, as a region record's entity batch
 holds them. When that dimension next loads, each one arrives where its
 route leads and joins the level there (and its chunk's record when the
-chunk unloads); its mob uids, cart ids and merchant ids are the
-destination's next ones. A vehicle carrying the host while the host waits
+chunk unloads). A crossing between levels assigns the destination's next
+mob, cart and merchant IDs. A gateway trip within one level keeps
+the original IDs. A vehicle carrying the host while the host waits
 to arrive is saved the same way. Saves without the key load as before.
 A save from before F11 whose travellers wait for a dimension the player
 isn't in opens that dimension in the background when the world loads, and
 they arrive there then; so do portals owed to the Nether
 (`owed_nether_portals`) and pearls waiting with their owners in a level
 the owner isn't in.
+
+**Interrupted End gateway trips (1.15).** A first trip through a
+gateway can require an island and a return link. The `at` route
+stores the bottom centre of the actual exit in `pos`, the entry in
+`gateway_entry` and the island origin in `gateway_island` if needed.
+Already linked trips still use `linked_gateway`. A host on foot can
+have a separate `host_gateway` entry with `exit`, `vel` and the same
+link information. It disappears on arrival. Throwing a pearl through
+the gateway leaves a mounted host's vehicle at the entry side once
+the trip starts. In an older save, recovery requires a unique gateway
+on cooldown and the exact loading position. The player's own cooldown
+can be zero after a pearl throw. Old on-foot saves cannot restore
+the original velocity. See the
+[interrupted first trips](../src/app/dimension/custom_tests/gateways/first_trip.rs).
+
+**Boats looking for their lead holder (1.15).** After a crossing,
+`portal_boat_leashes` accompanies the boat in the level file or its
+region record until the lookup ends. It pairs each boat's id with a
+player, fence position or entity UUID. Old local mob and boat numbers
+alone cannot identify the holder in the new level. The optional key
+disappears when there are no pending lookups. The cart record and LAN
+packet keep their old formats.
 
 **Chunk tickets** (v1.0 final F11). A dimension's level file (the root one
 for the Overworld) keeps its `PORTAL` tickets, Java's persistent
@@ -436,6 +518,13 @@ generator would move the terrain around the player's builds. The host's game
 mode is `mode`; once it has changed, `previous_mode` (v1.14, Java's
 `previousPlayerGameType`) names the one before, for F3 + N to go back to.
 
+New 1.15 worlds use [generation 13](verification/2026-12-27-v1.15-audit.md#generation-and-heightmaps)
+for mansion stairs and terrain height checks. When an unedited row
+is built again, its heightmaps and placement of plants, snow and
+soul fire use the built-in tags. A pack reload can still change
+what a player can plant. Opening an existing world keeps its original
+generation, including where the player has yet to visit.
+
 **Water mobs' looks (v1.14).** A salmon keeps its size in `salmon_size`
 (`"small"`, `"medium"`, `"large"`), a tropical fish its variety in
 `tropical_fish` (`pattern`, `base_color` and `pattern_color`, by Java's
@@ -562,7 +651,7 @@ as a fresh world.
 | A region record is damaged (its checksum, length or contents don't read) | Found when the chunk loads: that chunk regenerates, the file is copied aside once, and chat says so |
 | A region file can't be opened, or is from a newer version | It is moved aside to `r.<x>.<z>.vxr.damaged-<secs>`, its chunks regenerate, chat says so, and the dimension's other region files load. If the region folder itself can't be read, or can't even be checked for, saving that dimension is refused ("Could not save the world") rather than writing a `chunks.bin` the next launch would mistake for an unfinished migration |
 | The game stopped while records were being written | Each record is written into free sectors before its table entry points at it, so a chunk reads as its last record or its one before; the level file is only written after the records queued before it, all of them written |
-| The game stopped after records were written but before the next level file | Mobs and carts the level file holds that were also stored in a newer record come back once, from the record ([save generations](#region-files)). Dropped items and orbs have no id and can come back twice |
+| The game stopped after records were written but before the next level file | Mobs, carts and carried falling blocks with matching identities in both places return once, from the [newer record](#region-files). Dropped items, orbs and falls without matching identities can come back twice. |
 | A Nether, End or pack level's `level.txt` is damaged | The game keeps the damaged file as `level.txt.damaged-<secs>` and tries `level.txt_old`. If neither file works, chat reports the loss. Intact region records still supply the containers and entities they hold. Anything stored only in the level files is lost, including container and entity data in a legacy `chunks.bin` world. |
 
 **The recovery screen** is Java's `RecoverWorldDataScreen`: "Failed to load
@@ -572,8 +661,11 @@ written and what is wrong with it ("No issues", "Missing file" or the error).
 kept copy reads; otherwise its tooltip says "No state to recover from
 available". Restoring backs the world up, moves the unreadable file to
 `level.txt_corrupted_<date>` and the kept copy into its place, then "Recovery
-done" offers **Continue** (open the world) or **Back**. Java's **Report a
-Bug** button is left out.
+done" offers **Continue** or **Back**. Continue reads the restored world
+again and runs the same checks as Select World. A newer save or one using
+custom dimensions can prompt for a backup of the restored world. If both
+apply, the newer-version warning takes priority. Java can show both prompts
+and also offers a **Report a Bug** button.
 
 ## What may never change after 1.0
 

@@ -382,11 +382,16 @@ impl Region<'_> {
     /// Java's `MOTION_BLOCKING` heightmap: one above the highest block that
     /// blocks motion or holds a fluid (above the bedrock roof here).
     fn motion_blocking(&mut self, x: i32, z: i32) -> i32 {
+        let generation = self.probe.generation();
         (0..HEIGHT)
             .rev()
             .find(|&y| {
                 let b = self.block(IVec3::new(x, y, z));
-                b.is_solid() || b.is_fluid()
+                if generation < super::terrain::Generation::V13 {
+                    b.is_solid() || b.is_fluid()
+                } else {
+                    super::heightmap::Heightmap::MotionBlocking.generated(generation, b)
+                }
             })
             .map_or(0, |y| y + 1)
     }
@@ -400,6 +405,10 @@ impl Region<'_> {
 }
 
 impl Level for Region<'_> {
+    fn stands(&self, plant: Block, below: Block) -> bool {
+        plant.can_generate_on(self.probe.generation(), below)
+    }
+
     fn block(&self, p: IVec3) -> Block {
         match self.local(p) {
             Some(l) => self.read(l, p),

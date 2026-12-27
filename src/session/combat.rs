@@ -6,10 +6,11 @@
 use super::PlayerSession;
 use crate::{
     enchant::{self, Creature},
-    entity::{Entities, MobKind, PlayerId, PlayerMelee},
+    entity::{Entities, MobKind, PlayerId, PlayerMelee, PlayerSound},
+    event_cues::Cue,
     inventory::HOTBAR_SLOTS,
     item::{Item, ToolKind},
-    knockback, mining, physics,
+    knockback, mining,
     simulation::survival,
     world::World,
 };
@@ -105,23 +106,25 @@ pub enum Outcome {
 
 /// v1.0 round 2 R1: a spear jab's reach and stab (`PiercingWeapon.attack`,
 /// `Player.stabAttack`), for the players along it, whom the session can't
-/// see: their boxes grown by `margin` that cross `from..from + span` are
-/// hurt for `damage` (the charge-scaled attack and Sharpness) and pushed.
+/// see. The attack damage is captured once. Each stab reads the hand
+/// again for Sharpness, Knockback and Fire Aspect.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JabReach {
     pub from: DVec3,
     pub span: DVec3,
     pub margin: f64,
     pub damage: f32,
-    /// The attacker's feet and Java yaw, for the hurt push and the 0.4
-    /// stab push plus Knockback's (`extra`).
+    /// Attack strength for the enchantment bonus.
+    pub strength: f32,
+    /// The attacker's feet and Java yaw, for the hurt and facing pushes.
     pub origin: DVec3,
     pub yaw: f32,
-    pub extra: f32,
-    /// Fire Aspect's seconds of fire.
-    pub fire: f32,
-    /// The spear's slot.
+    /// Original spear for the sounds, even if a stab broke it.
+    pub item: Item,
     pub slot: usize,
+    /// Whether a non-player contact landed and whether it broke the spear.
+    pub hit: bool,
+    pub broken: bool,
 }
 
 /// v1.1 Track 3: one tick of a spear's charge past its delay
@@ -140,25 +143,24 @@ pub struct ChargeReach {
     pub look: DVec3,
     pub along: f64,
     pub used: u32,
-    /// The spear and its hotbar slot.
-    pub held: crate::inventory::Stack,
+    /// Original spear for its kinetic conditions and sound. A break this
+    /// tick ends use but does not cancel other targets of this contact.
+    pub item: Item,
     pub slot: usize,
+    pub broken: bool,
     /// The attacker's feet and Java yaw, for the hurt push and
     /// `causeExtraKnockback`'s.
     pub origin: DVec3,
     pub yaw: f32,
 }
 
-/// v1.1 Track 3: what one charge contact does to another player
-/// (`Player.stabAttack` with the spear in use, so neither its damage nor
-/// its enchantment bonus is scaled by the attack charge).
+/// What one jab or charge contact does to another player (`Player.stabAttack`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ChargeStab {
-    /// `baseMobDamage + floor(relativeSpeed × damageMultiplier)` and the
-    /// enchantments' bonus, when the contact deals damage.
+pub struct PlayerStab {
+    /// This attack's base damage plus the current hand's bonus.
     pub damage: Option<f32>,
     /// `causeExtraKnockback`'s two pushes along the attacker's yaw, 0.4 and
-    /// the Knockback level's (zero when the contact doesn't knock back).
+    /// `getKnockback` (both zero when the contact doesn't knock back).
     pub pushes: [f32; 2],
     pub dismount: bool,
     /// Fire Aspect's seconds of fire, for a hurt.
@@ -205,6 +207,16 @@ pub struct Smash {
 }
 
 impl Outcome {
+    /// Adapters must release held sprint when `causeExtraKnockback` ran.
+    /// Every affected jab target gets the fixed push, even at full resistance.
+    pub fn sprint_cancelled(&self) -> bool {
+        match *self {
+            Self::Hit { sprint_cancelled, .. } => sprint_cancelled,
+            Self::Jab { hits, .. } => hits > 0,
+            Self::Missed { .. } => false,
+        }
+    }
+
     /// The sounds Java's `Player.attack` plays for this hit, in order. A
     /// deflected fireball plays only `nodamage` (`deflectProjectile`); a
     /// fence knot, item frame or painting none (`skipAttackInteraction`).
@@ -296,10 +308,21 @@ impl PlayerSession {
         mining::attack_strength_delay_with(held, &self.vitals.effects)
     }
 
-    /// v1.8 Track 6: the player's `attack_knockback` (0 unless `/attribute`
-    /// changed it), which `getKnockback` adds to the Knockback level.
+    /// The player's `attack_knockback`, including command and equipment modifiers.
     pub fn attack_knockback(&self) -> f64 {
         self.vitals.attribute("attack_knockback", &[])
+    }
+
+    /// `LivingEntity.getKnockback` plus `Player.attack`'s sprint bonus.
+    pub(super) fn melee_knockback(&self, held: Option<crate::inventory::Stack>, sprint: bool) -> f32 {
+        let level = mining::weapon_extras(held).0;
+        knockback::attack_strength(self.attack_knockback(), u32::from(level), sprint)
+    }
+
+    /// Each positive `Player.causeExtraKnockback` slows the attacker once.
+    pub(super) fn slow_after_knockback(&mut self) {
+        self.player.vel = knockback::slow_attacker(self.player.vel);
+        self.player.sprinting = false;
     }
 
     /// v1.8 Track 6: the `sweeping_damage_ratio` where `/attribute` changed
@@ -379,6 +402,27 @@ impl PlayerSession {
         self.player.vel = motion * knockback::TICK_RATE;
     }
 
+    /// `hurtServer` broadcasts a fresh hit before checking for a totem.
+    /// The victim's `handleDamageEvent` plays the cry even on that lethal
+    /// hit. Only a nonlethal hit also plays it to the surrounding players.
+    pub fn hurt_sound(&self, cause: crate::simulation::damage::Cause, entities: &mut Entities) {
+        use crate::simulation::damage::DamageTag;
+        if self.vitals.last_hit_fresh() && !cause.is(DamageTag::NoHurtSound) {
+            let cry =
+                PlayerSound::Hurt { player: self.id, effects: cause.kind.effects(), lethal: self.vitals.is_dead() };
+            entities.player_sound(self.player.pos, cry);
+        }
+    }
+
+    /// `Entity.lavaHurt` adds a burn on successful contact, even if the
+    /// hit was absorbed or only its excess got through the cooldown.
+    /// A command with the lava damage type doesn't call `lavaHurt`.
+    pub fn lava_burn_sound(&self, hits_before: u32, entities: &mut Entities) {
+        if self.vitals.hits_landed() != hits_before {
+            entities.player_sound(self.player.pos, PlayerSound::Event(Cue::GenericBurn));
+        }
+    }
+
     /// v1.0 gap Track 2b: `causeExtraKnockback` pushes on this player with
     /// no damage, or after a hit whatever it did (a mob's spear contact).
     /// v1.10 Track 5: a hit of 0 that still lands ([`Vitals::zero_hit`]:
@@ -407,11 +451,11 @@ impl PlayerSession {
             return ZeroHit::Refused;
         }
         self.sleeping = None;
-        // A push points from the player to its source (`Push::projectile`:
-        // against the projectile's motion), as an arrow's block reads it.
-        if pushes[0].is_some_and(|p| self.shield_faces(DVec3::new(p.x, 0.0, p.z))) {
+        // applyItemBlocking tests one point against the blocker's
+        // reductions for a zero-damage hit, then reports zero.
+        if pushes[0].is_some_and(|p| self.blocked_damage(1., DVec3::new(p.x, 0.0, p.z)) > 0.) {
             self.vitals.blocked_zero_hit(cause);
-            self.report_blocked(cause);
+            self.report_blocked(cause.kind, 0.);
             return ZeroHit::Blocked;
         }
         self.vitals.zero_hit(cause, creative);
@@ -426,6 +470,47 @@ impl PlayerSession {
         let resistance = f64::from(self.knockback_resistance());
         let motion = hit.apply(self.player.vel / knockback::TICK_RATE, resistance, self.player.on_ground, jitter);
         self.player.vel = motion * knockback::TICK_RATE;
+    }
+
+    /// Java 26.4.1 EnchantmentHelper.doPostAttackEffects runs the victim's
+    /// surviving equipment first (Thorns, slots "any"), then Fire Aspect.
+    pub fn mob_stab_effects(&mut self, attacker: u32, fire: f32, selected: usize, entities: &mut Entities) {
+        use crate::enchant::Enchantment;
+        use crate::entity::equipment::Slot;
+        for slot in Slot::ALL {
+            let held = self.inventory.get(selected);
+            let cell = match slot {
+                Slot::MainHand => self.inventory.slot_mut(selected),
+                Slot::OffHand => &mut self.inventory.offhand,
+                _ => {
+                    let Some(piece) = slot.piece() else { continue };
+                    &mut self.inventory.armor[piece as usize]
+                }
+            };
+            let Some(stack) = cell else { continue };
+            let enchants = stack.active_enchants();
+            let level = enchants.level(Enchantment::Thorns);
+            if level == 0 || !entities.roll_chance(0.15 * f32::from(level)) {
+                continue;
+            }
+            entities.player_thorns(attacker, self.id, self.player.pos, held);
+            let Some(max) = stack.durability() else { continue };
+            let armor = stack.item.as_armor().is_some();
+            let wear = (0..2).filter(|_| enchant::wears(enchants, armor, enchant::roll())).count();
+            stack.damage = stack.damage.saturating_add(wear as u16);
+            if stack.damage >= max {
+                let item = stack.item;
+                *cell = None;
+                self.record(super::events::PlayerEvent::Broke(item));
+                entities.player_sound(self.player.pos, PlayerSound::Event(Cue::ItemBreak));
+            }
+        }
+        if fire > 0.0 {
+            // Either the stab or Thorns can have broken protective gear.
+            self.sync_gear(selected);
+            self.vitals.fire_protection = enchant::armor_levels(&self.inventory.armor, Enchantment::FireProtection);
+            self.vitals.ignite(fire);
+        }
     }
 
     /// v1.0 second gap round R3: the items that went into this player's
@@ -499,11 +584,25 @@ impl PlayerSession {
         entities: &mut Entities,
         sprinting: bool,
     ) -> Result<Outcome, &'static str> {
+        let outcome = self.begin_attack_in(slot, world, entities, sprinting)?;
+        Ok(self.finish_attack(outcome))
+    }
+
+    /// Like [`Self::attack_in`], leaving a jab with a reach open for
+    /// player contacts. Resolve them and call [`Self::finish_jab`] before
+    /// processing any further hand input.
+    pub fn begin_attack_in(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        sprinting: bool,
+    ) -> Result<Outcome, &'static str> {
         let lent = entities.trade_sequences.is_none();
         if lent {
             entities.lend_sequences(world);
         }
-        let outcome = self.attack(slot, world, entities, sprinting);
+        let outcome = self.begin_attack(slot, world, entities, sprinting);
         if lent {
             entities.return_sequences(world);
         }
@@ -513,6 +612,24 @@ impl PlayerSession {
     /// Melee whatever is under the crosshair within entity reach and in front
     /// of the targeted block. `sprinting` is the adapter's current sprint state.
     pub fn attack(
+        &mut self,
+        slot: usize,
+        world: &World,
+        entities: &mut Entities,
+        sprinting: bool,
+    ) -> Result<Outcome, &'static str> {
+        let outcome = self.begin_attack(slot, world, entities, sprinting)?;
+        Ok(self.finish_attack(outcome))
+    }
+
+    fn finish_attack(&mut self, mut outcome: Outcome) -> Outcome {
+        if let Outcome::Jab { reach: Some(reach), lunge, tool_broken, .. } = &mut outcome {
+            *lunge = self.finish_jab(reach.slot, tool_broken);
+        }
+        outcome
+    }
+
+    fn begin_attack(
         &mut self,
         slot: usize,
         world: &World,
@@ -543,29 +660,27 @@ impl PlayerSession {
         let held = stack.map(|s| s.item);
         // A spear's attack key always jabs along its own reach (`Minecraft.startAttack`).
         if held.is_some_and(crate::weapons::is_spear) {
+            if self.charging_spear() {
+                return Err("already charging a spear");
+            }
             return Ok(self.jab(slot, world, entities));
         }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
-        // Entities behind the targeted block are out of reach.
-        let block = self
-            .block_target_with(world, slot)
-            .and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE));
-        let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
+        let ray = self.crosshair_with(world, slot);
+        let reach = ray.entity_reach;
         use super::interact::InteractionPick;
         let interaction = self.interaction_pick(world, entities, slot);
         if interaction == InteractionPick::Blocked {
             self.reset_attack_strength();
             return Ok(Outcome::Missed { player: self.id });
         }
+        let knot = crate::survival_items::knot_at(&self.player, world, entities, ray);
         let target = if let InteractionPick::Hit(index) = interaction {
             let response = entities.displays[index].interaction().is_some_and(|i| i.response);
             Target::Interaction { index, response }
-        } else if crate::survival_items::knot_target(&self.player, world, entities, reach).is_some() {
+        } else if knot.is_some() {
             Target::FenceKnot
-        } else if entities
-            .cart_ray(eye, dir, crate::entity::minecart::interaction_reach(world, eye, dir, reach))
-            .is_some()
-        {
+        } else if entities.cart_ray(eye, dir, reach).is_some() {
             Target::Cart
         } else if entities
             .decor_ray(eye, dir, reach)
@@ -591,8 +706,7 @@ impl PlayerSession {
                 Target::Interaction { index, .. } => Struck::Entity(Key::Display(index)),
                 Target::FenceKnot => Struck::Nameless("leash_knot", at),
                 Target::Cart => {
-                    let cart_reach = crate::entity::minecart::interaction_reach(world, eye, dir, reach);
-                    let cart = entities.cart_ray(eye, dir, cart_reach);
+                    let cart = entities.cart_ray(eye, dir, reach);
                     cart.map_or(Struck::Nameless("minecart", at), |i| Struck::Entity(Key::Cart(i)))
                 }
                 Target::Decor(_) => {
@@ -635,12 +749,7 @@ impl PlayerSession {
         let base = attack * (0.2 + strength * strength * 0.8) * if critical { 1.5 } else { 1.0 };
         let enchants = stack.map_or(Default::default(), |s| s.active_enchants());
         let other = enchant::damage_bonus(enchants, Creature::Other) * strength;
-        // `getKnockback`: Knockback level over two, plus half a level for a sprint hit.
-        let extra = knockback::attack_strength(
-            self.attack_knockback(),
-            u32::from(mining::weapon_extras(stack).0),
-            sprint_knockback,
-        );
+        let extra = self.melee_knockback(stack, sprint_knockback);
         let (origin, yaw) = (p.pos, knockback::java_yaw_degrees(p.yaw));
         // `MaceItem`: the smash bonus from the fall so far, and Breach.
         let mace = held == Some(crate::weapons::MACE);
@@ -668,22 +777,19 @@ impl PlayerSession {
                 entities.displays[index].pos
             }
             Target::FenceKnot => {
-                let knot = crate::survival_items::knot_target(&self.player, world, entities, reach);
                 landed = knot.is_some_and(|cell| entities.break_fence_knot(cell));
                 knot.map_or(eye + dir, |c: IVec3| c.as_dvec3() + DVec3::splat(0.5))
             }
             Target::Cart => {
-                let cart_reach = crate::entity::minecart::interaction_reach(world, eye, dir, reach);
+                let target = entities.cart_ray(eye, dir, reach).map(|i| &entities.minecarts[i]);
                 // `Cushion.isBreakingDeniedFor`: only players who may build break cushions.
-                let denied = !self.mode.can_build()
-                    && entities
-                        .cart_ray(eye, dir, cart_reach)
-                        .is_some_and(|i| entities.minecarts[i].kind.cushion().is_some());
-                let cart = entities.cart_ray(eye, dir, cart_reach).map(|i| entities.minecarts[i].pos);
-                let struck = entities.cart_ray(eye, dir, cart_reach).map(|i| entities.minecarts[i].id);
-                target_box = entities.cart_ray(eye, dir, cart_reach).map(|i| entities.minecarts[i].aabb());
+                let denied = !self.mode.can_build() && target.is_some_and(|c| c.kind.cushion().is_some());
+                let cart = target.map(|c| c.pos);
+                let struck = target.map(|c| c.id);
+                target_box = target.map(|c| c.aabb());
                 // `VehicleEntity.hurtServer` takes the attack's damage (v1.0 Track 7).
-                landed = !denied && entities.hurt_cart_by(eye, dir, cart_reach, self.mode.is_creative(), base + other);
+                landed = !denied
+                    && entities.hurt_cart_as(eye, dir, reach, self.mode.is_creative(), base + other, Some(self.id));
                 // v1.0 second gap round R3: `causeExtraKnockback` pushes a
                 // vehicle it didn't break (`Entity.push`, it isn't living):
                 // `(-sin(yaw) * k, 0.1, cos(yaw) * k)` blocks a tick.
@@ -719,18 +825,10 @@ impl PlayerSession {
                 // v1.0 Track 9: a framed item knocked out posts `block_change`
                 // (`ItemFrame.hurtServer`), an armor stand's first hit
                 // `entity_damage`, and a break `entity_die` (`kill`), from the player.
-                if let (Some((_, effect)), Some(at)) = (hit, decor) {
-                    use crate::entity::decor::Effect;
-                    use crate::world::vibration::GameEvent as E;
-                    let event = match effect {
-                        Effect::ItemRemoved { .. } => Some(E::BlockChange),
-                        Effect::Wobbled | Effect::HurtMannequin => Some(E::EntityDamage),
-                        Effect::Broken(_) => Some(E::EntityDie),
-                        _ => None,
-                    };
-                    if let Some(event) = event {
-                        entities.sculk.post(at, event, self.event_source(), None);
-                    }
+                if let (Some((_, effect)), Some(at)) = (hit, decor)
+                    && let Some(event) = effect.damage_event()
+                {
+                    entities.sculk.post(at, event, self.event_source(), None);
                 }
                 decor_effect = hit.map(|(_, effect)| effect);
                 // An armor stand is a `LivingEntity`: the hit wears the
@@ -775,7 +873,7 @@ impl PlayerSession {
                 };
                 // v1.0 second gap round R3: `landed` is `hurtServer`'s answer
                 // (the hurt cooldown and other refusals say no).
-                (killed, landed) = entities.player_melee_as(i, hit, self.mode.is_creative());
+                (killed, landed) = entities.player_melee_as(i, hit, self.mode.is_creative(), extra);
                 living_hit = true;
                 swept = landed && sweep;
                 let after = if killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
@@ -816,13 +914,7 @@ impl PlayerSession {
         }
         // Swept armor stands (`ArmorStand.hurtServer`), round any target.
         if swept && let Some(target_box) = target_box {
-            use crate::entity::decor::Effect;
-            use crate::world::vibration::GameEvent as E;
-            let creative = self.mode.is_creative();
-            for (at, effect) in entities.sweep_stands(target_box, origin, creative) {
-                let event = if let Effect::Broken(_) = effect { E::EntityDie } else { E::EntityDamage };
-                entities.sculk.post(at, event, self.event_source(), None);
-            }
+            entities.sweep_stands_by(target_box, origin, self.mode.is_creative(), self.event_source());
         }
         if swept {
             // `doSweepAttack`'s particle, one block ahead of the attacker:
@@ -864,8 +956,7 @@ impl PlayerSession {
         // A deflected fireball, a leash knot, an item frame and a painting return before any hurt.
         let sprint_cancelled = landed && extra > 0.0 && attacking;
         if sprint_cancelled {
-            self.player.vel = knockback::slow_attacker(self.player.vel);
-            self.player.sprinting = false;
+            self.slow_after_knockback();
         }
         let mut tool_broken = None;
         if landed && living_hit {
@@ -990,120 +1081,120 @@ impl PlayerSession {
 
     /// v1.3 Track 4 (PLY-03a): records `DAMAGE_DEALT`,
     /// `DAMAGE_DEALT_ABSORBED` and `DAMAGE_DEALT_RESISTED` in tenths.
-    fn record_damage_dealt(&mut self, dealt: f32, absorbed: f32, resisted: f32) {
+    pub(super) fn record_damage_dealt(&mut self, dealt: f32, absorbed: f32, resisted: f32) {
         let tenths = |v: f32| if v > 0.0 && v < f32::MAX { (v * 10.0).round() as u32 } else { 0 };
         self.stats.add(super::stats::Custom::DamageDealt, tenths(dealt));
         self.stats.add(super::stats::Custom::DamageDealtAbsorbed, tenths(absorbed));
         self.stats.add(super::stats::Custom::DamageDealtResisted, tenths(resisted));
     }
 
-    /// `PiercingWeapon.attack` with the spear in `slot`: a stab on every mob
-    /// along the spear's reach, then Lunge, then the charge restarts.
+    /// Both a jab and a charge award the health actually lost on each
+    /// contact. LivingEntity records resistance and absorption even if
+    /// those two effects together prevent all health loss.
+    pub(super) fn stab_mob(
+        &mut self,
+        entities: &mut Entities,
+        index: usize,
+        stab: crate::entity::weapon_hits::Stab,
+        extra: f32,
+    ) -> Option<crate::entity::weapon_hits::Stabbed> {
+        let mob = &mut entities.mobs[index];
+        let before = (mob.health, mob.effects.absorption());
+        mob.last_resisted = 0.0;
+        let result = entities.stab_mob_with_knockback(index, stab, extra)?;
+        let mob = &mut entities.mobs[index];
+        self.record_damage_dealt(
+            before.0 - mob.health.max(0.0),
+            before.1 - mob.effects.absorption(),
+            std::mem::take(&mut mob.last_resisted),
+        );
+        Some(result)
+    }
+
+    /// Java 26.4.1 `PiercingWeapon.attack` collects all targets and the
+    /// damage before the first hit. `Player.stabAttack` rereads the hand
+    /// on each one, even after `postHurtEnemy` broke the spear.
     fn jab(&mut self, slot: usize, world: &World, entities: &mut Entities) -> Outcome {
         let stack = self.inventory.get(slot).expect("held spear");
         let strength = self.attack_strength(slot, 0.5);
         let (eye, look) = (self.player.eye(), self.player.forward().as_dvec3());
         let range = crate::weapons::spear::player_range(self.mode.is_creative());
-        let along = look.dot(self.player.vel / knockback::TICK_RATE);
+        let (along, _) = self.spear_motion(entities, look);
         let block = self.spear_block_distance(world, eye, look, range.reach(along));
-        let targets = entities.spear_targets(world, eye, look, range, along, block, None);
+        let mut targets = entities.spear_targets(world, eye, look, range, along, block, None);
+        entities.spear_mounts(&mut targets, self.player.vehicle);
         // `getAttributeValue(ATTACK_DAMAGE)` scaled by the charge, as an attack
         // with the hand not in use.
         let base = self.attack_damage(Some(stack)) * (0.2 + strength * strength * 0.8);
         let yaw = knockback::java_yaw_degrees(self.player.yaw);
         let (mut hits, mut killed, mut tool_broken) = (0u8, None, None);
         for i in targets {
-            if self.inventory.get(slot).is_none() {
-                break;
-            }
             // v1.13 Track 5: a mod can spare it.
             let struck = super::mod_events::Struck::Entity(crate::entity::targets::Key::Mob(i));
             if self.attack_refused(entities, struck, slot) {
                 continue;
             }
+            let held = self.inventory.get(slot);
+            let extra = self.melee_knockback(held, false);
             let stab = crate::entity::weapon_hits::Stab {
-                held: self.inventory.get(slot).unwrap_or(stack),
+                held,
                 damage: Some(base),
                 knockback: true,
                 dismount: false,
                 origin: self.player.pos,
                 yaw,
+                eye,
+                look,
                 strength,
                 owner: self.id,
             };
-            let before = entities.mobs[i].health;
-            let before_abs = entities.mobs[i].effects.absorption();
-            entities.mobs[i].last_resisted = 0.0;
-            let out = entities.stab_mob(i, stab);
+            let Some(out) = self.stab_mob(entities, i, stab, extra) else { continue };
             if out.affected {
-                let after = if out.killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
-                let after_abs = if out.killed.is_some() {
-                    0.0
-                } else {
-                    entities.mobs.get(i).map_or(0.0, |m| m.effects.absorption())
-                };
-                let resisted = entities.mobs.get_mut(i).map_or(0.0, |m| std::mem::take(&mut m.last_resisted));
-                self.record_damage_dealt((before - after).max(0.0), (before_abs - after_abs).max(0.0), resisted);
                 hits = hits.saturating_add(1);
-                self.count_hit(Some(stack));
                 killed = killed.or(out.killed);
-                if out.knocked {
-                    self.player.vel = knockback::slow_attacker(self.player.vel);
-                    self.player.sprinting = false;
-                }
-                if self.mode.is_survival() {
-                    self.vitals.hunger.exhaust(survival::EXHAUST_ATTACK);
-                    if self.inventory.wear(slot, stack.attack_wear()) {
-                        tool_broken = Some(stack.item);
-                    }
-                }
+                tool_broken = self.after_stab(slot, out.knocked, extra).or(tool_broken);
             }
         }
         // v1.0 gap Track 2d: the dragon's parts in reach (`EnderDragonPart`
         // is pickable): `stabAttack` hurts them with the spear's damage and
         // its Sharpness (`hurtOrSimulate`, the dragon's part damage), and its
-        // knockback lands too, so a stab always counts.
-        let sharpness =
-            crate::enchant::damage_bonus(stack.active_enchants(), crate::enchant::Creature::Other) * strength;
+        // knockback still counts unless a mod cancels the attack.
         for hit in entities.spear_dragon_parts(world, eye, look, range, along, block) {
-            if self.inventory.get(slot).is_none() {
-                break;
-            }
-            entities.strike_as(hit, base + sharpness, self.id, self.mode.is_creative());
-            hits = hits.saturating_add(1);
-            self.count_hit(Some(stack));
-            self.player.vel = knockback::slow_attacker(self.player.vel);
-            self.player.sprinting = false;
-            if self.mode.is_survival() {
-                self.vitals.hunger.exhaust(survival::EXHAUST_ATTACK);
-                if self.inventory.wear(slot, stack.attack_wear()) {
-                    tool_broken = Some(stack.item);
+            // PiercingWeapon calls stabAttack on each part it reaches.
+            if self.mods.is_on() {
+                let struck = super::mod_events::struck_in_fight(entities, hit, eye);
+                if self.attack_refused(entities, struck, slot) {
+                    continue;
                 }
             }
+            let held = self.inventory.get(slot);
+            let damage = base + super::weapons::spear_bonus(held) * strength;
+            let blow = crate::entity::dragon::Blow::stab(damage, held);
+            if entities.try_strike_as(hit, blow, self.id, self.mode.is_creative()).is_none() {
+                continue;
+            }
+            hits = hits.saturating_add(1);
+            let extra = self.melee_knockback(held, false);
+            tool_broken = self.after_stab(slot, true, extra).or(tool_broken);
         }
         let segment = crate::weapons::spear::segment(eye, look, range, along, block);
-        if let Some(segment) = segment
-            && self.inventory.get(slot).is_some()
-        {
+        if let Some(segment) = segment {
             hits = hits.saturating_add(self.stab_interactions(world, entities, slot, segment, range.margin, None));
         }
-        let lunge = if self.inventory.get(slot).is_some() { self.lunge(slot) } else { None };
-        if lunge.is_some() && self.inventory.get(slot).is_none() {
-            tool_broken = Some(stack.item);
-        }
-        self.reset_attack_strength();
-        let (knockback_level, fire) = mining::weapon_extras(Some(stack));
+        // With a wall inside minimum range there can be no player targets.
+        let lunge = if segment.is_none() { self.finish_jab(slot, &mut tool_broken) } else { None };
         let reach = segment.map(|(from, span)| JabReach {
             from,
             span,
             margin: range.margin,
-            damage: base + sharpness,
+            damage: base,
+            strength,
             origin: self.player.pos,
             yaw,
-            extra: crate::knockback::DEFAULT_STRENGTH as f32
-                + knockback::attack_strength(self.attack_knockback(), u32::from(knockback_level), false),
-            fire,
+            item: stack.item,
             slot,
+            hit: hits > 0,
+            broken: tool_broken.is_some(),
         });
         Outcome::Jab {
             player: self.id,
@@ -1113,8 +1204,28 @@ impl PlayerSession {
             attack: crate::weapons::Cue::spear(stack.item, false, false),
             hit: (hits > 0).then(|| crate::weapons::Cue::spear(stack.item, false, true)),
             lunge,
-            from: eye,
+            from: self.player.pos,
             reach,
         }
+    }
+
+    /// Motion along the look in blocks per tick for `getHitEntitiesAlong`
+    /// and blocks per second for `KineticWeapon.getMotion`. Both attacks
+    /// follow the vehicle while the seated player's own velocity is zero.
+    pub(super) fn spear_motion(&self, entities: &Entities, look: DVec3) -> (f64, f64) {
+        let speed = self.motion(entities);
+        let mut movement = speed / knockback::TICK_RATE;
+        // Java 26.4.1 OldMinecartBehavior.getKnownMovement limits each
+        // horizontal axis for reach alone. Boats share our cart storage.
+        const CART_LIMIT: f64 = 0.4;
+        if let Some(id) = self.player.vehicle
+            && id & crate::entity::mounts::MOB_VEHICLE == 0
+            && (movement.x.abs() > CART_LIMIT || movement.z.abs() > CART_LIMIT)
+            && entities.cart(id).is_some_and(|c| c.kind.is_minecart())
+        {
+            movement.x = movement.x.clamp(-CART_LIMIT, CART_LIMIT);
+            movement.z = movement.z.clamp(-CART_LIMIT, CART_LIMIT);
+        }
+        (look.dot(movement), look.dot(speed))
     }
 }

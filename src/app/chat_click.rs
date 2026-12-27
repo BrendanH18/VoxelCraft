@@ -14,6 +14,7 @@ use super::console::{ChatView, chat_rows, draw_chat};
 use super::gui::style;
 use crate::render::ui::{Color, Ui, WHITE};
 use voxelcraft::agent::PermissionLevel;
+use voxelcraft::dialog::text::tr;
 use voxelcraft::text::{ClickEvent, HoverEvent, Style, Text, YELLOW};
 
 /// What a click on chat text does (`handleComponentClicked`).
@@ -72,6 +73,18 @@ pub(super) enum CommandCheck {
     SignatureRequired,
     /// It parses, but not for a player without permissions.
     PermissionsRequired,
+}
+
+impl CommandCheck {
+    /// The same warning is shown for a click in chat or in a dialog.
+    pub(super) fn message_key(self) -> Option<&'static str> {
+        match self {
+            Self::NoIssues => None,
+            Self::ParseErrors => Some("multiplayer.confirm_command.parse_errors"),
+            Self::PermissionsRequired => Some("multiplayer.confirm_command.permissions_required"),
+            Self::SignatureRequired => Some("multiplayer.confirm_command.signature_required"),
+        }
+    }
 }
 
 /// `verifyCommand` for `command` (no `/`) as a player at `level`.
@@ -133,7 +146,7 @@ pub(super) struct ChatConfirm {
     /// `ConfirmLinkScreen.WARNING_TEXT`.
     pub warning: Option<Text>,
     /// Each button's label, width and choice.
-    pub buttons: Vec<(&'static str, f32, Choice)>,
+    pub buttons: Vec<(String, f32, Choice)>,
 }
 
 impl ChatConfirm {
@@ -142,13 +155,13 @@ impl ChatConfirm {
     /// No, 100 wide (v1.10 Track 2 adds Java's Yes, which opens the page).
     pub fn link(url: &str) -> Self {
         Self {
-            title: Text::plain("Are you sure you want to open the following website?"),
+            title: Text::plain(tr("chat.link.confirm")),
             message: Text::plain(url),
-            warning: Some(Text::colored("Never open links from people that you don't trust!", 0xFFCCCC)),
+            warning: Some(Text::colored(&tr("chat.link.warning"), 0xFFCCCC)),
             buttons: vec![
-                ("Yes", 100.0, Choice::Open(url.to_string())),
-                ("Copy to Clipboard", 100.0, Choice::CopyToClipboard(url.to_string())),
-                ("No", 100.0, Choice::Back),
+                (tr("gui.yes"), 100.0, Choice::Open(url.to_string())),
+                (tr("chat.copy"), 100.0, Choice::CopyToClipboard(url.to_string())),
+                (tr("gui.no"), 100.0, Choice::Back),
             ],
         }
     }
@@ -158,29 +171,16 @@ impl ChatConfirm {
     /// Run Command, or (a signed command from the chat screen) Copy to
     /// Clipboard of `/command`; then Back.
     pub fn command(command: &str, check: CommandCheck) -> Option<Self> {
-        let message = match check {
-            CommandCheck::NoIssues => return None,
-            CommandCheck::ParseErrors => {
-                "You are trying to execute an unrecognized or invalid command.\nAre you sure?\nCommand: %s"
-            }
-            CommandCheck::PermissionsRequired => {
-                "You are trying to execute a command that requires elevated permissions.\nThis might negatively \
-                 affect your game.\nAre you sure?\nCommand: %s"
-            }
-            CommandCheck::SignatureRequired => {
-                "You are trying to execute a command that will send chat messages using your name.\nIt can only \
-                 be run from the chat screen.\nCommand: %s"
-            }
-        };
-        let accept = match check {
-            CommandCheck::SignatureRequired => ("Copy to Clipboard", Choice::CopyToClipboard(format!("/{command}"))),
-            _ => ("Run Command", Choice::Run(command.to_string())),
+        let message = tr(check.message_key()?);
+        let (label, choice) = match check {
+            CommandCheck::SignatureRequired => (tr("chat.copy"), Choice::CopyToClipboard(format!("/{command}"))),
+            _ => (tr("multiplayer.confirm_command.run_command"), Choice::Run(command.to_string())),
         };
         Some(Self {
-            title: Text::plain("Confirm Command Execution"),
-            message: Text::translate(message, &[Text::colored(command, YELLOW)], &Style::default()),
+            title: Text::plain(tr("multiplayer.confirm_command.title")),
+            message: Text::translate(&message, &[Text::colored(command, YELLOW)], &Style::default()),
             warning: None,
-            buttons: vec![(accept.0, 150.0, accept.1), ("Back", 150.0, Choice::Back)],
+            buttons: vec![(label, 150.0, choice), (tr("gui.back"), 150.0, Choice::Back)],
         })
     }
 
@@ -259,36 +259,35 @@ impl ChatConfirm {
 /// `HoverEvent.ShowItem`'s stack: the item with its components, as an
 /// item argument reads them.
 fn hover_stack(id: &str, count: i32, components: Option<&str>) -> Option<crate::inventory::Stack> {
-    let mut argument = id.to_string();
-    if let Some(serde_json::Value::Object(map)) = components.and_then(|c| serde_json::from_str(c).ok()) {
-        let parts: Vec<String> = map.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        argument = format!("{id}[{}]", parts.join(","));
-    }
-    let mut stack = voxelcraft::agent::item_argument::parse(&argument)
+    let components = components.and_then(|c| serde_json::from_str(c).ok());
+    let mut stack = voxelcraft::agent::item_argument::display_item(id, components.as_ref())
         .or_else(|_| voxelcraft::agent::item_argument::parse(id))
         .ok()?;
     stack.count = count.clamp(1, 99) as u8;
     Some(stack)
 }
 
-/// `EntityType.getDescription` in English for a type id: the language
-/// table's `entity.<namespace>.<path>`, else the path's words capitalised.
+/// `EntityType.getDescription` uses `Util.makeDescriptionId` for the
+/// language key. A pack can name either a built-in type or a mod's.
 fn entity_type_name(kind: &str) -> String {
+    use voxelcraft::entity::targets::{title_case, type_name};
     let (ns, path) = kind.split_once(':').unwrap_or(("minecraft", kind));
-    let english = path
-        .split('_')
-        .filter(|w| !w.is_empty())
-        .map(|w| w[..1].to_uppercase() + &w[1..])
-        .collect::<Vec<_>>()
-        .join(" ");
-    voxelcraft::resource_pack::lang::text(&format!("entity.{ns}.{path}"), &english).into_owned()
+    let key = format!("entity.{ns}.{}", path.replace('/', "."));
+    voxelcraft::resource_pack::lang::get(&key).unwrap_or_else(|| {
+        if ns == "minecraft" {
+            type_name(path)
+        } else {
+            voxelcraft::mods::mobs::find(kind).map_or_else(|| title_case(path), |mob| mob.name.clone())
+        }
+    })
 }
 
 /// `HoverEvent.EntityTooltipInfo.getTooltipLines`: the name, "Type: %s",
 /// then the UUID.
 pub(super) fn entity_lines(kind: &str, uuid: &str, name: Option<&Text>) -> Vec<Text> {
     let mut lines: Vec<Text> = name.cloned().into_iter().collect();
-    lines.push(Text::plain(format!("Type: {}", entity_type_name(kind))));
+    let kind = Text::from(entity_type_name(kind));
+    lines.push(Text::translate(&tr("gui.entity_tooltip.type"), &[kind], &Style::default()));
     lines.push(Text::plain(uuid));
     lines
 }
@@ -446,6 +445,17 @@ mod tests {
         Style { click: Some(Arc::new(click)), ..Style::default() }
     }
 
+    #[test]
+    fn item_hovers_keep_json_numbers_and_fall_back_on_invalid_components() {
+        let hover = |parts| hover_stack("stick", 2, Some(parts)).unwrap();
+        let stack = hover(r#"{"custom_name":"Key","custom_data":{"id":2147483648}}"#);
+        assert_eq!(stack.count, 2);
+        assert_eq!(stack.name.as_str(), Some("Key"));
+        let data = stack.extra.unwrap().custom_data().unwrap();
+        assert_eq!(data.get("id"), Some(&voxelcraft::nbt::Tag::Long(2147483648)));
+        assert_eq!(hover(r#"{"custom_name":"Key","unknown":{}}"#).name.as_str(), None);
+    }
+
     /// `handleComponentClicked`'s dispatch.
     #[test]
     fn clicks_do_what_javas_chat_screen_does() {
@@ -503,7 +513,7 @@ mod tests {
         let link = ChatConfirm::link("https://example.org/a");
         assert_eq!(link.message, "https://example.org/a");
         assert_eq!(link.warning.as_ref().unwrap().style_at(0).color, Some(0xFFCCCC));
-        let labels: Vec<_> = link.buttons.iter().map(|b| (b.0, b.1)).collect();
+        let labels: Vec<_> = link.buttons.iter().map(|b| (b.0.as_str(), b.1)).collect();
         assert_eq!(labels, [("Yes", 100.0), ("Copy to Clipboard", 100.0), ("No", 100.0)]);
         // 320 x 240: title, one message row, the warning, then the buttons
         // 16 under it, centred with 4 between.
@@ -523,6 +533,36 @@ mod tests {
         assert_eq!(link.button_at((320.0, 240.0), (300.0, y)), Some(&Choice::Back));
     }
 
+    #[test]
+    fn confirmation_text_from_a_pack_keeps_the_action_and_the_command_style() {
+        if !crate::app::isolated_pack_test() {
+            return;
+        }
+        voxelcraft::resource_pack::lang::set(
+            [
+                ("chat.link.confirm".into(), "Visit this site?".into()),
+                ("chat.link.warning".into(), "Check the address.".into()),
+                ("chat.copy".into(), "Copy".into()),
+                ("multiplayer.confirm_command.signature_required".into(), "Send %1$s? (100%%)".into()),
+            ]
+            .into(),
+        );
+        let url = "https://example.org/a%20b";
+        let link = ChatConfirm::link(url);
+        assert_eq!(link.title, "Visit this site?");
+        assert_eq!(link.message, url);
+        assert_eq!(link.warning.unwrap(), "Check the address.");
+        assert_eq!(link.buttons[0].0, "Yes");
+        assert_eq!(link.buttons[1].0, "Copy");
+        assert_eq!(link.buttons[1].2, Choice::CopyToClipboard(url.into()));
+
+        let signed = ChatConfirm::command("me waves 50%", CommandCheck::SignatureRequired).unwrap();
+        assert_eq!(signed.message, "Send me waves 50%? (100%)");
+        assert_eq!(signed.message.style_at("Send ".len()).color, Some(YELLOW));
+        assert_eq!(signed.buttons[0].0, "Copy");
+        assert_eq!(signed.buttons[0].2, Choice::CopyToClipboard("/me waves 50%".into()));
+    }
+
     /// v1.10 Track 2: `clickUrlAction`: Web Links off ignores the click,
     /// Prompt on Links off opens at once, both on ask first.
     #[test]
@@ -535,8 +575,50 @@ mod tests {
 
     #[test]
     fn entity_hovers_list_name_type_and_uuid() {
-        let lines = entity_lines("minecraft:wandering_trader", "1-2", Some(&Text::plain("Bob")));
-        let shown: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
-        assert_eq!(shown, ["Bob", "Type: Wandering Trader", "1-2"]);
+        let name = Text::colored("Bob", YELLOW);
+        let lines = entity_lines("minecraft:wandering_trader", "1-2", Some(&name));
+        assert_eq!(lines, [name, Text::plain("Type: Wandering Trader"), Text::plain("1-2")]);
+        for (kind, expected) in [
+            ("minecraft:tnt", "Primed TNT"),
+            ("minecraft:egg", "Thrown Egg"),
+            ("minecraft:ender_pearl", "Thrown Ender Pearl"),
+            ("minecraft:experience_bottle", "Thrown Bottle o' Enchanting"),
+            ("minecraft:breeze_wind_charge", "Wind Charge"),
+            ("minecraft:eye_of_ender", "Eye of Ender"),
+            ("minecraft:spawner_minecart", "Minecart with Monster Spawner"),
+            ("minecraft:tnt_minecart", "Minecart with TNT"),
+            ("minecraft:command_block_minecart", "Minecart with Command Block"),
+            ("minecraft:dark_oak_chest_boat", "Dark Oak Boat with Chest"),
+            ("minecraft:bamboo_chest_raft", "Bamboo Raft with Chest"),
+            ("demo:egg", "Egg"),
+        ] {
+            assert_eq!(
+                entity_lines(kind, "1-2", None),
+                [Text::plain(format!("Type: {expected}")), Text::plain("1-2")],
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn entity_hover_translates_the_label_and_the_type_separately() {
+        if !crate::app::isolated_pack_test() {
+            return;
+        }
+        voxelcraft::mods::mobs::register("demo", "wolf", r#"{"name":"Ember Wolf","base":"wolf"}"#).unwrap();
+        assert_eq!(entity_lines("demo:wolf", "1-2", None)[0], "Type: Ember Wolf");
+        voxelcraft::resource_pack::lang::set(
+            [
+                ("gui.entity_tooltip.type".into(), "%1$s (kind)".into()),
+                ("entity.minecraft.tnt".into(), "Explosive".into()),
+                ("entity.demo.rare.egg".into(), "Spotted Egg".into()),
+                ("entity.demo.wolf".into(), "Ash Wolf".into()),
+            ]
+            .into(),
+        );
+        assert_eq!(entity_lines("minecraft:tnt", "1-2", None)[0], "Explosive (kind)");
+        assert_eq!(entity_lines("demo:rare/egg", "1-2", None)[0], "Spotted Egg (kind)");
+        assert_eq!(entity_lines("demo:wolf", "1-2", None)[0], "Ash Wolf (kind)");
+        assert_eq!(entity_lines("ender_pearl", "1-2", None)[0], "Thrown Ender Pearl (kind)");
     }
 }

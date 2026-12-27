@@ -54,8 +54,9 @@ fn rain_stays_out_of_the_caves_of_old_worlds() {
     old_worlds("rain", |tag, mut world, columns| {
         for (x, z) in cells(columns) {
             assert_eq!(world.world_surface_height(x, z), Some(top_block(&world, x, z).0), "{tag}: {x} {z}");
-            // Rain falls down to `surface_height`, and no further.
+            // Sky and precipitation use separate maps, both rebuilt from the blocks.
             assert!(world.surface_height(x, z).is_some_and(|h| h >= 60), "{tag}: {x} {z}");
+            assert!(world.weather_surface(x, z).is_some_and(|h| h >= 60), "{tag}: {x} {z}");
         }
         // A cave dug under the saved terrain stays dry.
         for &c in columns {
@@ -63,6 +64,7 @@ fn rain_stays_out_of_the_caves_of_old_worlds() {
             world.set_block(cave, Block::AIR);
             assert!(!world.sky_exposed(cave), "{tag}: rain at {cave}");
             assert!(world.surface_height(cave.x, cave.z).unwrap() >= 60, "{tag}: {cave}");
+            assert!(world.weather_surface(cave.x, cave.z).unwrap() >= 60, "{tag}: {cave}");
         }
     });
 }

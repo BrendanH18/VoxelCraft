@@ -94,6 +94,17 @@ fn definitions_are_required_once_then_only_a_welcome_changes_levels() {
 }
 
 #[test]
+fn a_guest_accepts_every_released_worldgen_and_generation_13() {
+    for generation in 1..=13 {
+        let p = Packet::Welcome { seed: 17, generation, dimension: ID.into(), id: 9, options: Default::default() };
+        let frame = p.encode().unwrap();
+        let mut remote = Remote::default();
+        remote.receive(vec![definitions(), Packet::decode(&frame[4..]).unwrap()]).unwrap();
+        assert_eq!(remote.welcome.as_ref().unwrap().generation, generation);
+    }
+}
+
+#[test]
 fn travel_cannot_change_the_generator_version_world_or_player() {
     let mut remote = Remote::default();
     remote.receive(vec![definitions(), welcome("overworld")]).unwrap();

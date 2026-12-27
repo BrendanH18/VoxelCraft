@@ -4,7 +4,8 @@ use serde_json::Value;
 use std::sync::Arc;
 use voxelcraft::{
     agent::{Agent, Command},
-    entity::{Entities, PlayerId},
+    entity::{Entities, PlayerId, PlayerSound},
+    event_cues::Cue,
     inventory::Stack,
     item::Item,
     player::MoveInput,
@@ -47,6 +48,10 @@ fn reference_durations_complete_at_the_same_tick_through_cli_and_shared_executio
             let step = direct.tick_consumption(0, true, &mut direct_entities).unwrap();
             cli.tick(&mut world, &mut cli_entities);
             assert_eq!(step.completed.is_some(), tick == ticks, "{} tick {tick}", item.name());
+            let burp = (tick == ticks && matches!(item, Item::APPLE | Item::MUSHROOM_STEW | Item::DRIED_KELP))
+                .then_some((direct.player.pos, PlayerSound::Event(Cue::PlayerBurp)));
+            assert_eq!(direct_entities.take_player_sounds(), burp.as_slice());
+            assert_eq!(cli_entities.take_player_sounds(), burp.as_slice());
             assert_eq!(direct.inventory, cli.inventory);
             if tick < ticks {
                 assert_eq!(direct.inventory.get(0), Some(Stack::new(item, 1)));
@@ -59,6 +64,24 @@ fn reference_durations_complete_at_the_same_tick_through_cli_and_shared_executio
         assert_eq!(cli.remaining, 0);
     }
 }
+
+#[test]
+fn an_offhand_burp_follows_the_food_component_even_when_the_animation_is_a_drink() {
+    use voxelcraft::agent::item_argument::parse;
+    let world = world();
+    for (stack, burps) in [
+        (r#"stick[consumable={consume_seconds:0.05,animation:"drink"},food={nutrition:1,saturation:0.0}]"#, true),
+        ("apple[!food,consumable={consume_seconds:0.05}]", false),
+    ] {
+        let mut s = session(Item::STICK);
+        let mut e = Entities::new(7);
+        s.inventory.offhand = Some(parse(stack).unwrap());
+        assert!(s.tick_consumption_either(0, true, &world, &mut e).unwrap().completed.is_some());
+        let expected = burps.then_some((s.player.pos, PlayerSound::Event(Cue::PlayerBurp)));
+        assert_eq!(e.take_player_sounds(), expected.as_slice(), "{stack}");
+    }
+}
+
 #[test]
 fn interrupted_or_replaced_food_requires_a_whole_new_bite() {
     let mut s = session(Item::APPLE);
@@ -77,6 +100,64 @@ fn interrupted_or_replaced_food_requires_a_whole_new_bite() {
     assert_eq!(s.vitals.hunger.food, 13.);
     assert!(s.inventory.get(0).is_none());
 }
+
+#[test]
+fn cli_reselecting_the_same_slot_finishes_the_original_bite() {
+    let mut w = world();
+    let mut e = Entities::new(7);
+    let mut cli = Agent::new(DVec3::new(4.5, 145., 4.5));
+    cli.session = session(Item::BREAD);
+    cli.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+    for _ in 0..16 {
+        cli.tick(&mut w, &mut e);
+    }
+    cli.execute(Command::Select(0), &mut w, &mut e, &[]).unwrap();
+    assert_eq!(cli.eating(), 0.5);
+    for _ in 0..16 {
+        cli.tick(&mut w, &mut e);
+    }
+    assert_eq!(cli.remaining, 0);
+    assert_eq!(cli.inventory.get(0), None);
+    assert_eq!(cli.vitals.hunger.food, 13.);
+    assert!(!cli.session.consuming());
+}
+
+#[test]
+fn cli_hotbar_changes_preserve_offhand_progress_and_cancel_main_hand_meals() {
+    let mut w = world();
+    let mut e = Entities::new(7);
+    let mut cli = Agent::new(DVec3::new(4.5, 145., 4.5));
+    cli.session = session(Item::STICK);
+    let bread = Some(Stack::new(Item::BREAD, 1));
+    cli.inventory.offhand = bread;
+    cli.inventory.slots[1] = bread;
+    cli.inventory.slots[2] = bread;
+    cli.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+    for _ in 0..16 {
+        cli.tick(&mut w, &mut e);
+    }
+    cli.execute(Command::Select(1), &mut w, &mut e, &[]).unwrap();
+    assert_eq!(cli.eating(), 0.5);
+    assert_eq!(cli.session.consumption_elapsed(), 0.8);
+    for _ in 0..15 {
+        cli.tick(&mut w, &mut e);
+    }
+    assert_eq!(cli.inventory.offhand, bread);
+    cli.tick(&mut w, &mut e);
+    assert_eq!(cli.remaining, 0);
+    assert_eq!(cli.inventory.offhand, None);
+    assert_eq!(cli.inventory.get(1), bread);
+    assert_eq!(cli.vitals.hunger.food, 13.);
+
+    // Even identical food in a different main-hand slot starts over.
+    cli.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+    cli.tick(&mut w, &mut e);
+    assert!(cli.session.consuming() && !cli.session.consuming_offhand());
+    cli.execute(Command::Select(2), &mut w, &mut e, &[]).unwrap();
+    assert!(!cli.session.consuming());
+    assert_eq!(cli.eating(), 0.);
+}
+
 #[test]
 fn cli_wait_cancels_a_bite_but_idle_controller_rules_do_not_cancel_or_double_tick_it() {
     let mut cli = Agent::new(DVec3::new(4.5, 145., 4.5));

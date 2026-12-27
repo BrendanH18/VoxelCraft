@@ -1,11 +1,11 @@
 //! Shared everyday item actions for desktop, controller and device-free players.
 pub mod bucket;
 use crate::{
-    entity::{Entities, PlayerId},
-    inventory::{Inventory, Stack},
+    entity::{Entities, PlayerId, targets::Key},
+    inventory::{Inventory, OFFHAND, Stack},
     item::Item,
     player::Player,
-    world::World,
+    world::{Crosshair, World},
 };
 
 /// The same held-armor validation and transaction for every player adapter.
@@ -16,18 +16,30 @@ pub fn equip_armor(
     mode: crate::rules::GameMode,
     world: &World,
 ) -> bool {
+    let hit =
+        world.raycast_outline(player.eye(), player.forward().as_dvec3(), mode.block_reach(), None).map(|(hit, _)| hit);
+    equip_armor_at(inventory, slot, mode, world, hit, player.sneaking)
+}
+
+pub(crate) fn equip_armor_at(
+    inventory: &mut Inventory,
+    slot: usize,
+    mode: crate::rules::GameMode,
+    world: &World,
+    hit: Option<crate::world::BlockHit>,
+    sneaking: bool,
+) -> bool {
     if !mode.can_interact() || inventory.get(slot).is_none_or(|s| s.equip_piece().is_none()) {
         return false;
     }
     // Only a block the player could actually use (Java's block interaction
     // range) takes the click instead of the armor.
-    if world.raycast(player.eye(), player.forward().as_dvec3(), mode.block_reach()).is_some_and(|(pos, _)| {
-        crate::content::interaction::block_use_precedes_stack(
+    if hit.is_some_and(|hit| {
+        crate::content::interaction::block_use_precedes_hit(
             world,
-            pos,
+            hit,
             inventory.get(slot),
-            crate::content::interaction::skips_block_use(inventory, slot, player.sneaking),
-            (player.eye(), player.forward().as_dvec3()),
+            crate::content::interaction::skips_block_use(inventory, slot, sneaking),
         )
     }) {
         return false;
@@ -35,8 +47,7 @@ pub fn equip_armor(
     inventory.equip_in_mode(slot, mode.is_creative())
 }
 
-/// How far a player's clicks reach: Java's block interaction range and the
-/// (shorter) entity interaction range, which a nearer block also bounds.
+/// Java's independent block and entity interaction ranges.
 #[derive(Clone, Copy, Debug)]
 pub struct Reach {
     pub block: f64,
@@ -44,12 +55,32 @@ pub struct Reach {
 }
 
 impl Reach {
-    /// The distance an entity can be clicked at along a ray: its range,
-    /// shortened to a block that is hit first.
-    fn entity_distance(self, world: &World, eye: glam::DVec3, dir: glam::DVec3) -> f64 {
-        world
-            .raycast(eye, dir, self.block)
-            .map_or(self.entity, |(p, _)| eye.distance(p.as_dvec3() + glam::DVec3::splat(0.5)).min(self.entity))
+    fn targets(self, player: &Player, world: &World, entities: &Entities) -> Targets {
+        let (eye, dir) = (player.eye(), player.forward().as_dvec3());
+        let ray = world.crosshair(eye, dir, self.block, self.entity, None);
+        Targets::pick(player, entities, ray)
+    }
+}
+
+/// Reuse the same pick for an item's effects and the events they produce.
+#[derive(Clone, Copy)]
+pub(crate) struct Targets {
+    pub ray: Crosshair,
+    pub picked: Option<Key>,
+}
+
+impl Targets {
+    pub fn pick(player: &Player, entities: &Entities, ray: Crosshair) -> Self {
+        let (eye, dir) = (player.eye(), player.forward().as_dvec3());
+        let mob = entities.raycast(eye, dir, ray.entity_reach).map(|(i, _)| i);
+        Self { ray, picked: entities.mob_or_cart(eye, dir, ray.entity_reach, mob) }
+    }
+
+    pub fn mob(self) -> Option<usize> {
+        match self.picked {
+            Some(Key::Mob(i)) => Some(i),
+            _ => None,
+        }
     }
 }
 
@@ -71,41 +102,48 @@ pub struct ItemUse<'a> {
 /// Every input path (desktop, controller, LAN, CLI agent) runs this before mounting, so
 /// a carrot breeds a saddled pig and a name tag names a tamed horse instead of seating you.
 pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, reach: Reach) -> bool {
+    let targets = reach.targets(item_use.player, world, entities);
+    let sneaking = item_use.player.sneaking;
+    use_animal_at(item_use, world, entities, targets, sneaking, false)
+}
+
+/// A session supplies the sneak input for this click, which can precede
+/// the player's next movement tick.
+pub(crate) fn use_animal_at(
+    item_use: ItemUse<'_>,
+    world: &World,
+    entities: &mut Entities,
+    targets: Targets,
+    sneaking: bool,
+    hands_swapped: bool,
+) -> bool {
     let ItemUse { player, inventory, slot, creative, owner, spare_block } = item_use;
     let held = inventory.get(slot);
-    let eye = player.eye();
-    let dir = player.forward().as_dvec3();
-    let range = reach.entity_distance(world, eye, dir);
     if !spare_block
-        && let Some((p, _)) = world.raycast(eye, dir, reach.block)
+        && targets.picked.is_none()
+        && let Some(p) = targets.ray.block.map(|h| h.cell)
         && world.get_block(p).is_some_and(crate::entity::leash::fence)
-        && entities.raycast(eye, dir, range).is_none()
         // `FenceBlock.useWithoutItem` is the block's own use; a lead's is the
         // item's, and a knot already there is an entity.
         && (entities.has_fence_knot(p)
             || held.is_some_and(|s| s.item == Item::LEAD)
-            || !crate::content::interaction::skips_block_use(inventory, slot, player.sneaking))
-        && entities.use_fence_knot_by(owner, player.pos + glam::DVec3::Y * 0.9, player.sneaking, p)
+            || !crate::content::interaction::skips_block_use(inventory, slot, sneaking))
+        && entities.use_fence_knot_by(owner, player.pos + glam::DVec3::Y * 0.9, sneaking, p)
     {
         return true;
     }
-    let Some((index, _)) = entities.raycast(eye, dir, range) else { return false };
+    let Some(index) = targets.mob() else { return false };
     // v1.0 Track 6: `Entity.interact`'s leash rules come before the mob's
-    // own use: a sneaking player ties the mobs they lead to it, and shears
-    // cut every lead on it.
-    if player.sneaking && entities.tie_led_mobs_to(index, owner) {
-        return true;
-    }
-    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_leashes(index, Some(owner)) {
-        if !creative {
+    // own use: a sneaking player ties their mobs and boats to it, and
+    // shears cut every lead on it.
+    if let Some(cut) = entities.transfer_or_cut_leads(index, owner, held, sneaking) {
+        if cut && !creative {
             inventory.wear(slot, 1);
         }
         return true;
     }
     // v1.2 Track 6 (FOO-04c): then `Mob.attemptToShearEquipment` on mounts.
-    if held.is_some_and(|s| s.item == Item::SHEARS)
-        && entities.shear_mount_gear(index, owner, player.sneaking, creative)
-    {
+    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_mount_gear(index, owner, sneaking, creative) {
         if !creative {
             inventory.wear(slot, 1);
         }
@@ -124,14 +162,13 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
         }
         match action {
             crate::entity::mooshroom::Use::Exchange(stack) => {
-                // Java's bowl overload disables Creative duplicate suppression,
-                // while ItemStack.consume still keeps the bowl in Creative.
-                if creative && held.is_some_and(|s| s.item == Item::BOWL) {
-                    if inventory.add_stack(stack) != 0 {
-                        entities.throw(stack, player.eye(), player.forward().as_dvec3());
-                    }
+                let hand = HeldSlot { inventory, slot, hands_swapped };
+                // MushroomCow disables Creative duplicate suppression for
+                // stew. A bucket still follows AbstractCow's milk rule.
+                if held.is_some_and(|s| s.item == Item::BOWL) {
+                    hand.consume_and_place(stack, creative, entities, player);
                 } else {
-                    exchange_stack(inventory, slot, stack, creative, entities, player);
+                    hand.exchange_stack(stack, creative, entities, player);
                 }
             }
             crate::entity::mooshroom::Use::Shear if !creative => {
@@ -196,7 +233,10 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
             Use::Lit { charge: false } | Use::Sheared if !creative => {
                 inventory.wear(slot, 1);
             }
-            Use::Bucketed(filled) => exchange_stack(inventory, slot, filled, creative, entities, player),
+            // Bucketable.bucketMobPickup allows repeated Creative captures.
+            Use::Bucketed(filled) => {
+                HeldSlot { inventory, slot, hands_swapped }.consume_and_place(filled, creative, entities, player);
+            }
             _ => {}
         }
         return true;
@@ -217,13 +257,12 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
     if let Some(used) = entities.use_nautilus(index, held, owner) {
         use crate::entity::nautilus::Use;
         match used {
-            Use::Ate { bucket } | Use::Tamed { bucket, .. } if !creative => {
-                if bucket {
-                    // `usePlayerItem`: fish buckets leave a water bucket.
-                    exchange(inventory, slot, Item::WATER_BUCKET, false, entities, player);
-                } else {
-                    inventory.take_one(slot);
-                }
+            Use::Ate { bucket: true } | Use::Tamed { bucket: true, .. } => {
+                // AbstractNautilus.usePlayerItem returns water even in Creative.
+                HeldSlot { inventory, slot, hands_swapped }.exchange(Item::WATER_BUCKET, creative, entities, player);
+            }
+            Use::Ate { .. } | Use::Tamed { .. } if !creative => {
+                inventory.take_one(slot);
             }
             Use::Sheared if !creative => {
                 inventory.wear(slot, 1);
@@ -233,10 +272,10 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
         return true;
     }
     let Some(result) = entities.use_animal_with_materials(index, held, owner, creative) else { return false };
-    if result && !creative {
+    if result {
         if held.is_some_and(|s| s.item == Item::TROPICAL_FISH_BUCKET) {
-            exchange(inventory, slot, Item::WATER_BUCKET, false, entities, player);
-        } else {
+            HeldSlot { inventory, slot, hands_swapped }.exchange(Item::WATER_BUCKET, creative, entities, player);
+        } else if !creative {
             inventory.take_one(slot);
         }
     }
@@ -244,20 +283,31 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
 }
 
 pub fn use_mob(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, reach: Reach) -> bool {
+    let targets = reach.targets(item_use.player, world, entities);
     let ItemUse { player, inventory, slot, creative, owner, spare_block } = item_use;
-    if use_animal_target(
+    if use_animal_at(
         ItemUse { player, inventory: &mut *inventory, slot, creative, owner, spare_block },
         world,
         entities,
-        reach,
+        targets,
+        player.sneaking,
+        false,
     ) {
         return true;
     }
-    let held = inventory.get(slot);
-    let eye = player.eye();
-    let dir = player.forward().as_dvec3();
-    let Some((index, _)) = entities.raycast(eye, dir, reach.entity_distance(world, eye, dir)) else { return false };
-    let Some(held) = held else { return false };
+    use_mob_at(ItemUse { player, inventory, slot, creative, owner, spare_block }, entities, targets.mob(), false)
+}
+
+/// The remaining mob uses after animal interaction has passed.
+pub(crate) fn use_mob_at(
+    item_use: ItemUse<'_>,
+    entities: &mut Entities,
+    mob: Option<usize>,
+    hands_swapped: bool,
+) -> bool {
+    let ItemUse { player, inventory, slot, creative, owner, .. } = item_use;
+    let Some(index) = mob else { return false };
+    let Some(held) = inventory.get(slot) else { return false };
     if (held.item.dye_color().is_some() || held.item == Item::SHEARS)
         && let Some(shears) = entities.use_on_sheep_with(index, held)
     {
@@ -304,7 +354,7 @@ pub fn use_mob(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, re
             _ => None,
         };
         if let Some(cue) = cue {
-            exchange(inventory, slot, Item::MILK_BUCKET, creative, entities, player);
+            HeldSlot { inventory, slot, hands_swapped }.exchange(Item::MILK_BUCKET, creative, entities, player);
             // R16b: `AbstractCow.mobInteract`'s `COW_MILK`, at the player.
             entities.play_cue_at(cue, player.pos + glam::DVec3::Y);
             return true;
@@ -394,17 +444,83 @@ pub fn exchange_stack(
     entities: &mut Entities,
     player: &Player,
 ) {
-    if creative {
-        if !inventory.slots.iter().flatten().any(|stack| stack.stacks_with(&result)) {
-            let _ = inventory.add_stack(result);
-        }
-        return;
+    HeldSlot { inventory, slot, hands_swapped: false }.exchange_stack(result, creative, entities, player);
+}
+
+/// The session puts the item being used in `slot` even for an off-hand
+/// click. Only separate results need the original hotbar layout.
+pub(crate) struct HeldSlot<'a> {
+    pub inventory: &'a mut Inventory,
+    pub slot: usize,
+    pub hands_swapped: bool,
+}
+
+impl HeldSlot<'_> {
+    pub(crate) fn exchange(self, item: Item, creative: bool, entities: &mut Entities, player: &Player) {
+        self.exchange_stack(Stack::new(item, 1), creative, entities, player);
     }
-    inventory.take_one(slot);
-    if inventory.get(slot).is_none() {
-        inventory.slots[slot] = Some(result);
-    } else if inventory.add_stack(result) != 0 {
-        entities.throw(result, player.eye(), player.forward().as_dvec3());
+
+    fn exchange_stack(self, result: Stack, creative: bool, entities: &mut Entities, player: &Player) {
+        // Inventory.contains checks equipment too. Both hands are present
+        // even while swapped, but the cursor isn't a carried slot.
+        let inv = &self.inventory;
+        if creative
+            && inv.slots.iter().chain(&inv.armor).chain([&inv.offhand]).flatten().any(|s| s.stacks_with(&result))
+        {
+            return;
+        }
+        self.consume_and_place(result, creative, entities, player);
+    }
+
+    /// ItemUtils.createFilledResult with limitCreativeStackSize disabled.
+    /// Creative keeps the input and gets a new result on every use.
+    pub(crate) fn consume_and_place(self, result: Stack, creative: bool, entities: &mut Entities, player: &Player) {
+        if !creative {
+            self.inventory.take_one(self.slot);
+        }
+        self.place_result(result, creative, entities, player);
+    }
+
+    /// After the caller consumes the input, replace an emptied hand first.
+    /// Creative inventory overflow is discarded by `Inventory.add`.
+    pub(crate) fn place_result(self, result: Stack, creative: bool, entities: &mut Entities, player: &Player) {
+        if let Some(left) = self.insert_result(result, creative) {
+            entities.throw(left, player.eye(), player.forward().as_dvec3());
+        }
+    }
+
+    /// Returns only the part the caller must drop.
+    #[must_use]
+    pub(crate) fn insert_result(self, mut result: Stack, creative: bool) -> Option<Stack> {
+        let Self { inventory, slot, hands_swapped } = self;
+        if inventory.get(slot).is_none() {
+            *inventory.slot_mut(slot) = Some(result);
+            return None;
+        }
+        // Inventory.getSlotWithRemainingSpace tries the real main hand,
+        // then the off hand, then the grid. A use remainder can even match
+        // the stack that produced it. Empty slots are chosen in grid order.
+        let hands = if hands_swapped { [OFFHAND, slot] } else { [slot, OFFHAND] };
+        for index in hands {
+            if let Some(stack) = inventory.slot_mut(index)
+                && stack.stacks_with(&result)
+            {
+                let moved = result.count.min(stack.max().saturating_sub(stack.count));
+                stack.count += moved;
+                result.count -= moved;
+                if result.count == 0 {
+                    return None;
+                }
+            }
+        }
+        if hands_swapped {
+            inventory.swap_offhand(slot);
+        }
+        let left = inventory.add_stack(result);
+        if hands_swapped {
+            inventory.swap_offhand(slot);
+        }
+        (!creative && left != 0).then_some(Stack { count: left, ..result })
     }
 }
 
@@ -443,11 +559,15 @@ pub fn use_composter(
 /// within `reach`, in front of any mob.
 pub fn knot_target(player: &Player, world: &World, entities: &Entities, reach: f64) -> Option<glam::IVec3> {
     let (eye, dir) = (player.eye(), player.forward().as_dvec3());
-    let (p, _) = world.raycast(eye, dir, reach)?;
-    let distance = eye.distance(p.as_dvec3() + glam::DVec3::splat(0.5));
+    let ray = world.crosshair(eye, dir, reach, reach, None);
+    knot_at(player, world, entities, ray)
+}
+
+pub(crate) fn knot_at(player: &Player, world: &World, entities: &Entities, ray: Crosshair) -> Option<glam::IVec3> {
+    let p = ray.knot_cell?;
     (world.get_block(p).is_some_and(crate::entity::leash::fence)
         && entities.has_fence_knot(p)
-        && entities.raycast(eye, dir, distance).is_none())
+        && entities.raycast(player.eye(), player.forward().as_dvec3(), ray.entity_reach).is_none())
     .then_some(p)
 }
 

@@ -98,23 +98,20 @@ impl Mob {
     /// with `attribute_modifiers` of their own. Nothing is looked at in a
     /// mob that wears and holds nothing.
     pub(super) fn sync_gear(&mut self) {
-        let animal = self.mount.as_ref().map_or([None; 2], |s| [s.slots[0], s.slots[1]]);
-        if self.equipment.is_empty() && animal == [None; 2] && self.attributes.is_none() {
+        if self.attributes.is_none()
+            && self.equipment.is_empty()
+            && self.worn(Slot::Body).is_none()
+            && self.worn(Slot::Saddle).is_none()
+        {
             return;
         }
-        let worn = Slot::ALL.map(|slot| {
-            let own = match slot {
-                Slot::Saddle => animal[0].as_ref(),
-                Slot::Body => animal[1].as_ref(),
-                _ => None,
-            };
-            own.or_else(|| self.equipment.get(slot))
-        });
-        let has = |s: &Option<&Stack>| s.is_some_and(|s| s.own_modifiers().is_some());
-        if self.attributes.is_none() && !worn.iter().any(has) {
+        // Wolves and mounts keep their body armor outside `equipment`.
+        let previous = self.attributes.take();
+        let worn = Slot::ALL.map(|slot| self.worn(slot));
+        if previous.is_none() && !worn.iter().flatten().any(|s| s.own_modifiers().is_some()) {
             return;
         }
-        let mut attributes = self.attributes.take().unwrap_or_default();
+        let mut attributes = previous.unwrap_or_default();
         let changed = attributes.wear(worn);
         self.attributes = (!attributes.is_empty()).then_some(attributes);
         if changed {
@@ -127,6 +124,35 @@ impl Mob {
         [Slot::Head, Slot::Chest, Slot::Legs, Slot::Feet].map(|slot| {
             self.equipment.get(slot).copied().filter(|s| s.as_armor().is_some_and(|(p, _)| Slot::of_piece(p) == slot))
         })
+    }
+
+    /// `Warden.ignoreExplosion` skips both the hurt and the push. Debug
+    /// exhibits stay fixed on their grid.
+    pub(super) fn ignores_explosion(&self) -> bool {
+        !self.alive() || self.exhibit || self.warden.as_ref().is_some_and(|w| w.digging_or_emerging())
+    }
+
+    /// `Entity.isPushedByExplosions` exempts passengers from the impulse
+    /// alone. Full resistance also leaves the current motion untouched.
+    pub(super) fn explosion_push_resistance(&self) -> Option<f64> {
+        if self.riding.is_some() {
+            return None;
+        }
+        let resistance = self.explosion_knockback_resistance();
+        (resistance < 1.0).then_some(resistance)
+    }
+
+    /// `ServerExplosion.hurtEntities` reads a separate attribute. Blast
+    /// Protection adds 0.15F per level in every armor slot, including BODY.
+    pub(super) fn explosion_knockback_resistance(&self) -> f64 {
+        let armor: f64 = Slot::ALL
+            .into_iter()
+            .filter(|slot| slot.is_armor())
+            .filter_map(|slot| self.worn(slot))
+            .map(|s| f64::from(0.15 * f32::from(s.active_enchants().level(Enchantment::BlastProtection))))
+            .sum();
+        let base = armor + self.sulfur_resistance_modifier();
+        self.with_attribute_changes("explosion_knockback_resistance", base).clamp(0.0, 1.0)
     }
 
     /// The `ARMOR` and `ARMOR_TOUGHNESS` the worn humanoid armor adds.
@@ -182,30 +208,19 @@ fn own_attribute(stack: &Stack, attribute: &str, slot: Slot) -> Option<f32> {
 /// `#piglin_preferred_weapons` and (Java 26.4, v1.10 Track 7)
 /// `#frostbite_preferred_weapons`; no others.
 pub fn prefers(kind: MobKind, item: Item) -> Option<bool> {
-    // v1.10 Track 7: the tag as a data pack changes it (a baby piglin has
-    // none, but the game's piglins here are adults).
-    use crate::datapack::game_tags::{ItemTag as T, item as pack};
-    let tag = match kind {
-        MobKind::Pillager => Some(T::PillagerPreferredWeapons),
-        MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::WitherSkeleton => {
-            Some(T::SkeletonPreferredWeapons)
-        }
-        MobKind::Drowned => Some(T::DrownedPreferredWeapons),
-        MobKind::Piglin => Some(T::PiglinPreferredWeapons),
-        MobKind::Frostbite => Some(T::FrostbitePreferredWeapons),
-        _ => None,
-    };
-    if let Some(v) = tag.and_then(|t| pack(t, item)) {
-        return Some(v);
-    }
-    match kind {
-        MobKind::Pillager => Some(item == Item::CROSSBOW),
-        MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::WitherSkeleton => Some(item == Item::BOW),
-        MobKind::Drowned => Some(item == crate::weapons::TRIDENT),
-        MobKind::Piglin => Some(item == Item::CROSSBOW || item == crate::weapons::spear(crate::item::Tier::Gold)),
-        MobKind::Frostbite => Some(super::frostbite::is_ice_ball(item)),
-        _ => None,
-    }
+    use crate::datapack::game_tags::{ItemTag as T, item_or};
+    let item = item.unloaded();
+    Some(match kind {
+        MobKind::Pillager => item_or(T::PillagerPreferredWeapons, item, || item == Item::CROSSBOW),
+        // Parched inherits AbstractSkeleton's tag. WitherSkeleton overrides it with null.
+        k if k.is_bow_skeleton() => item_or(T::SkeletonPreferredWeapons, item, || item == Item::BOW),
+        MobKind::Drowned => item_or(T::DrownedPreferredWeapons, item, || item == crate::weapons::TRIDENT),
+        MobKind::Piglin => item_or(T::PiglinPreferredWeapons, item, || {
+            item == Item::CROSSBOW || item == crate::weapons::spear(crate::item::Tier::Gold)
+        }),
+        MobKind::Frostbite => item_or(T::FrostbitePreferredWeapons, item, || super::frostbite::is_ice_ball(item)),
+        _ => return None,
+    })
 }
 
 /// `getApproximateAttributeWith(stack, ATTACK_DAMAGE, MAINHAND)` less the
@@ -266,13 +281,15 @@ pub fn can_replace(kind: MobKind, new: &Stack, current: Option<&Stack>, slot: Sl
     if slot != Slot::MainHand {
         return false;
     }
-    if let (Some(np), Some(cp)) = (prefers(kind, new.item), prefers(kind, current.item)) {
-        if cp && !np {
-            return false;
-        }
-        if !cp && np {
-            return true;
-        }
+    compare_weapons(new, current, |item| prefers(kind, item) == Some(true))
+}
+
+/// `Mob.compareWeapons` uses the mob's preferred weapon tag before
+/// comparing damage. Piglins also need the mob's age to choose that tag.
+pub(super) fn compare_weapons(new: &Stack, current: &Stack, preferred: impl Fn(Item) -> bool) -> bool {
+    let (np, cp) = (preferred(new.item), preferred(current.item));
+    if np != cp {
+        return np;
     }
     let (n, c) = (attack_modifier(new), attack_modifier(current));
     if n != c { n > c } else { can_replace_equal(new, current) }
@@ -280,16 +297,19 @@ pub fn can_replace(kind: MobKind, new: &Stack, current: Option<&Stack>, slot: Sl
 
 /// `wantsToPickUp` (`canHoldItem` for the rest): zombies refuse glow ink
 /// sacs, drowned and skeletons spears, and a riding baby zombie eggs.
+/// Wither skeletons also refuse `#wither_skeleton_disliked_weapons`.
 pub fn wants(kind: MobKind, item: Item, baby: bool, riding: bool) -> bool {
     use crate::datapack::game_tags::{ItemTag, item_or};
     match kind {
         // R12b: `PiglinBrute.wantsToPickUp`: golden axes only.
         MobKind::PiglinBrute => item == Item::tool(crate::item::ToolKind::Axe, crate::item::Tier::Gold),
-        MobKind::Drowned | MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::WitherSkeleton => {
+        k if k.is_bow_skeleton() || matches!(k, MobKind::Drowned | MobKind::WitherSkeleton) => {
+            let item = item.unloaded();
             !item_or(ItemTag::Spears, item, || crate::weapons::is_spear(item))
-                // WitherSkeleton.canHoldItem. The game already accepts
-                // bows, so only a new dislike changes a pickup.
-                && !(kind == MobKind::WitherSkeleton && item_or(ItemTag::WitherSkeletonDislikedWeapons, item, || false))
+                && !(k == MobKind::WitherSkeleton
+                    && item_or(ItemTag::WitherSkeletonDislikedWeapons, item, || {
+                        matches!(item, Item::BOW | Item::CROSSBOW)
+                    }))
         }
         k if k.is_zombie() => item != Item::GLOW_INK_SAC && !(baby && riding && item == Item::EGG),
         _ => true,
@@ -301,7 +321,11 @@ pub fn wants(kind: MobKind, item: Item, baby: bool, riding: bool) -> bool {
 /// may go in an empty main hand instead.
 pub fn equip_slot(m: &Mob, stack: &Stack) -> Option<Slot> {
     let mut slot = slot_for(m.kind, stack);
-    let mut replace = can_replace(m.kind, stack, m.equipment.get(slot), slot);
+    let mut replace = if m.kind == MobKind::Piglin {
+        super::nether::piglin_can_replace(m, stack, slot)
+    } else {
+        can_replace(m.kind, stack, m.equipment.get(slot), slot)
+    };
     if slot.is_armor() && !replace {
         slot = Slot::MainHand;
         replace = m.equipment.get(slot).is_none();
@@ -400,6 +424,14 @@ impl Entities {
                     || !wants(m.kind, item.stack.item, m.baby, m.riding.is_some())
                 {
                     j += 1;
+                    continue;
+                }
+                // Piglin overrides both wantsToPickUp and pickUpItem, even
+                // when CanPickUpLoot brings it through this shared pass.
+                if m.kind == MobKind::Piglin {
+                    if !super::nether::piglin_wants(m, &item.stack) || !self.piglin_take_item(i, j, events) {
+                        j += 1;
+                    }
                     continue;
                 }
                 let Some(slot) = equip_slot(m, &item.stack) else {

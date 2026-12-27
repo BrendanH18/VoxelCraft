@@ -1,6 +1,7 @@
 //! Brigadier's `StringReader` with its errors, and the suggestions the
 //! parser meets on the way (`CommandDispatcher.getCompletionSuggestions`).
 
+pub use crate::nbt::java_float as jf;
 use glam::{DVec3, IVec3};
 
 /// A syntax error (`CommandSyntaxException`) with the cursor it names.
@@ -351,11 +352,6 @@ impl<'a> Reader<'a> {
         }
         Ok(ticks as i32)
     }
-}
-
-/// Java's `Float.toString` for the sizes commands print (`5.0`, `0.5`).
-pub fn jf(n: f32) -> String {
-    if n.fract() == 0.0 && n.abs() < 1.0e7 { format!("{n:.1}") } else { format!("{n}") }
 }
 
 /// Where a command runs: Java's `CommandSourceStack` position and rotation.

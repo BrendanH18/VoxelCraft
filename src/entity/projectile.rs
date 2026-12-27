@@ -1,10 +1,11 @@
 //! Arrows: ballistic projectiles that stick in blocks. Skeleton arrows hurt
 //! the player; the player's own arrows hurt mobs and can be picked back up.
 
-use glam::{DVec3, Vec3};
+use super::passengers::VehicleRoots;
+use glam::{DVec3, IVec3, Vec3};
 
 use super::projectile_tick::ProjectileTick;
-use super::{EntityEvent, Mob, PlayerId, Rng};
+use super::{EntityEvent, Mob, PlayerId, Rng, Target, minecart::Minecart, trident::Owner};
 use crate::physics::BlockSource;
 
 const SPEED: f64 = 22.0;
@@ -123,11 +124,28 @@ pub enum Struck {
     Decor(usize),
 }
 
-/// A non-living entity's box for arrows this tick. `mob_proof`: it takes no
+/// The direct projectile of a vehicle or decoration hit. An arrow's
+/// velocity is in blocks per second, before the hit slows or removes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ProjectileHit {
+    Arrow { spectral: bool, burning: bool, motion: DVec3 },
+    SmallFireball,
+}
+
+impl ProjectileHit {
+    pub(super) fn burning(self) -> bool {
+        match self {
+            Self::Arrow { burning, .. } => burning,
+            Self::SmallFireball => true,
+        }
+    }
+}
+
+/// A vehicle or decoration's box for arrows this tick. `mob_proof`: it takes no
 /// harm from a mob's arrow (paintings, item frames and armor stands with
 /// mobGriefing off), which bounces back off it.
-#[derive(Clone, Copy, Debug)]
-pub struct ArrowTarget {
+#[derive(Clone, Debug)]
+pub(super) struct ArrowTarget {
     pub struck: Struck,
     /// Stays the same from tick to tick, for piercing arrows.
     pub key: u64,
@@ -136,6 +154,34 @@ pub struct ArrowTarget {
     pub min: DVec3,
     pub max: DVec3,
     pub mob_proof: bool,
+    pub mannequin: Option<MannequinHits>,
+}
+
+/// Decoration damage is committed after the projectile pass. Later arrows
+/// can bounce off a survivor, but must pass through a dead mannequin.
+#[derive(Clone, Debug)]
+pub(super) struct MannequinHits {
+    pub invulnerable: bool,
+    pub state: std::cell::Cell<super::decor::MannequinHealth>,
+}
+
+impl MannequinHits {
+    fn alive(&self) -> bool {
+        self.state.get().health > 0.
+    }
+
+    fn accepts(&self, amount: f32, cause: crate::simulation::damage::Cause) -> bool {
+        use crate::simulation::damage::DamageTag;
+        if self.invulnerable && !cause.creative_player && !cause.is(DamageTag::BypassesInvulnerability) {
+            return false;
+        }
+        let mut state = self.state.get();
+        if state.hurt(amount, cause) == super::decor::Effect::Refused {
+            return false;
+        }
+        self.state.set(state);
+        true
+    }
 }
 
 impl Arrow {
@@ -389,12 +435,12 @@ impl Arrow {
 
     /// A mob arrow's damage at `speed` blocks a second: Java's
     /// `ceil(speed per tick * base damage)` for [`Arrow::mob_shot`] arrows.
-    fn mob_damage(&self, speed: f64) -> f32 {
+    fn mob_damage(&self, speed: f64) -> u32 {
         match self.java_base {
             Some(base) => (speed / crate::knockback::TICK_RATE * base * self.power_factor())
                 .clamp(0., f64::from(i32::MAX))
-                .ceil() as f32,
-            None => (speed / SPEED * 3.0 * self.power_factor()).ceil() as f32,
+                .ceil() as u32,
+            None => (speed / SPEED * 3.0 * self.power_factor()).ceil() as u32,
         }
     }
 
@@ -408,15 +454,16 @@ impl Arrow {
     /// `AbstractArrow.onHitEntity`: a command's base damage is per block
     /// per tick. Use it against living targets and vehicles alike.
     fn hit_damage(&self, speed: f64, rng: &mut Rng) -> f32 {
-        let mut damage = if self.java_base.is_some() || self.mob_shot_damage() {
+        let damage = if self.java_base.is_some() || self.mob_shot_damage() {
             self.mob_damage(speed)
         } else {
-            (speed / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32
-        };
-        if self.critical {
-            damage += (rng.next_f32() * (damage / 2.0 + 1.0)).floor();
+            (speed / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as u32
         }
-        damage.min(i32::MAX as f32)
+        .min(i32::MAX as u32);
+        // Java 26.4.1 rolls through half the rounded damage plus one,
+        // inclusive, then caps the sum at Integer.MAX_VALUE.
+        let bonus = if self.critical { rng.next_int(damage / 2 + 2) } else { 0 };
+        (damage + bonus).min(i32::MAX as u32) as f32
     }
 
     /// Power's or Punch's level, which count only on a projectile in
@@ -454,9 +501,11 @@ impl Arrow {
             // `applyEffectsFromBlocks` each tick in the ground: the part of
             // its box out of the block can touch fire, lava or water.
             self.touch_blocks(world, self.pos, self.pos);
-            // Arrows fall out when the block they're in is broken.
+            // AbstractArrow.startFalling resets life. The time in the
+            // block must not count toward the next flight's limit.
             if !world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
                 self.stuck = false;
+                self.age = 0.0;
                 self.vel = DVec3::ZERO;
                 return true;
             }
@@ -517,6 +566,8 @@ impl Arrow {
                 let pierce = usize::from(self.enchants.level(crate::enchant::Enchantment::Piercing));
                 let other = others
                     .iter()
+                    // Java 26.4.1 Entity.canBeHitByProjectile requires isAlive before a hit is selected.
+                    .filter(|o| o.mannequin.as_ref().is_none_or(MannequinHits::alive))
                     .filter(|o| !self.pierced_other.contains(&o.key))
                     // `Projectile.canHitEntity`: not the vehicle carrying the shooter.
                     .filter(|o| !(self.from_player && self.owner.is_some() && o.riders.contains(&self.owner)))
@@ -555,14 +606,23 @@ impl Arrow {
                         } else {
                             self.hit_damage(self.vel.length(), rng)
                         };
+                        let owner = if self.from_player { self.owner } else { None };
+                        if let Some(hits) = &o.mannequin
+                            && !hits.accepts(damage, arrow_cause(owner, ctx))
+                        {
+                            self.pos = from;
+                            return self.bounce(rng, events);
+                        }
                         events.push(EntityEvent::EntityShot {
                             struck: o.struck,
                             pos: from + step * t,
                             damage,
-                            burning: self.burning(),
-                            arrow: true,
-                            owner: if self.from_player { self.owner } else { None },
-                            motion: self.vel,
+                            projectile: ProjectileHit::Arrow {
+                                spectral: self.spectral,
+                                burning: self.burning(),
+                                motion: self.vel,
+                            },
+                            owner: owner_of(owner, self.shooter),
                         });
                         // v1.1 Track 3: `onHitEntity`'s `playSound(soundEvent, ..)`.
                         self.hit_sound(from + step * t, events);
@@ -828,7 +888,7 @@ impl Arrow {
                     (damage, DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 3.0 * punch + DVec3::Y * 3.0)
                 } else {
                     (
-                        self.mob_damage(self.vel.length()),
+                        self.mob_damage(self.vel.length()) as f32,
                         DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 3.0 + DVec3::Y * 3.0,
                     )
                 };
@@ -1077,9 +1137,11 @@ pub(super) fn refuses_arrow(mob: &mut Mob, amount: f32, source: crate::simulatio
 
 pub(super) fn arrow_cause(owner: Option<super::PlayerId>, ctx: &super::Ctx) -> crate::simulation::damage::Cause {
     use crate::simulation::damage::Cause;
-    let creative_player =
-        owner.is_some_and(|id| ctx.players.iter().any(|p| p.id == id && p.invulnerable && !p.spectator));
-    Cause { creative_player, ..Cause::ARROW }
+    Cause { creative_player: creative_owner(owner, ctx), ..Cause::ARROW }
+}
+
+pub(super) fn creative_owner(owner: Option<super::PlayerId>, ctx: &super::Ctx) -> bool {
+    owner.is_some_and(|id| ctx.players.iter().any(|p| p.id == id && p.invulnerable && !p.spectator))
 }
 
 pub(super) fn lights(b: crate::world::block::Block) -> bool {
@@ -1137,6 +1199,7 @@ pub(super) fn reverse_turn(rng: &mut Rng) -> f32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Touched {
     pub fire: bool,
+    pub soul_fire: bool,
     pub lava: bool,
     pub water: bool,
 }
@@ -1247,6 +1310,7 @@ pub(super) fn touched_blocks<W: BlockSource + ?Sized>(
                 for x in lo.x..=hi.x {
                     let Some(b) = world.block(glam::IVec3::new(x, y, z)) else { continue };
                     out.fire |= b.is_fire();
+                    out.soul_fire |= b == crate::world::nether_biome_blocks::SOUL_FIRE;
                     out.lava |= b.is_lava();
                     out.water |= b.holds_water();
                 }
@@ -1289,6 +1353,81 @@ pub(super) fn block_hit(
     EntityEvent::ProjectileBlockHit { cell, pos: from, normal, arrow: false, burning, mob_owned, by, impact }
 }
 
+/// Java 26.4.1 BlockGetter.clip with COLLIDER and no fluid. Walk the
+/// crossed cells in order, including brief crossings at block corners.
+/// Fireballs store their centre, rockets their feet. The collision
+/// context always needs the feet, independently of where the ray starts.
+/// The caller supplies its face test because the slab and Java entry
+/// tests can pick different faces at a corner.
+pub(super) fn clip_blocks<W: BlockSource + ?Sized>(
+    world: &W,
+    from: DVec3,
+    delta: DVec3,
+    feet_y: f64,
+    entry: impl Fn(DVec3, DVec3, DVec3, DVec3) -> Option<(f64, IVec3)>,
+) -> Option<(f64, IVec3, IVec3)> {
+    use crate::physics::JAVA_EPSILON;
+    if delta.length_squared() < JAVA_EPSILON {
+        return None;
+    }
+    // BlockGetter.traverseBlocks extends both ends for the cell walk
+    // only. The shape test still uses the original segment.
+    let start = from - delta * JAVA_EPSILON;
+    let walk = (from + delta) + delta * JAVA_EPSILON - start;
+    let mut cell = start.floor().as_ivec3();
+    let step = walk.signum().as_ivec3();
+    let interval = walk.abs().recip();
+    let mut next = DVec3::from_array(std::array::from_fn(|i| {
+        if walk[i] == 0.0 {
+            return f64::INFINITY;
+        }
+        let fraction = start[i] - f64::from(cell[i]);
+        interval[i] * if walk[i] > 0.0 { 1.0 - fraction } else { fraction }
+    }));
+    let context = crate::physics::CollisionContext::entity(feet_y, 0.0, false);
+    let probe = from + delta * 0.001;
+    for _ in 0..(walk.abs().ceil().element_sum() + 4.0) as usize {
+        let mut hit: Option<(f64, IVec3)> = None;
+        let mut inside = false;
+        if world.block(cell).is_some_and(|b| b != crate::world::block::Block::AIR) {
+            crate::physics::cell_boxes_context(world, cell, Some(context), |min, max| {
+                if !max.cmpgt(min).all() {
+                    return;
+                }
+                // VoxelShape.clip checks the probe against the entire
+                // shape before it tries any individual entry face.
+                inside |= probe.cmpge(min).all() && probe.cmplt(max).all();
+                if !inside
+                    && let Some((t, normal)) = entry(from, delta, min, max)
+                    && t > 0.0
+                    && t < hit.map_or(1.0, |(best, _)| best)
+                {
+                    hit = Some((t, normal));
+                }
+            });
+        }
+        if inside {
+            return Some((0.001, cell, crate::physics::inside_hit_face(delta)));
+        }
+        if let Some((t, normal)) = hit {
+            return Some((t, cell, normal));
+        }
+        let axis = if next.x < next.y && next.x < next.z {
+            0
+        } else if next.y < next.z {
+            1
+        } else {
+            2
+        };
+        if next[axis] > 1.0 {
+            break;
+        }
+        cell[axis] += step[axis];
+        next[axis] += interval[axis];
+    }
+    None
+}
+
 /// v1.1 Track 6 (AUT-01b): where a projectile's move from `from` to `to`
 /// met the box `min`..`max`: `AABB.clip`'s entry point, which Java's
 /// `EntityHitResult` carries and `Projectile.onHit` posts
@@ -1318,9 +1457,85 @@ pub(super) fn landed(pos: DVec3) -> EntityEvent {
 
 /// v1.0 gap Track 8e: a projectile's owner from its player owner and the
 /// mob that shot it, the mob first.
-pub(super) fn owner_of(player: Option<PlayerId>, mob: Option<u32>) -> Option<super::trident::Owner> {
-    use super::trident::Owner;
+pub(super) fn owner_of(player: Option<PlayerId>, mob: Option<u32>) -> Option<Owner> {
     mob.map(Owner::Mob).or(player.map(Owner::Player))
+}
+
+/// Only index the passengers while at least one shot still needs its
+/// owner. A dismount takes effect on the next pass.
+#[derive(Default)]
+pub(super) struct ProjectileVehicles {
+    carts: Vec<(u32, DVec3, DVec3)>,
+    roots: VehicleRoots,
+}
+
+impl ProjectileVehicles {
+    pub(super) fn new(mobs: &[Mob], carts: &[Minecart], check_owners: bool) -> Self {
+        let roots = if check_owners { VehicleRoots::new(mobs, carts) } else { VehicleRoots::default() };
+        let carts = carts
+            .iter()
+            .map(|cart| {
+                let (min, max) = cart.aabb();
+                (cart.id, min, max)
+            })
+            .collect();
+        Self { carts, roots }
+    }
+
+    pub(super) fn group(&self, owner: Option<Owner>, players: &[Target]) -> OwnerGroup<'_> {
+        // A saved seat alone doesn't resolve an absent player.
+        let owner = owner.filter(|o| match *o {
+            Owner::Player(id) => players.iter().any(|p| p.id == id),
+            Owner::Mob(uid) => uid != 0,
+        });
+        let root = owner.and_then(|o| self.roots.of(o));
+        OwnerGroup { owner, root, vehicles: self }
+    }
+}
+
+pub(super) struct OwnerGroup<'a> {
+    owner: Option<Owner>,
+    root: Option<u32>,
+    vehicles: &'a ProjectileVehicles,
+}
+
+impl OwnerGroup<'_> {
+    /// Projectile.canHitEntity excludes the entire entity graph until
+    /// LeftOwner, even when the shot is already clear of the shooter.
+    pub(super) fn contains(&self, target: Owner) -> bool {
+        self.owner == Some(target) || self.root.is_some_and(|root| self.vehicles.roots.of(target) == Some(root))
+    }
+
+    pub(super) fn hittable_carts(&self) -> impl Iterator<Item = (u32, DVec3, DVec3)> + '_ {
+        self.vehicles.carts.iter().copied().filter(|(id, ..)| self.root != Some(*id))
+    }
+
+    /// Projectile.checkLeftOwner tests the swept box inflated by one
+    /// block against *each* box, independent of whether it can be hit.
+    /// A rocket can hit its group in this same tick once clear.
+    pub(super) fn check_left_owner(
+        &mut self,
+        (min, max): (DVec3, DVec3),
+        movement: DVec3,
+        mobs: &[Mob],
+        players: &[Target],
+    ) -> bool {
+        if self.owner.is_none() {
+            return true;
+        }
+        let min = min + movement.min(DVec3::ZERO) - DVec3::ONE;
+        let max = max + movement.max(DVec3::ZERO) + DVec3::ONE;
+        let overlaps = |(lo, hi): (DVec3, DVec3)| min.cmplt(hi).all() && max.cmpgt(lo).all();
+        if players.iter().any(|p| self.contains(Owner::Player(p.id)) && overlaps(p.aabb()))
+            || mobs.iter().any(|m| self.contains(Owner::Mob(m.uid)) && overlaps(m.aabb()))
+            || self.vehicles.carts.iter().any(|&(id, lo, hi)| self.root == Some(id) && overlaps((lo, hi)))
+        {
+            return false;
+        }
+        self.owner = None;
+        self.root = None;
+        true
+    }
 }
 
 /// v1.0 gap Track 8d: a projectile's `remainingFireTicks` over a tick's
@@ -1386,11 +1601,99 @@ fn first_solid<W: BlockSource + ?Sized>(world: &W, from: DVec3, step: DVec3) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::{Ctx, MobKind, PlayerId, Target};
+    use crate::entity::{Ctx, MobKind, PlayerId, Target, mounts::MOB_VEHICLE};
     use crate::physics::test_util::Grid;
     use crate::world::block::Block;
     use crate::world::terrain::Dimension;
     use glam::IVec3;
+
+    #[test]
+    fn owner_groups_only_connect_through_loaded_vehicles() {
+        use crate::entity::minecart::CartKind;
+        let mut cart = Minecart::new(1, CartKind::Rideable, DVec3::ZERO);
+        let rider = PlayerId(1);
+        cart.rider = Some(rider);
+        let mut mobs: Vec<_> = (1..=5)
+            .map(|uid| {
+                let mut m = Mob::new(MobKind::Cow, DVec3::ZERO, 0.0);
+                m.uid = uid;
+                m
+            })
+            .collect();
+        mobs[1].riding = Some(MOB_VEHICLE | 1);
+        mobs[2].riding = Some(MOB_VEHICLE | 2);
+        // Neither missing parents nor a cycle in an old save can
+        // connect unrelated shots to a vehicle or another passenger.
+        for (a, b) in [(9, 9), (5, 4)] {
+            mobs[3].riding = Some(MOB_VEHICLE | a);
+            mobs[4].riding = Some(MOB_VEHICLE | b);
+            let vehicles = ProjectileVehicles::new(&mobs, std::slice::from_ref(&cart), true);
+            let root = vehicles.group(Some(Owner::Mob(1)), &[]);
+            assert!(root.contains(Owner::Mob(3)));
+            assert!(!root.contains(Owner::Player(rider)));
+            assert_eq!(root.hittable_carts().count(), 1);
+            assert!(!vehicles.group(Some(Owner::Mob(4)), &[]).contains(Owner::Mob(5)));
+            // The player logged out, but their seat is still saved.
+            let missing = vehicles.group(Some(Owner::Player(rider)), &[]);
+            assert_eq!(missing.hittable_carts().count(), 1);
+        }
+    }
+
+    /// Java 26.4.1 AbstractArrow.startFalling resets life, even for an
+    /// arrow saved in the block for longer than our flight limit.
+    #[test]
+    fn an_old_arrow_falls_and_sticks_again_when_its_block_breaks() {
+        let mut world = Grid::flat(10);
+        let block = IVec3::new(0, 12, 0);
+        world.set(block, Block::STONE);
+        let ctx = Ctx::overworld(vec![], 1.0);
+        let mut rng = Rng::new(1);
+        let mut tick = |a: &mut Arrow, world: &Grid| {
+            a.update(
+                &mut ProjectileTick::at(world, &ctx, &mut [], &Default::default(), &mut rng, &mut Vec::new()),
+                &[],
+                None,
+            )
+        };
+        let mut arrow = Arrow::shot(DVec3::new(0.5, 15.0, 0.5), DVec3::NEG_Y, 1.0, true);
+        for _ in 0..241 {
+            assert!(tick(&mut arrow, &world));
+        }
+        assert!(arrow.takeable() && arrow.age > MAX_FLIGHT);
+        assert_eq!(arrow.pos.floor().as_ivec3(), block);
+        let mut arrow = Arrow::load(&arrow.save()).unwrap();
+        world.set(block, Block::AIR);
+        assert!(tick(&mut arrow, &world));
+        assert!(!arrow.is_stuck());
+        let released = arrow.pos;
+        assert!(tick(&mut arrow, &world), "time in the block must not expire its flight");
+        assert!(arrow.pos.y < released.y);
+        for _ in 0..20 {
+            assert!(tick(&mut arrow, &world));
+        }
+        assert!(arrow.takeable());
+        assert_eq!(arrow.pos.floor().as_ivec3(), IVec3::new(0, 9, 0));
+    }
+
+    /// Java 26.4.1 AbstractArrow.onHitEntity rolls an integer bonus after
+    /// rounding the damage up. A six-damage hit can reach ten.
+    #[test]
+    fn critical_arrow_damage_includes_the_full_bonus() {
+        let mut arrow = Arrow::shot(DVec3::ZERO, DVec3::X, 1.0, true);
+        let mut rng = Rng::new(5);
+        for (base, speed, expected) in [(None, BOW_SPEED, 6..=10), (Some(4.5), 20.0, 5..=8), (Some(0.0), 20.0, 0..=1)] {
+            arrow.java_base = base;
+            let mut rolls: Vec<_> = (0..128).map(|_| arrow.hit_damage(speed, &mut rng) as u32).collect();
+            rolls.sort_unstable();
+            rolls.dedup();
+            assert_eq!(rolls, expected.collect::<Vec<_>>());
+        }
+        arrow.java_base = Some(f64::MAX);
+        assert_eq!(arrow.hit_damage(20.0, &mut rng), i32::MAX as f32);
+        arrow.critical = false;
+        arrow.java_base = None;
+        assert_eq!(arrow.hit_damage(BOW_SPEED, &mut rng), 6.0);
+    }
 
     /// v1.0 R15b (ENV-01a): `Projectile`'s bubble column handlers add to
     /// the vertical speed for every column cell the move touches, once each
@@ -1843,6 +2146,7 @@ mod tests {
             min: DVec3::new(4.0, 49.0, 0.0),
             max: DVec3::new(4.1, 51.0, 1.0),
             mob_proof: true,
+            mannequin: None,
         };
         let cause = crate::simulation::damage::Cause::SKELETON_ARROW;
         let (mut rng, mut events) = (Rng::new(3), Vec::new());
@@ -1852,7 +2156,7 @@ mod tests {
             before = a.velocity();
             assert!(a.update(
                 &mut ProjectileTick::at(&world, &sky_ctx(), &mut mobs, &Default::default(), &mut rng, &mut events),
-                &[painting],
+                std::slice::from_ref(&painting),
                 None
             ));
             if a.velocity().x < 0.0 {

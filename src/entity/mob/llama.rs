@@ -30,6 +30,7 @@ use glam::DVec3;
 use super::goals::Foe;
 use super::selector::{self, Host, Selector, Spec, TARGET, reduced};
 use super::{Mob, MobKind, line_of_sight};
+use crate::entity::allies::{Ally, allied, allied_for_target};
 use crate::entity::{Ctx, MobWorld, Rng};
 
 const LLAMA_SPECS: [Spec; 2] = [selector::spec(1, TARGET), selector::spec(2, TARGET)];
@@ -74,6 +75,7 @@ pub(crate) struct Seen {
     pub eye: f64,
     pub alive: bool,
     pub tame: bool,
+    pub ally: Ally,
 }
 
 /// `#zombie` class: `Zombie` and its subclasses but zombified piglins.
@@ -98,17 +100,18 @@ struct Targets<'a, W: MobWorld + ?Sized> {
 
 impl<W: MobWorld + ?Sized> Targets<'_, W> {
     /// Where `foe` is, with its eye height, if it can be attacked
-    /// (`Mob.canAttack`: alive; a player targetable, not on Peaceful).
-    fn view(&self, foe: Foe) -> Option<(DVec3, f64)> {
+    /// (`Mob.canAttack` and the goal's team check).
+    fn view(&self, foe: Foe, continuing: bool) -> Option<(DVec3, f64)> {
         match foe {
             Foe::Player(id) => self
                 .ctx
                 .players
                 .iter()
-                .find(|t| t.id == id && t.alive && t.targetable && !self.peaceful)
+                .find(|t| t.id == id && t.alive && t.targetable && !self.peaceful && !self.m.allied_to(t))
                 .map(|t| (t.pos, t.eye_height())),
             Foe::Mob(uid) => {
-                self.seen.iter().find(|s| s.uid == uid && s.alive && uid != self.m.uid).map(|s| (s.pos, s.eye))
+                let s = self.seen.iter().find(|s| s.uid == uid && s.alive && uid != self.m.uid)?;
+                (!allied_for_target(self.m.ally(self.ctx), s.ally, continuing)).then_some((s.pos, s.eye))
             }
         }
     }
@@ -121,10 +124,11 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
     /// reach, for `mustReach`).
     fn nearest(&mut self, range: f64, reach: bool, pick: impl Fn(&Seen) -> bool) -> Option<Foe> {
         let eye = self.m.look_eye();
+        let side = self.m.ally(self.ctx);
         let best = self
             .seen
             .iter()
-            .filter(|s| s.alive && s.uid != self.m.uid && pick(s))
+            .filter(|s| s.alive && s.uid != self.m.uid && pick(s) && !allied(side, s.ally))
             .filter(|s| self.m.pos.distance_squared(s.pos) <= range * range)
             .filter(|s| line_of_sight(self.world, eye, s.pos + DVec3::Y * s.eye))
             .min_by(|a, b| a.pos.distance_squared(eye).total_cmp(&b.pos.distance_squared(eye)))
@@ -157,7 +161,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
         let found = match goal {
             0 => {
                 let Some((foe, stamp)) = self.ai.hurt else { return false };
-                return stamp != self.ai.hurt_seen && self.view(foe).is_some();
+                return stamp != self.ai.hurt_seen && self.view(foe, false).is_some();
             }
             1 => {
                 if self.rng.next_int(reduced(16) as u32) != 0 {
@@ -168,7 +172,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
             }
             2 => {
                 let Some((foe, stamp)) = self.ai.trader_hurt else { return false };
-                return stamp != self.ai.trader_seen && self.view(foe).is_some();
+                return stamp != self.ai.trader_seen && self.view(foe, false).is_some();
             }
             _ => {
                 if self.rng.next_int(reduced(10) as u32) != 0 {
@@ -193,7 +197,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
         }
         let held = if goal == 0 { self.ai.goal_target } else { None };
         let Some(foe) = self.ai.target.or(held) else { return false };
-        let Some(at) = self.view(foe) else { return false };
+        let Some(at) = self.view(foe, true) else { return false };
         let r = self.follow(goal);
         if self.m.pos.distance_squared(at.0) > r * r {
             return false;

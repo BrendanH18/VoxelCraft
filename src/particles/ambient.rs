@@ -292,20 +292,6 @@ impl System {
                     }
                 }
             }
-            // R16b: `BubbleColumnBlock.animateTick`: one time in 200, at the
-            // block's corner (0.2 to 0.4, 0.9 to 1.05).
-            _ if crate::world::bubble::is_column(block) => {
-                if self.rng.next_int(200) == 0 {
-                    let cue = if crate::world::bubble::drags(block) {
-                        C::BubbleColumnWhirlpoolAmbient
-                    } else {
-                        C::BubbleColumnUpwardsAmbient
-                    };
-                    let volume = 0.2 + self.rng.next_f32() * 0.2;
-                    let pitch = 0.9 + self.rng.next_f32() * 0.15;
-                    self.block_sound(base, cue, volume, pitch);
-                }
-            }
             // R16b: `EyeblossomBlock.animateTick`: an open one on pale moss,
             // one time in 700, at its corner (`AMBIENT`).
             crate::world::eyeblossom::OPEN => {
@@ -525,13 +511,7 @@ impl System {
                 self.burst(b, setting);
             }
         } else if crate::world::bubble::is_column(block) {
-            // `BubbleColumnBlock.animateTick`: a bubble rises (or, over magma,
-            // sinks) through every cell, and one time in 200 the column's
-            // ambience (v1.0 second gap round R15) plays at the block.
             let down = crate::world::bubble::drags(block);
-            if self.rng.next_int(200) == 0 && self.bubble_sounds.len() < 16 {
-                self.bubble_sounds.push((base, down));
-            }
             // v1.0 R15b: Java's own particles: over magma one
             // `CURRENT_DOWN` at (x + 0.5, y + 0.8, z); over soul sand two
             // `BUBBLE_COLUMN_UP`s rising at 0.04, one at the cell's middle
@@ -552,6 +532,15 @@ impl System {
                 b.velocity = DVec3::new(0.0, 0.04, 0.0);
                 // `HALF_POP`.
                 self.burst(b.with(Detail::Pop(0.5)), setting);
+            }
+            // BubbleColumnBlock.animateTick rolls once per sampled cell,
+            // even when Minimal suppressed all its particles.
+            if self.rng.next_int(200) == 0 {
+                use crate::event_cues::Cue;
+                let cue = if down { Cue::BubbleColumnWhirlpoolAmbient } else { Cue::BubbleColumnUpwardsAmbient };
+                let volume = 0.2 + self.rng.next_f32() * 0.2;
+                let pitch = 0.9 + self.rng.next_f32() * 0.15;
+                self.block_sound(base, cue, volume, pitch);
             }
         } else if crate::world::gen5_blocks::potent_state(block)
             .is_some_and(|s| s != crate::world::gen5_blocks::Potent::Dry)
@@ -870,17 +859,14 @@ impl System {
         for _ in 0..count {
             let x = center.x + (self.rng.next_f32() * 21.0) as i32 - 10;
             let z = center.z + (self.rng.next_f32() * 21.0) as i32 - 10;
-            let Some(y) = world.surface_height(x, z) else { continue };
+            let Some(y) = world.weather_surface(x, z) else { continue };
             if (y + 1 - center.y).abs() > 10 || precipitation(world, x, z, y) != Precipitation::Rain {
                 continue;
             }
-            let Some(block) = world.get_block(IVec3::new(x, y, z)) else { continue };
-            let top = if block.is_fluid() { 1.0 - block.fluid_drop() as f64 / 16.0 } else { block.height() };
-            let pos = DVec3::new(
-                x as f64 + self.rng.next_f32() as f64,
-                y as f64 + top + 0.001,
-                z as f64 + self.rng.next_f32() as f64,
-            );
+            let cell = IVec3::new(x, y, z);
+            let Some(block) = world.get_block(cell) else { continue };
+            let (px, pz) = (f64::from(x) + self.unit(), f64::from(z) + self.unit());
+            let pos = DVec3::new(px, rain_impact_y(world, cell, block, px, pz) + 0.001, pz);
             let kind = if block.is_lava()
                 || block.is_fire()
                 || world.get_block(IVec3::new(x, y + 1, z)).is_some_and(Block::is_fire)
@@ -1095,6 +1081,21 @@ impl System {
             }
         }
     }
+}
+
+/// `ClientLevel.tickWeatherEffects`: the heightmap selects the cell.
+/// Within it a splash hits the higher of the fluid and the collision
+/// shape at its sampled point, e.g. the water above a bottom slab.
+fn rain_impact_y(world: &World, cell: IVec3, block: Block, x: f64, z: f64) -> f64 {
+    use crate::player::fluid;
+    let fluid = fluid::fluid_at(block).map_or(0.0, |f| fluid::height(world, cell, f));
+    let mut top = f64::from(cell.y) + f64::from(fluid);
+    crate::physics::cell_boxes(world, cell, |lo, hi| {
+        if lo.x <= x && x < hi.x && lo.z <= z && z < hi.z {
+            top = top.max(hi.y);
+        }
+    });
+    top
 }
 
 /// v1.9 Track 2: `AmbientIceBlockSoundsPlayer.shouldPlayAmbientIceSound`:
@@ -1359,6 +1360,38 @@ mod tests {
     }
 
     #[test]
+    fn bubble_column_ambience_rolls_once_per_cell_even_on_minimal() {
+        use crate::event_cues::Cue;
+        use crate::world::{bubble, terrain::Generator};
+        let mut w = World::new_headless(std::sync::Arc::new(Generator::new(42)), Default::default(), 2);
+        w.load_test_column(IVec2::ZERO, 64);
+        let cell = IVec3::new(4, 83, 3);
+        for (block, cue, setting) in [
+            (bubble::DOWN, Cue::BubbleColumnWhirlpoolAmbient, Setting::All),
+            (bubble::UP, Cue::BubbleColumnUpwardsAmbient, Setting::Minimal),
+        ] {
+            w.set_block(cell, block);
+            let mut system = System::new(17);
+            // The separate ambient pass must not roll again for the same cell.
+            let before = system.rng.clone().next_u64();
+            system.animate_sounds(&w, cell, block);
+            assert_eq!(system.rng.clone().next_u64(), before);
+            let mut heard = 0;
+            for _ in 0..20_000 {
+                system.animate_block(&w, cell, setting);
+                assert!(system.block_sounds.len() <= 1);
+                if let Some(sound) = system.block_sounds.pop() {
+                    assert_eq!((sound.cue, sound.pos, sound.at_listener), (cue, cell.as_dvec3(), false));
+                    assert!((0.2..=0.4).contains(&sound.volume));
+                    assert!((0.9..=1.05).contains(&sound.pitch));
+                    heard += 1;
+                }
+            }
+            assert!((60..=140).contains(&heard), "{cue:?}: {heard} plays, expected about 100");
+        }
+    }
+
+    #[test]
     fn water_entry_queues_bubbles_and_splashes_but_lava_does_not() {
         let mut w = world();
         let cell = IVec3::new(0, 150, 0);
@@ -1489,6 +1522,29 @@ mod tests {
             system.animate_block(&w, cell, Setting::Minimal);
         }
         assert_eq!(system.pool.iter().count(), 0);
+    }
+
+    #[test]
+    fn rain_impacts_the_water_over_a_slab_and_the_leaves_over_water() {
+        use crate::world::redstone_order::flags::STRICT;
+        let mut w = crate::world::lighting::flat_test_world([IVec2::ZERO], 63);
+        let cell = IVec3::new(8, 64, 8);
+        let water = f64::from(8.0_f32 / 9.0);
+        for (block, top) in [
+            (Block::STONE_SLAB, 0.5),
+            (Block::STONE_SLAB.with_water(true), water),
+            (Block::LEAVES.with_water(true), 1.0),
+            (Block::LIGHT.with_water(true), water),
+            (Block::flowing_water(2), f64::from(6.0_f32 / 9.0)),
+        ] {
+            assert!(w.edit_exact_flags(cell, block, STRICT));
+            assert_eq!(w.weather_surface(8, 8), Some(64), "{block:?}");
+            assert_eq!(rain_impact_y(&w, cell, block, 8.5, 8.5), 64.0 + top, "{block:?}");
+        }
+        let honey = Block::HONEY_BLOCK;
+        assert!(w.edit_exact_flags(cell, honey, STRICT));
+        assert_eq!(rain_impact_y(&w, cell, honey, 8.5, 8.5), 64.0 + 15.0 / 16.0);
+        assert_eq!(rain_impact_y(&w, cell, honey, 8.01, 8.5), 64.0, "beside the inset shape");
     }
 
     #[test]

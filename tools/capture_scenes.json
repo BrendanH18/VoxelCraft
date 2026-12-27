@@ -15797,6 +15797,7 @@
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
    "fill": [
     [-8, 149, 0, -5, 149, 16, "grass"],
+    [-4, 148, 0, -2, 148, 16, "stone"],
     [-4, 149, 0, -2, 149, 16, "gravel"],
     [-1, 149, 0, 1, 149, 16, "cobblestone"],
     [2, 149, 0, 4, 149, 16, "polished andesite"],
@@ -15822,6 +15823,7 @@
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
    "fill": [
     [-8, 149, 0, -5, 149, 16, "grass"],
+    [-4, 148, 0, -2, 148, 16, "stone"],
     [-4, 149, 0, -2, 149, 16, "gravel"],
     [-1, 149, 0, 1, 149, 16, "cobblestone"],
     [2, 149, 0, 4, 149, 16, "polished andesite"],
@@ -15847,6 +15849,7 @@
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
    "fill": [
     [-8, 149, 0, -5, 149, 16, "grass"],
+    [-4, 148, 0, -2, 148, 16, "stone"],
     [-4, 149, 0, -2, 149, 16, "gravel"],
     [-1, 149, 0, 1, 149, 16, "cobblestone"],
     [2, 149, 0, 4, 149, 16, "polished andesite"],

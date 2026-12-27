@@ -539,7 +539,7 @@ impl Pred {
                     && matches!(below, Block::CACTUS | Block::SAND | Block::RED_SAND)
                     && !r.get(at + IVec3::Y).is_fluid()
             }
-            Pred::WouldSurvive(at, b) => b.can_stay_on(r.get(p + at - IVec3::Y)),
+            Pred::WouldSurvive(at, b) => b.can_generate_on(r.carved.generation(), r.get(p + at - IVec3::Y)),
             &Pred::BelowHeightmap(trees) => p.y < r.top(trees, p.x, p.z),
             Pred::Solid(at) => r.get(p + at).is_solid(),
             Pred::Replaceable(at) => {
@@ -809,7 +809,7 @@ impl Generator {
         match f {
             Feature::SimpleBlock(to_place) => {
                 let Some((b, upper)) = to_place.sample(p, rng) else { return };
-                if !b.can_stay_on(r.get(p - IVec3::Y)) {
+                if !b.can_generate_on(self.generation, r.get(p - IVec3::Y)) {
                     return;
                 }
                 if let Some(upper) = upper {

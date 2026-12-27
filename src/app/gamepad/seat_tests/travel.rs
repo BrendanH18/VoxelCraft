@@ -12,6 +12,7 @@ use crate::app::server::tests::{cli_request, start_cli_request, start_test_serve
 use crate::world::end;
 
 mod references;
+mod shriekers;
 mod vehicles;
 
 const FEET: DVec3 = DVec3::new(4.5, 64.0, 6.5);
@@ -92,6 +93,52 @@ impl Couch {
         self.with_player_level(SEAT, |g| g.drive_pads(0.05)).unwrap();
         assert!(self.pads.seats[0].presses.is_empty());
     }
+}
+
+#[test]
+fn a_wither_blast_reaches_the_seat_and_cli_shields_in_their_own_level() {
+    use voxelcraft::session::{hands::SHIELD_DELAY, stats::Custom};
+    use voxelcraft::simulation::difficulty::Difficulty;
+
+    let mut c = Couch::travelling("away-blast");
+    c.difficulty = Difficulty::Normal;
+    c.session.set_mode(GameMode::Survival);
+    c.cli("observe");
+    for name in [SEAT, CLI] {
+        c.send_to_nether(name);
+        c.with_player_level(name, |g| {
+            let a = &mut g.agents.players.get_mut(name).unwrap().agent;
+            a.set_mode(GameMode::Survival);
+            a.player.yaw = 0.0;
+            a.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+        })
+        .unwrap();
+    }
+    c.press_pad(false, true);
+    let ticks = SHIELD_DELAY + 1;
+    let reply = start_cli_request(&mut c, &format!("block {ticks}"));
+    c.with_player_level(SEAT, |g| {
+        for _ in 0..ticks {
+            g.drive_pads(0.05);
+            g.tick_agents();
+        }
+        for name in [SEAT, CLI] {
+            assert!(g.agents.players[name].agent.blocking(), "{name}");
+        }
+        let center = FEET + DVec3::X * 2.0;
+        g.wither_explode(center, 2.0, false, None, false);
+        assert_eq!([SEAT, CLI].map(|name| g.agents.players[name].agent.vitals.health), [20.0; 2]);
+        for name in [SEAT, CLI] {
+            let a = &g.agents.players[name].agent;
+            assert_eq!(a.stats.get(Custom::DamageBlockedByShield), 115, "{name}");
+            assert_eq!(a.inventory.offhand.unwrap().damage, 12, "{name}");
+            assert!(a.player.vel.x < 0.0, "{name}");
+        }
+    })
+    .unwrap();
+    assert_eq!(reply()["ok"], true);
+    assert_eq!(c.session.vitals.health, 20.0);
+    assert_eq!(c.session.player.vel, DVec3::ZERO);
 }
 
 #[test]
@@ -213,18 +260,26 @@ fn melee_attacks_cannot_hit_a_host_at_the_same_position_in_another_level() {
         };
         g.smash_players(id, &hit);
         assert!(g.agents.players[CLI].agent.session.player.vel.x > 0.0);
+        let item = voxelcraft::weapons::spear(crate::item::Tier::Iron);
         let jab = JabReach {
             from: FEET + DVec3::Y,
             span: DVec3::X * 3.0,
             margin: 0.0,
             damage: 4.0,
+            strength: 1.0,
             origin: FEET,
             yaw: -90.0,
-            extra: 0.0,
-            fire: 0.0,
+            item,
             slot: 0,
+            hit: false,
+            broken: false,
         };
-        g.stab_players(id, &jab);
+        let attacker = crate::app::lan::PlayerRef::Agent(SEAT.to_owned());
+        g.agents.players.get_mut(SEAT).unwrap().agent.session.inventory.slots[0] = None;
+        g.finish_spear(&attacker, crate::app::hands::Spear::Jab(jab));
+        assert_eq!(g.agents.players[CLI].agent.session.vitals.health, before, "stale reach from an empty slot");
+        g.agents.players.get_mut(SEAT).unwrap().agent.session.inventory.slots[0] = Some(Stack::new(item, 1));
+        g.finish_spear(&attacker, crate::app::hands::Spear::Jab(jab));
         assert!(g.agents.players[CLI].agent.session.vitals.health < before);
     })
     .unwrap();

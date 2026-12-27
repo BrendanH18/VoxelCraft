@@ -33,6 +33,265 @@ fn use_held(s: &mut PlayerSession, w: &mut World, e: &mut Entities, sneaking: bo
 }
 
 #[test]
+fn a_main_hand_charge_or_spyglass_takes_priority_over_an_offhand_brush() {
+    use voxelcraft::weapons::{TRIDENT, spear};
+
+    for main in [TRIDENT, spear(Tier::Iron), Item::SPYGLASS] {
+        let (mut w, mut s, mut e) = scene(Some(main));
+        s.inventory.offhand = Some(Stack::new(Item::BRUSH, 1));
+        // The agent's held-use command goes straight to start_brushing.
+        let mut agent = Agent::new(s.player.pos);
+        agent.session = s;
+        assert!(agent.execute(Command::Eat, &mut w, &mut e, &[]).is_err(), "{main:?}");
+        assert!(!agent.session.brushing());
+        // The shared click must also leave the main hand free to start its use.
+        assert!(agent.execute(Command::Place, &mut w, &mut e, &[]).is_err(), "{main:?}");
+        let s = &mut agent.session;
+        assert!(!s.brushing());
+        if main == Item::SPYGLASS {
+            assert!(s.start_scoping(0, &w));
+        } else {
+            assert!(s.start_draw(0, &w, &mut e).is_some());
+        }
+    }
+}
+
+#[test]
+fn a_trident_that_cannot_charge_leaves_the_offhand_brush_available() {
+    use voxelcraft::{enchant::Enchantment, weapons::TRIDENT};
+
+    let trident = Stack::new(TRIDENT, 1);
+    let worn = Stack { damage: trident.durability().unwrap() - 1, ..trident };
+    let dry = Stack { enchants: trident.enchants.with(Enchantment::Riptide, 1), ..trident };
+    for (main, cooling) in [(worn, false), (dry, false), (trident, true)] {
+        let (mut w, mut s, mut e) = scene(None);
+        s.inventory.slots[0] = Some(main);
+        s.inventory.offhand = Some(Stack::new(Item::BRUSH, 1));
+        if cooling {
+            s.vitals.cooldowns.start(&main, 20);
+        }
+        assert!(s.start_draw(0, &w, &mut e).is_none());
+        assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::BrushStarted));
+        s.cancel_brushing();
+        let mut agent = Agent::new(s.player.pos);
+        agent.session = s;
+        agent.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+        assert!(agent.session.brushing());
+    }
+}
+
+#[test]
+fn a_cooling_brush_or_bundle_cannot_start_in_either_hand() {
+    for item in [Item::BRUSH, voxelcraft::content::bundle::BUNDLE] {
+        for off in [false, true] {
+            let (mut w, mut s, mut e) = scene(None);
+            let stack = Stack::new(item, 1);
+            s.inventory.slots[0] = (!off).then_some(stack);
+            s.inventory.offhand = off.then_some(stack);
+            s.vitals.cooldowns.start(&stack, 20);
+            assert_eq!(use_held(&mut s, &mut w, &mut e, false), None, "{item:?}, off={off}");
+            let mut agent = Agent::new(s.player.pos);
+            agent.session = s;
+            assert!(agent.execute(Command::Eat, &mut w, &mut e, &[]).is_err(), "{item:?}, off={off}");
+            assert!(agent.using(0).is_none());
+            agent.vitals.cooldowns.tick(1.);
+            agent.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+            assert_eq!(agent.using(0).unwrap().off, off);
+        }
+    }
+}
+
+#[test]
+fn a_brush_needs_a_block_that_leaves_the_click_to_the_item() {
+    let (mut w, mut s, mut e) = scene(Some(Item::BRUSH));
+    s.inventory.offhand = Some(Stack::new(voxelcraft::content::bundle::BUNDLE, 1));
+    w.set_block(WALL, Block::AIR);
+    assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::BundleStarted));
+    assert!(s.using(0).unwrap().off);
+    s.stop_bundle_use(&mut e);
+    w.set_block(WALL, Block::CHEST);
+    assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Screen { .. })));
+    assert_eq!(use_held(&mut s, &mut w, &mut e, true), Some(Used::BrushStarted));
+    assert!(!s.using(0).unwrap().off);
+}
+
+#[test]
+fn brushes_and_bundles_choose_the_same_ready_hand_on_a_click_and_a_cli_hold() {
+    use voxelcraft::{agent::item_argument::parse, content::bundle::BUNDLE};
+
+    for item in ["brush", "bundle"] {
+        let main = parse(&format!(r#"{item}[use_cooldown={{seconds:1,cooldown_group:"test:main"}}]"#)).unwrap();
+        for off in [Item::BRUSH, BUNDLE] {
+            for cooling in [false, true] {
+                let (mut w, mut s, mut e) = scene(None);
+                s.inventory.slots[0] = Some(main);
+                s.inventory.offhand = Some(Stack::new(off, 1));
+                if cooling {
+                    s.vitals.cooldowns.start(&main, 20);
+                }
+                let expected = if cooling { off } else { main.item };
+                let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+                let done = s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap();
+                let what = format!("{item}, off={off:?}, cooling={cooling}");
+                assert_eq!(done.off_hand, cooling, "{what}");
+                assert_eq!(done.used, if expected == BUNDLE { Used::BundleStarted } else { Used::BrushStarted });
+                assert_eq!(s.using(0).unwrap().off, cooling, "{what}");
+                s.cancel_brushing();
+                s.stop_bundle_use(&mut e);
+                let mut agent = Agent::new(s.player.pos);
+                agent.session = s;
+                agent.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+                assert_eq!(agent.using(0).unwrap().off, cooling, "{what}");
+                assert_eq!(agent.item_in_use(0).unwrap().0.item, expected, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cli_hold_only_empties_the_offhand_bundle_when_the_main_use_passes() {
+    use voxelcraft::{content::bundle::BUNDLE, enchant::Enchantment, weapons::TRIDENT};
+
+    let trident = Stack::new(TRIDENT, 1);
+    let worn = Stack { damage: trident.durability().unwrap() - 1, ..trident };
+    let dry = Stack { enchants: trident.enchants.with(Enchantment::Riptide, 1), ..trident };
+    for main in
+        [trident, Stack::new(voxelcraft::weapons::spear(Tier::Iron), 1), Stack::new(Item::SPYGLASS, 1), worn, dry]
+    {
+        for cooling in [false, true] {
+            let (mut w, mut s, mut e) = scene(None);
+            s.inventory.slots[0] = Some(main);
+            s.inventory.offhand = Some(Stack::new(BUNDLE, 1));
+            if cooling {
+                s.vitals.cooldowns.start(&main, 20);
+            }
+            let mut agent = Agent::new(s.player.pos);
+            agent.session = s;
+            let passes = cooling || main == worn || main == dry;
+            let result = agent.execute(Command::Eat, &mut w, &mut e, &[]);
+            assert_eq!(result.is_ok(), passes, "{main:?}, cooling={cooling}: {result:?}");
+            assert_eq!(agent.bundle_in_use(), passes);
+        }
+    }
+}
+
+#[test]
+fn agent_block_and_eat_only_pass_a_main_hand_that_cannot_start_use() {
+    use voxelcraft::{content::bundle::BUNDLE, enchant::Enchantment, weapons::TRIDENT};
+
+    let trident = Stack::new(TRIDENT, 1);
+    let worn = Stack { damage: trident.durability().unwrap() - 1, ..trident };
+    let riptide = Stack { enchants: trident.enchants.with(Enchantment::Riptide, 1), ..trident };
+    for (main, wet, cooling, passes) in [
+        (trident, false, false, false),
+        (worn, false, false, true),
+        (riptide, true, false, false),
+        (riptide, false, false, true),
+        (trident, false, true, true),
+        (Stack::new(Item::BRUSH, 1), false, true, true),
+        (Stack::new(BUNDLE, 1), false, true, true),
+    ] {
+        for (off, command) in [(Item::SHIELD, Command::Block(6)), (Item::BREAD, Command::Eat)] {
+            let (mut w, mut s, mut e) = scene(None);
+            s.inventory.slots[0] = Some(main);
+            s.inventory.offhand = Some(Stack::new(off, 1));
+            s.vitals.hunger.food = 5.;
+            s.player.in_water = wet;
+            if cooling {
+                s.vitals.cooldowns.start(&main, 4);
+            }
+            let mut agent = Agent::new(s.player.pos);
+            agent.session = s;
+            let result = agent.execute(command, &mut w, &mut e, &[]);
+            assert_eq!(result.is_ok(), passes, "{main:?}, {off:?}, wet={wet}, cooling={cooling}: {result:?}");
+            if passes {
+                for _ in 0..if off == Item::SHIELD { 6 } else { 32 } {
+                    agent.tick(&mut w, &mut e);
+                }
+                if off == Item::SHIELD {
+                    assert!(agent.blocking());
+                    assert!(agent.using(0).unwrap().off);
+                } else {
+                    assert_eq!(agent.inventory.offhand, None);
+                    assert!(agent.vitals.hunger.food > 5.);
+                }
+            } else {
+                assert_eq!(agent.inventory.offhand, Some(Stack::new(off, 1)));
+                assert!(!agent.shield_raised() && !agent.consuming());
+            }
+            assert_eq!(agent.inventory.get(0), Some(main));
+        }
+    }
+}
+
+#[test]
+fn a_cli_block_keeps_the_shield_up_when_the_meal_cooldown_ends() {
+    use voxelcraft::content::chorus::CHORUS_FRUIT;
+
+    let (mut w, mut s, mut e) = scene(Some(CHORUS_FRUIT));
+    s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+    s.vitals.chorus_cooldown = 0.1;
+    let mut agent = Agent::new(s.player.pos);
+    agent.session = s;
+    agent.execute(Command::Block(40), &mut w, &mut e, &[]).unwrap();
+    for tick in 1..=40 {
+        agent.tick(&mut w, &mut e);
+        assert!(!agent.consuming(), "chewing while blocking on tick {tick}");
+        assert_eq!(agent.using(0).map(|u| (u.off, u.ticks)), Some((true, tick)));
+    }
+    assert!(!agent.item_cooling_down(0));
+    assert!(agent.blocking());
+    assert_eq!(agent.meal_in_hands(0, &w), None);
+    assert!(agent.consumption_duration(0).is_err());
+    assert!(agent.consumption_duration_either(0, &w).is_err());
+    assert!(agent.tick_consumption(0, true, &mut e).is_err());
+    assert!(agent.tick_consumption_either(0, true, &w, &mut e).is_err());
+    assert_eq!(agent.inventory.get(0), Some(Stack::new(CHORUS_FRUIT, 1)));
+    agent.tick(&mut w, &mut e);
+    assert!(!agent.shield_raised());
+    agent.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+    agent.tick(&mut w, &mut e);
+    assert!(agent.consuming() && !agent.consuming_offhand());
+}
+
+#[test]
+fn a_horns_own_cooldown_does_not_free_the_offhand_to_drink() {
+    let (mut w, mut s, mut e) = scene(Some(Item::GOAT_HORN));
+    s.inventory.offhand = Some(Stack::new(Item::MILK_BUCKET, 1));
+    assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::HornPlayed { .. })));
+    assert!(s.tooting() && s.item_cooling_down(0));
+    assert!(s.tick_consumption_either(0, true, &w, &mut e).is_err());
+    assert!(s.tooting() && !s.consuming());
+    s.tick_tooting(0, false);
+    s.tick_consumption_either(0, true, &w, &mut e).unwrap();
+    assert!(s.consuming_offhand());
+}
+
+#[test]
+fn an_offhand_meal_finishes_before_the_ready_main_hand_can_eat() {
+    let (w, mut s, mut e) = scene(Some(Item::BREAD));
+    let main = s.inventory.get(0).unwrap();
+    s.vitals.cooldowns.start(&main, 2);
+    s.vitals.hunger.food = 5.;
+    s.inventory.offhand = Some(Stack::new(Item::DRIED_KELP, 1));
+    for tick in 1..=16 {
+        if tick == 3 {
+            assert!(!s.item_cooling_down(0));
+            assert!(s.tick_consumption(0, true, &mut e).is_err(), "the main hand cannot take over this bite");
+        }
+        let step = s.tick_consumption_either(0, true, &w, &mut e).unwrap();
+        assert_eq!(step.meal.unwrap().item, Item::DRIED_KELP);
+        assert_eq!(step.completed.is_some(), tick == 16);
+        s.vitals.cooldowns.tick(0.05);
+    }
+    assert_eq!(s.inventory.get(0), Some(main));
+    assert!(s.inventory.offhand.is_none());
+    let step = s.tick_consumption_either(0, true, &w, &mut e).unwrap();
+    assert_eq!(step.meal.unwrap().item, Item::BREAD);
+    assert_eq!(s.using(0).map(|u| (u.off, u.ticks)), Some((false, 1)));
+}
+
+#[test]
 fn containers_report_screens_and_sneaking_builds_against_them() {
     let (mut w, mut s, mut e) = scene(Some(Item::from_block(Block::STONE)));
     w.set_block(WALL, Block::CRAFTING_TABLE);
@@ -256,6 +515,46 @@ fn bells_ring_only_for_proper_hits_and_other_clicks_pass_to_the_held_item() {
     assert_eq!(w.get_block(WALL), Some(bell));
 }
 
+#[test]
+fn bell_priority_and_ringing_use_the_same_face_from_inside_the_shape() {
+    use voxelcraft::world::bell_states::{Attach, state};
+    use voxelcraft::world::block::Facing;
+
+    let (mut w, mut s, mut e) = scene(Some(Item::WHEAT));
+    s.player.pos.x = 7.5;
+    w.set_block(WALL, state(Attach::Floor, Facing::East));
+    let hit = s.block_hit_with(&w, 0).unwrap();
+    assert_eq!((hit.cell, hit.normal), (WALL, IVec3::NEG_X));
+    assert!(s.block_takes_use(0, &w, false));
+    assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Redstone { cell: WALL }));
+    w.set_block(WALL, state(Attach::Floor, Facing::South));
+    assert!(!s.block_takes_use(0, &w, false));
+}
+
+/// Java 26.4.1 BellBlock.onHit takes both the side and height from the
+/// outline. This ray enters the cell from the north at x=0.1, then hits the
+/// west face of the floor bell at x=0.25.
+#[test]
+fn an_oblique_bell_click_swings_from_the_struck_face() {
+    use voxelcraft::world::bell_states::{Attach, state};
+    use voxelcraft::world::block::Facing;
+
+    let (mut w, mut s, mut e) = scene(None);
+    w.set_block(WALL, state(Attach::Floor, Facing::East));
+    s.player.pos = WALL.as_dvec3() + DVec3::new(-1.9, -1.0, -2.0);
+    s.player.yaw = std::f32::consts::FRAC_PI_4;
+    let (eye, dir) = (s.player.eye(), s.player.forward().as_dvec3());
+    assert_eq!(w.bell_hit_face(WALL, eye, dir), Some(Facing::West));
+    assert!(w.bell_hit_rings(WALL, eye, dir));
+    assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Redstone { cell: WALL }));
+    assert_eq!(w.bell_shakes().next().unwrap().1.direction, Facing::West);
+    // A ray can also cross the entire cell beside a suspended bell.
+    w.set_block(WALL, state(Attach::Ceiling, Facing::East));
+    let beside = WALL.as_dvec3() + DVec3::new(0.1, 0.5, -2.0);
+    assert_eq!(w.bell_hit_face(WALL, beside, DVec3::Z), None);
+    assert!(!w.bell_hit_rings(WALL, beside, DVec3::Z));
+}
+
 /// Entity clicks use the entity interaction range (3, or 5 in Creative), not the
 /// block range, and a nearer block still hides the animal.
 #[test]
@@ -289,6 +588,229 @@ fn animal_clicks_use_the_entity_interaction_range() {
         .flatten()
         .map(|u| u.used);
     assert_ne!(used, Some(Used::Animal));
+}
+
+/// Java 26.4.1 LocalPlayer.pick requires the mob's near face to precede
+/// the first outline hit. A floor bell facing east begins 4/16 into WALL.
+#[test]
+fn targeting_feeding_and_melee_agree_at_the_block_outline() {
+    use voxelcraft::entity::MobKind;
+    use voxelcraft::session::combat::{Outcome, Target};
+    use voxelcraft::world::block::Facing;
+
+    let bell = Block::BELL.with_facing(Facing::East);
+    for (block, near_x, visible) in [
+        (Block::STONE, 7.1, false),
+        (bell, 7.1, true),
+        (bell, 7.25, false),
+        (bell, 7.4, false),
+        (Block::AIR, 7.5, false),
+    ] {
+        let (mut w, mut s, mut e) = scene(Some(Item::WHEAT));
+        w.set_block(WALL, block);
+        e.spawn(MobKind::Cow, DVec3::new(7.5, 145.5, 4.5));
+        e.mobs[0].pos.x = near_x + e.mobs[0].shape().half_width;
+        assert_eq!(s.mob_target_with(&w, &e, 0).is_some(), visible, "{block:?} at {near_x}");
+        assert_eq!(s.targets_mob_or_end_fight(&w, &e, 0), visible, "mining at {block:?}, {near_x}");
+        let click = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false });
+        // A click on the stone falls through to trying to place the wheat.
+        let used = match click {
+            Err("selected item cannot be placed") if block == Block::STONE => None,
+            result => result.unwrap().map(|u| u.used),
+        };
+        assert_eq!(used == Some(Used::Animal), visible, "{block:?} at {near_x}: {used:?}");
+        assert_eq!(s.inventory.get(0).is_none(), visible);
+        let attack = s.attack(0, &w, &mut e, false).unwrap();
+        assert_eq!(matches!(attack, Outcome::Hit { target: Target::Mob(0), .. }), visible, "{attack:?}");
+    }
+}
+
+#[test]
+fn an_entity_enclosing_the_eye_is_nearer_than_an_inside_block_hit() {
+    use voxelcraft::entity::MobKind;
+    use voxelcraft::session::combat::{Outcome, Target};
+
+    let (mut w, mut s, mut e) = scene(Some(Item::WHEAT));
+    let eye = s.player.eye();
+    w.set_block(eye.floor().as_ivec3(), Block::COBWEB);
+    e.spawn(MobKind::Cow, eye - DVec3::Y * 0.6);
+    // A geometric query (including the mod SDK) has no entry face.
+    let raw = w.raycast_hit(eye, DVec3::X, s.mode.block_reach()).unwrap();
+    assert_eq!((raw.point, raw.normal), (eye, IVec3::ZERO));
+    let hit = s.block_hit_with(&w, 0).unwrap();
+    assert_eq!(hit.normal, IVec3::NEG_X);
+    assert!((hit.point.distance(eye) - 0.001 * s.mode.block_reach()).abs() < 1e-9);
+    assert_eq!(s.mob_target_with(&w, &e, 0), Some(0));
+    assert!(s.targets_mob_or_end_fight(&w, &e, 0));
+    assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+    assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Hit { target: Target::Mob(0), .. })));
+
+    e.mobs[0].pos.x += 1.5;
+    assert_eq!(s.mob_target_with(&w, &e, 0), None, "a mob beyond the web remains blocked");
+}
+
+#[test]
+fn both_reach_limits_use_the_same_inside_probe_for_picking_and_attacking() {
+    use voxelcraft::entity::{MobKind, attributes};
+    use voxelcraft::session::combat::{Outcome, Target};
+
+    // The eye is leaving the web. Only a probe along the longer ray
+    // clears it, whichever interaction attribute supplies that range.
+    for (block_range, gap) in [(4.5, 0.0035), (1.0, 0.002)] {
+        let (mut w, mut s, mut e) = scene(Some(Item::WHEAT));
+        s.vitals.attributes.set_base(attributes::by_id("block_interaction_range").unwrap(), block_range);
+        s.player.pos.x = 5.0 - gap;
+        let web = s.player.eye().floor().as_ivec3();
+        w.set_block(web, Block::COBWEB);
+        e.spawn(MobKind::Cow, DVec3::new(6., 145.5, 4.5));
+        let block = (block_range > 2.5).then_some(WALL);
+        assert_eq!(s.block_hit(&w).map(|h| h.cell), block);
+        assert_eq!(s.block_hit_with(&w, 0).map(|h| h.cell), block);
+        assert_eq!(s.crosshair_with(&w, 0).block.map(|h| h.cell), block);
+        assert_eq!(s.mob_target(&w, &e), Some(0));
+        assert_eq!(s.mob_target_with(&w, &e, 0), Some(0));
+        assert!(s.targets_mob_or_end_fight(&w, &e, 0));
+        assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+        assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Hit { target: Target::Mob(0), .. })));
+
+        s.player.pos.x = 4.995;
+        assert_eq!(s.block_hit_with(&w, 0).unwrap().cell, web);
+        assert_eq!(s.mob_target_with(&w, &e, 0), None);
+    }
+}
+
+#[test]
+fn cli_milks_a_cow_between_the_cell_centre_and_a_far_side_door() {
+    use voxelcraft::entity::MobKind;
+    use voxelcraft::world::block::Facing;
+
+    let (mut w, s, mut e) = scene(None);
+    let mut agent = Agent::new(s.player.pos);
+    agent.inventory.slots[0] = Some(Stack::new(Item::BUCKET, 1));
+    let cell = WALL - IVec3::X;
+    let door = Block::door(Facing::East, false, false);
+    w.set_block(cell, door);
+    assert_eq!(agent.session.block_hit(&w).unwrap().point.x, 6.8125);
+    e.spawn(MobKind::Cow, DVec3::new(7.1, 145.5, 4.5));
+    agent.execute(Command::Place, &mut w, &mut e, &[]).unwrap();
+    assert_eq!(agent.inventory.get(0).unwrap().item, Item::MILK_BUCKET);
+    assert_eq!(w.get_block(cell), Some(door));
+}
+
+#[test]
+fn holding_light_or_scaffolding_changes_the_outline_for_attacks_too() {
+    use voxelcraft::entity::MobKind;
+    use voxelcraft::session::combat::Outcome;
+    use voxelcraft::world::scaffolding::SCAFFOLDING;
+
+    for (block, item) in [(Block::LIGHT, Item::from_block(Block::LIGHT)), (SCAFFOLDING, Item::SCAFFOLDING)] {
+        let (mut w, mut s, mut e) = scene(None);
+        w.set_block(WALL, block);
+        e.spawn(MobKind::Cow, DVec3::new(7.6, 145.5, 4.5));
+        s.inventory.offhand = Some(Stack::new(item, 1));
+        assert!(s.block_hit_with(&w, 0).is_none());
+        assert_eq!(s.mob_target_with(&w, &e, 0), Some(0));
+        s.inventory.swap_offhand(0);
+        assert_eq!(s.block_hit_with(&w, 0).unwrap().cell, WALL);
+        assert_eq!(s.mob_target_with(&w, &e, 0), None);
+        assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Missed { .. })));
+    }
+}
+
+#[test]
+fn placing_from_the_offhand_cannot_give_scaffolding_a_full_outline() {
+    use voxelcraft::world::scaffolding::{SCAFFOLDING, is_scaffolding};
+    for spawn in [None, Some((WALL, 0))] {
+        let (mut w, mut s, mut e) = scene(None);
+        w.set_block(WALL - IVec3::Y, Block::STONE);
+        w.set_block(WALL, SCAFFOLDING);
+        let stack = Some(Stack::new(Item::SCAFFOLDING, 2));
+        s.inventory.offhand = stack;
+        s.protected_spawn = spawn;
+        assert!(s.block_hit_with(&w, 0).is_none());
+        assert!(s.debug_block_hit(&w, 0, 20.).is_none());
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+        assert!(!matches!(s.use_held(0, &mut w, &mut e, &ctx), Ok(Some(_))));
+        assert_eq!(s.inventory.offhand, stack);
+        assert_eq!(w.get_block(WALL + IVec3::Y), Some(Block::AIR));
+
+        s.inventory.swap_offhand(0);
+        assert_eq!(s.debug_block_hit(&w, 0, 20.).unwrap().cell, WALL);
+        if spawn.is_some() {
+            assert_eq!(s.use_held(0, &mut w, &mut e, &ctx).unwrap_err(), "that block is under spawn protection");
+            assert_eq!(s.inventory.get(0), stack);
+        } else {
+            assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Placed(_))));
+            assert!(w.get_block(WALL + IVec3::Y).is_some_and(is_scaffolding));
+        }
+    }
+}
+
+#[test]
+fn a_block_outside_block_reach_still_occludes_a_longer_entity_reach() {
+    use voxelcraft::entity::{MobKind, attributes};
+    let (mut w, mut s, mut e) = scene(Some(Item::WHEAT));
+    s.vitals.attributes.set_base(attributes::by_id("block_interaction_range").unwrap(), 1.0);
+    e.spawn(MobKind::Cow, DVec3::new(7.6, 145.5, 4.5));
+    assert_eq!(s.block_target(&w), None);
+    assert_eq!(s.mob_target(&w, &e), None);
+    assert_ne!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+    w.set_block(WALL, Block::AIR);
+    assert_eq!(s.mob_target(&w, &e), Some(0));
+    assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+}
+
+#[test]
+fn fence_knots_follow_entity_reach_even_when_block_reach_is_different() {
+    use voxelcraft::entity::{MobKind, attributes, leash::Leash};
+    use voxelcraft::session::combat::{Outcome, Target};
+    for (short_range, can_hit) in [("block_interaction_range", true), ("entity_interaction_range", false)] {
+        let (mut w, mut s, mut e) = scene(None);
+        s.vitals.attributes.set_base(attributes::by_id(short_range).unwrap(), 1.0);
+        w.set_block(WALL, Block::OAK_FENCE);
+        e.spawn(MobKind::Cow, DVec3::new(9., 145.5, 4.5));
+        e.mobs[0].leash = Some(Leash::Fence(WALL));
+        let hit = s.attack(0, &w, &mut e, false).unwrap();
+        assert_eq!(matches!(hit, Outcome::Hit { target: Target::FenceKnot, .. }), can_hit);
+        assert_eq!(e.has_fence_knot(WALL), !can_hit);
+    }
+}
+
+#[test]
+fn a_mob_must_be_in_front_of_the_fence_post_to_mask_its_knot() {
+    use voxelcraft::entity::{MobKind, leash::Leash};
+    use voxelcraft::session::combat::{Outcome, Target};
+
+    for (near_x, target) in [(7.2, Target::Mob(0)), (7.45, Target::FenceKnot)] {
+        let (mut w, mut s, mut e) = scene(None);
+        w.set_block(WALL, Block::OAK_FENCE);
+        e.spawn(MobKind::Cow, DVec3::new(7.5, 145.5, 4.5));
+        e.mobs[0].pos.x = near_x + e.mobs[0].shape().half_width;
+        e.mobs[0].leash = Some(Leash::Fence(WALL));
+        let hit = s.attack(0, &w, &mut e, false).unwrap();
+        assert!(matches!(hit, Outcome::Hit { target: got, .. } if got == target), "{near_x}: {hit:?}");
+        assert_eq!(e.has_fence_knot(WALL), target == Target::Mob(0));
+    }
+}
+
+#[test]
+fn bucket_capture_cannot_reach_inside_a_block_or_beyond_entity_range() {
+    use voxelcraft::entity::MobKind;
+    use voxelcraft::survival_items::bucket::Effect;
+    for (block, near_x, captured) in [
+        (Block::STONE, 7.1, false),
+        (Block::CRAFTING_TABLE, 6.9, true),
+        (Block::AIR, 7.1, true),
+        (Block::AIR, 7.6, false),
+    ] {
+        let (mut w, mut s, mut e) = scene(Some(Item::WATER_BUCKET));
+        w.set_block(WALL, block);
+        e.spawn(MobKind::Cod, DVec3::new(7.5, 146.5, 4.5));
+        e.mobs[0].pos.x = near_x + e.mobs[0].shape().half_width;
+        let used = use_held(&mut s, &mut w, &mut e, false);
+        assert_eq!(used == Some(Used::Bucket(Effect::Creature)), captured, "{block:?} at {near_x}: {used:?}");
+        assert_eq!(e.mobs.is_empty(), captured);
+    }
 }
 
 /// v1.11: under a dedicated server's spawn protection (`spare_block`), the
@@ -452,10 +974,25 @@ fn pick_block_reports_the_hotbar_slot_without_changing_anything() {
     let (w, mut s, _) = scene(None);
     s.inventory.slots[4] = Some(Stack::new(Item::from_block(Block::STONE), 7));
     let before = s.inventory.clone();
-    assert_eq!(s.pick_hotbar_slot(&w), Some(4), "the wall is stone");
+    assert_eq!(s.pick_hotbar_slot(0, &w), Some(4), "the wall is stone");
+    assert_eq!(s.pick_hotbar_slot(9, &w), None, "invalid selected slot");
     assert_eq!(s.inventory.slots, before.slots, "read-only");
-    s.inventory.slots[4] = None;
-    assert_eq!(s.pick_hotbar_slot(&w), None, "not in the hotbar");
+    s.inventory.slots.swap(4, 9);
+    assert_eq!(s.pick_hotbar_slot(0, &w), None, "not in the hotbar");
+}
+
+#[test]
+fn pick_block_cannot_swap_inventory_stacks_while_asleep_or_dead() {
+    let (w, mut s, _) = scene(Some(Item::STICK));
+    s.inventory.slots[12] = Some(Stack::new(Block::STONE, 7));
+    let before = s.inventory.clone();
+    s.sleeping = Some(0.);
+    assert_eq!(s.pick_block(0, &w), None);
+    s.sleeping = None;
+    s.vitals.damage(100., "test", false);
+    assert!(s.vitals.is_dead());
+    assert_eq!(s.pick_block(0, &w), None);
+    assert_eq!(s.inventory, before);
 }
 
 /// v1.1 Track 4 (FOO-02): `ShearsItem.useOn`: shears set a weeping or
@@ -532,6 +1069,37 @@ fn shears_stop_a_cave_vine_tip_growing() {
         assert_eq!(w.get_block(WALL), Some(kind.body()));
         assert_ne!(again(&mut s, &mut w, &mut e), Some(Used::Cropped { cell: WALL }), "the body");
         assert_eq!(w.get_block(WALL), Some(kind.body()));
+    }
+}
+
+#[test]
+fn offhand_bottles_at_a_cauldron_or_hive_can_use_the_last_empty_slot() {
+    use voxelcraft::{
+        potion::Potion,
+        world::{
+            bees,
+            block::Facing,
+            utilities::{Contents, cauldron},
+        },
+    };
+
+    let water = Item::potion(Potion::WATER);
+    for (block, result) in
+        [(cauldron(Contents::Water(2)), water), (bees::block(false, Facing::South, 5), Item::HONEY_BOTTLE)]
+    {
+        for mode in [GameMode::Survival, GameMode::Creative] {
+            let (mut w, mut s, mut e) = scene(None);
+            w.set_block(WALL, block);
+            s.set_mode(mode);
+            s.inventory.slots[1..].fill(Some(Stack::new(Item::STICK, 64)));
+            s.inventory.offhand = Some(Stack::new(Item::GLASS_BOTTLE, 2));
+            let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+            assert!(s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap().off_hand);
+            assert_eq!(s.inventory.get(0), Some(Stack::new(result, 1)));
+            let left = if mode.is_creative() && result == water { 2 } else { 1 };
+            assert_eq!(s.inventory.offhand, Some(Stack::new(Item::GLASS_BOTTLE, left)));
+            assert!(e.items.is_empty());
+        }
     }
 }
 

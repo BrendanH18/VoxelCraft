@@ -54,9 +54,10 @@
 //! so their three unused coordinate bits in word 0 (5, 11, 17) store
 //! layer bits 8-10 instead. A face with area has a lower v bound of at most
 //! 15, so the top bit of that bound (word 0 bit 30) stores layer bit 11.
-//! All passes address 4096 texture layers. Detail plane code 31 represents
-//! 1.5/16 (frogspawn); ordinary shape coordinates remain integer
-//! sixteenths. The code is decoded only in the detail vertex path.
+//! The extra bit for layers from 4096 is described below for each format.
+//! Detail plane code 31 represents 1.5/16 (frogspawn). Ordinary shape
+//! coordinates remain integer sixteenths. The code is decoded only in the
+//! detail vertex path.
 //!
 //! v1.0 gap track 6e: an upper bound is 1 to 16 and is stored as its low
 //! four bits (16 as 0), and a lower u bound is at most 15, so three bits are
@@ -76,11 +77,12 @@
 //! v1.0 gap track 6f: plane code 29 is a face of a Java model the game draws
 //! whole from the jar's element layout (iron and copper bars, hoppers and
 //! end rods, which Java draws without ambient occlusion and so lit flat):
-//! word 1's AO bits hold its depth code (0-16 sixteenths, 17 for Java's
+//! word 1 bits 8-12 hold its depth code (0-16 sixteenths, 17 for Java's
 //! 0.001 and 18 for 15.999, its planes just inside the cell, and from
-//! v1.12 Track 7 19 for 0.1 and 20 for 15.9 sixteenths), the spare
-//! bits its UV symmetry, and word 2 its one light (bits 0-7) and its UV
-//! offset in texels (bits 8-11 u, 12-15 v); the shader draws it unoccluded.
+//! v1.12 Track 7 19 for 0.1 and 20 for 15.9 sixteenths). Bit 13 holds
+//! layer bit 12 (the icicle's frost plates). The spare bits hold its UV
+//! symmetry, and word 2 its one light (bits 0-7) and UV offset in texels
+//! (bits 8-11 u, 12-15 v). The shader draws it unoccluded.
 //!
 //! v1.0 final track F3: a normal quad's variant group (word 1 bits 25-26,
 //! [`variants`]) names Java's random model variants of a full cube (stone
@@ -244,10 +246,10 @@ fn java_faces_of(b: Block, jm: java_uv::JModel) -> Vec<JavaItemFace> {
 /// v1.0 second gap round R6: the baked Java faces of the placed state
 /// `block`, for blocks drawn outside the terrain (falling and moving
 /// blocks), where the game draws its whole model from them; `None`
-/// otherwise.
-pub fn java_block_faces(block: Block) -> Option<Vec<JavaItemFace>> {
+/// otherwise. A sliding piston head can use the shorter arm.
+pub fn java_block_faces(block: Block, short_head: bool) -> Option<Vec<JavaItemFace>> {
     let b = block.canonical();
-    let jm = java_uv::java_model(b, |_| Block::AIR).filter(|jm| jm.replaces())?;
+    let jm = java_uv::java_model(b, |_| Block::AIR, short_head).filter(|jm| jm.replaces())?;
     Some(java_faces_of(b, jm))
 }
 
@@ -287,7 +289,7 @@ pub fn java_layout_faces(block: Block) -> Option<Vec<JavaItemFace>> {
         }
     });
     // The planes baked apart from it: a lantern's handle, a lit diode's glow.
-    let apart = java_uv::java_model(b, |_| Block::AIR).map_or_else(Vec::new, |jm| java_faces_of(b, jm));
+    let apart = java_uv::java_model(b, |_| Block::AIR, false).map_or_else(Vec::new, |jm| java_faces_of(b, jm));
     Some(layout.chain(apart).collect())
 }
 
@@ -310,7 +312,7 @@ pub fn java_bed_item_faces(colour: crate::color::DyeColor) -> Vec<JavaItemFace> 
     for (head, z) in [(true, 0.0), (false, 1.0)] {
         let b = Block::colored_bed(colour, head);
         // A half with no other half beside it faces north.
-        let Some(jm) = java_uv::java_model(b, |_| Block::AIR) else { continue };
+        let Some(jm) = java_uv::java_model(b, |_| Block::AIR, false) else { continue };
         out.extend(java_faces_of(b, jm).into_iter().map(|mut f| {
             for c in &mut f.corners {
                 c[2] += z;
@@ -1114,6 +1116,8 @@ const LAYER_BIT_12_SHIFT: u64 = 15;
 /// [`flip_corners`] of their words 1-3, which `chunk.wgsl`'s `detail_flip`
 /// works out again.
 const WORD_DETAIL_LAYER_BIT_12: u32 = 31;
+/// A flat model face uses only five of word 1's eight AO bits for depth.
+const WORD_MODEL_LAYER_BIT_12: u32 = 13;
 /// v1.2 Track 9: the merge key is 128 bits: word 3 in bits 64-95, and a
 /// fluid surface's flag (its AO bits holding its drop) in bit 96.
 const WORD3_SHIFT: u32 = 64;
@@ -1444,6 +1448,7 @@ const PLANE_JAVA_FACE: u32 = 30;
 /// v1.9 Track 1: whether `q` is a plain detail quad, whose word 0 bit
 /// 31 is its layer bit 12 ([`WORD_DETAIL_LAYER_BIT_12`]) rather than
 /// its diagonal.
+#[cfg(test)]
 fn plain_detail(q: [u32; 4]) -> bool {
     let code = q[1] >> 26 & 31;
     q[1] & DETAIL != 0 && q[0] >> 18 & 7 < 6 && code != PLANE_MODEL && code != PLANE_JAVA_FACE
@@ -1458,12 +1463,14 @@ pub fn quad_layer(q: [u32; 4]) -> u16 {
     }
     let fine = (q[0] >> 18 & 7) >= 6;
     let top = if fine { q[0] >> 18 & 1 } else { q[0] >> 30 & 1 };
-    let bit_12 = if plain_detail(q) {
-        q[0] >> WORD_DETAIL_LAYER_BIT_12
-    } else if !fine && q[1] >> 26 & 31 == PLANE_JAVA_FACE {
-        q[1] >> 25 & 1
-    } else {
+    let bit_12 = if fine {
         0
+    } else {
+        match word >> 26 & 31 {
+            PLANE_MODEL => word >> WORD_MODEL_LAYER_BIT_12 & 1,
+            PLANE_JAVA_FACE => word >> 25 & 1,
+            _ => q[0] >> WORD_DETAIL_LAYER_BIT_12,
+        }
     };
     ((q[1] & 255) | (q[0] >> 5 & 1) << 8 | (q[0] >> 11 & 1) << 9 | (q[0] >> 17 & 1) << 10 | top << 11 | bit_12 << 12)
         as u16
@@ -2237,6 +2244,7 @@ fn mesh_region(r: &mut Region, tinter: &mut Tinter, input: &MeshInput) -> MeshDa
                             | (layer >> 11 & 1) << 30,
                         (layer & 255)
                             | bits << 8
+                            | (layer >> 12 & 1) << WORD_MODEL_LAYER_BIT_12
                             | (r[1] & 15) << 16
                             | (spare >> 1 & 1) << 20
                             | (r[3] & 15) << 21
@@ -3010,8 +3018,53 @@ mod tests {
     /// `0x7707_5408_c13a_0f18` over 127,360 quads). v1.15 honours
     /// UPDATE_KNOWN_SHAPE. The v1.14 writer changed 4,740 of the 12,600
     /// states (hash `0x5b9b_bea5_495c_31e8` over 127,296 quads). Given
-    /// the requested states directly, the v1.14 mesher gives this result.
-    const NO_PACK_MESH: (u64, usize) = (0xe24a_8fb0_a3e3_eabe, 133_013);
+    /// the requested states directly, the v1.14 mesher gave
+    /// `0xe24a_8fb0_a3e3_eabe` over 133,013 quads. The same 12,600 cells
+    /// end at state 23,302, before the icicles. The v1.15 light audit
+    /// changed 278 quads. Both brown mushroom planes, 26 faces on each
+    /// of eight brewing stands and seven adjacent repeater faces now
+    /// read level 1. Another 61 neighbouring faces gain quarter levels,
+    /// changing the diagonal on three anvil faces and one cherry slab face.
+    const NO_PACK_MESH: (u64, usize) = (0x81c4_6ff1_8ec9_dcd6, 133_013);
+
+    /// A brown mushroom and every bottle combination emit one level. Glass
+    /// keeps the stand's four bottom faces visible. They read the unlit
+    /// cell below, while the other faces and mushroom planes read their own.
+    #[test]
+    fn mushrooms_and_brewing_stands_light_their_models_and_support() {
+        use crate::world::model_states::brewing_stand;
+        let quarters = |[_, _, light, extra]: [u32; 4]| {
+            [0u32, 1, 2, 3].map(|c| (light >> (8 * c + 4) & 15) * 4 + (extra >> (4 * c + 2) & 3))
+        };
+        for b in [Block::BROWN_MUSHROOM, Block::RED_MUSHROOM].into_iter().chain((0..8).map(brewing_stand)) {
+            let (mesh, placed) = mesh_placed(&[([5, 4, 5], Block::GLASS), ([6, 4, 4], Block::GLASS), ([5, 5, 5], b)]);
+            assert_eq!(placed[2], b);
+            let level = u32::from(b != Block::RED_MUSHROOM);
+            let mut counts = [0; 2];
+            for &q in mesh.quads.iter().filter(|&&q| quad_layer(q) != tex::GLASS) {
+                let bottom = q[0] >> 18 & 7 == 3;
+                counts[usize::from(bottom)] += 1;
+                assert_eq!(quarters(q), [if bottom { 0 } else { 4 * level }; 4], "{b:?} {q:x?}");
+                assert_eq!(q[1] >> 8 & 255, 0xFF, "flat shading on {b:?}");
+            }
+            assert_eq!(counts, if b.is_brewing_stand() { [26, 4] } else { [2, 0] }, "{b:?}");
+
+            // Each corner blends four cells. All four corners of the support
+            // see the source. Only corner 1 of the other glass top sees it,
+            // so the light also changes that quad's diagonal.
+            let top = |x| {
+                *mesh
+                    .quads
+                    .iter()
+                    .find(|&&q| quad_layer(q) == tex::GLASS && q[0] >> 18 & 7 == 2 && q[0] & 63 == x)
+                    .unwrap()
+            };
+            assert_eq!(quarters(top(5)), [level; 4], "glass under {b:?}");
+            let adjacent = top(6);
+            assert_eq!(quarters(adjacent), [0, level, 0, 0], "beside {b:?}");
+            assert_eq!(quad_flip(adjacent), level, "beside {b:?}");
+        }
+    }
 
     /// The sea is drawn in patches of four by four cells, but cell by cell
     /// under ice and against glass, which are sorted by the cell. The top of
@@ -3633,7 +3686,7 @@ mod tests {
     /// of a pixel in (Java's 0.1 and 15.9), not at 0.001 and 15.999.
     #[test]
     fn attached_icicles_draw_their_frost_shell() {
-        use crate::world::ice_blocks::{icicle, icicle_of};
+        use crate::world::ice_blocks::{icicle, icicle_of, t};
         use crate::world::overworld_blocks::Thickness;
         let (m, placed) = mesh_placed(&[
             ([5, 0, 5], Block::STONE),
@@ -3653,6 +3706,10 @@ mod tests {
         };
         let (sides, root) = (model_in(CUTOUT, 1.0), model_in(OPAQUE, 1.0));
         assert_eq!((sides.len(), root.len()), (8, 1), "ten faces less the bottom on the stone");
+        assert_eq!(quad_layer(root[0]), t::ICICLE_TOP);
+        for &side in &sides {
+            assert_eq!(quad_layer(side), t::ICICLE_SIDE);
+        }
         assert!(model_in(CUTOUT, 2.0).is_empty() && model_in(OPAQUE, 2.0).is_empty());
         assert!(m.pass_quads(CROSS) >= 4, "both icicles' crossed planes");
         // Each face's depth within its cell: the outer faces on the edges,
@@ -5428,7 +5485,7 @@ mod tests {
             assert_eq!(mesh_blocks(&[([5, 5, 5], cactus(age))]).quads, m.quads, "age {age}");
         }
         // The item in the hand and the inventory, one in an enderman's arms.
-        for faces in [java_item_faces(Block::CACTUS), java_block_faces(cactus(7))] {
+        for faces in [java_item_faces(Block::CACTUS), java_block_faces(cactus(7), false)] {
             let faces = faces.expect("the block's own model");
             let mut wide: Vec<f32> = faces.iter().filter(|f| f.shade < 2).map(|f| f.corners[0][0]).collect();
             wide.sort_by(f32::total_cmp);

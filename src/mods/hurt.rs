@@ -65,6 +65,8 @@ pub struct Gate {
     /// What the code that is about to deal a hit knows of it.
     pub expected: Option<Told>,
     asked: Mutex<Option<Asked>>,
+    /// Vetoes the player's shield or damage path acted on, including cached answers.
+    player_vetoes: u32,
 }
 
 impl fmt::Debug for Gate {
@@ -81,13 +83,14 @@ impl Clone for Gate {
             player: self.player.clone(),
             expected: self.expected,
             asked: Mutex::new(*self.asked()),
+            player_vetoes: self.player_vetoes,
         }
     }
 }
 
 impl Gate {
     pub fn new(mods: &Mods, level: Dimension) -> Gate {
-        Gate { mods: mods.clone(), level, player: None, expected: None, asked: Mutex::new(None) }
+        Gate { mods: mods.clone(), level, player: None, expected: None, asked: Mutex::new(None), player_vetoes: 0 }
     }
 
     pub fn of_player(mods: &Mods, who: Who, pos: DVec3) -> Gate {
@@ -183,16 +186,35 @@ impl Mods {
     }
 }
 
+/// The start of one damage attempt, before a shield can change the amount.
+pub struct HurtCheck(u32);
+
 /// The player's side, for `Vitals::hurt` and the shield.
 impl crate::simulation::survival::Vitals {
+    /// The gate may first be installed during this hit.
+    pub fn begin_hurt_check(&self) -> HurtCheck {
+        HurtCheck(self.gate.as_ref().map_or(0, |g| g.player_vetoes))
+    }
+
+    /// A spear still pushes through a shield or the hurt cooldown. Only a
+    /// veto used during this attempt cancels the push, whatever the amount.
+    pub fn mod_refused_player_hit(&self, start: HurtCheck) -> bool {
+        self.gate.as_ref().is_some_and(|g| g.player_vetoes != start.0)
+    }
+
     /// Whether a mod refuses this hit of `amount`.
-    pub(crate) fn mods_refuse(&self, amount: f32, told: impl Into<Told>) -> bool {
-        self.gate.as_ref().is_some_and(|g| g.refuses(amount, told.into(), || g.player()))
+    pub(crate) fn mods_refuse(&mut self, amount: f32, told: impl Into<Told>) -> bool {
+        let Some(g) = &mut self.gate else { return false };
+        let refused = g.refuses(amount, told.into(), || g.player());
+        if refused {
+            g.player_vetoes = g.player_vetoes.wrapping_add(1);
+        }
+        refused
     }
 
     /// Whether a mod refuses a hit a shield is about to stop, by what the
     /// caller said of it ([`crate::session::PlayerSession::expect_hit`]).
-    pub(crate) fn mods_refuse_expected(&self, amount: f32) -> bool {
+    pub(crate) fn mods_refuse_expected(&mut self, amount: f32) -> bool {
         let Some(told) = self.gate.as_ref().and_then(|g| g.expected) else { return false };
         let refused = self.mods_refuse(amount, told);
         if !refused && let Some(g) = &self.gate {

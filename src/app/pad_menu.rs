@@ -17,7 +17,7 @@
 use glam::IVec3;
 
 use super::gui::{self, style};
-use super::hud::{SlotRef, draw_stack};
+use super::hud::{MenuItems, SlotRef, draw_stack};
 use super::tooltips::Tip;
 use super::{Container, Game};
 use crate::inventory::Stack;
@@ -327,10 +327,15 @@ const BREWING: [SlotRef; 5] = [
 
 impl Menu {
     pub fn items(tab: Tab) -> Self {
+        Self::items_with_lists(tab, Lists::default())
+    }
+
+    /// Use the same row count for the opening cursor as for drawing and input.
+    pub fn items_with_lists(tab: Tab, lists: Lists) -> Self {
         // Start on the hotbar, or the first entry of a list.
         let row = match tab {
             Tab::Crafting | Tab::Palette(_) | Tab::Trading(_) | Tab::Mod(_) => 0,
-            _ => rows(tab, Lists::default()) - 1,
+            _ => rows(tab, lists) - 1,
         };
         Menu::Items { tab, col: 0, row }
     }
@@ -492,7 +497,7 @@ pub(super) fn keyboard_on(layout: &Layout, nav: Nav, (col, row): &mut (usize, us
 }
 
 /// Inventory and furnace: a top row (armor, or the furnace's input, fuel
-/// and output), three main rows, hotbar. Chest: three chest rows, then the
+/// and output), three main rows, hotbar. Chest: its storage rows, then the
 /// player's. Lists: nine to a row.
 fn container_cols(tab: Tab, lists: Lists) -> usize {
     // v1.13 Track 4: a mod's one row stays a row.
@@ -1125,6 +1130,7 @@ impl Game {
             // the keyboard over it).
             Menu::Screens | Menu::Keys { .. } => return,
         };
+        let items = MenuItems { session: &bot.agent.session, container: tab.container(), dial };
         let crafts = if tab == Tab::Crafting { self.pad_crafts(name) } else { Vec::new() };
         let lists = self.pad_lists_with_crafts(name, tab, crafts.len());
         let palette = tab.palette(lists.catalogue);
@@ -1250,7 +1256,8 @@ impl Game {
                 // v0.18 Track 2: slots keep a frame on the dark panel.
                 ui.rect(x, y, 17.0, 17.0, [0.3, 0.3, 0.32, 0.95]);
                 style::outline(ui, [x, y, 17.0, 17.0], style::veil(style::token::SLOT, 0.5));
-                let stack = match slot(tab, c, r, lists) {
+                let cell = slot(tab, c, r, lists);
+                let stack = match cell {
                     Slot::Ref(SlotRef::Armor(p)) => inv.armor[p as usize],
                     Slot::Ref(SlotRef::Offhand) => inv.offhand,
                     Slot::Ref(SlotRef::Trade(i)) => {
@@ -1314,35 +1321,37 @@ impl Game {
                 };
                 // v1.0 gap Track 3b: a mount's empty saddle and body slots
                 // show the item they take, as on the mount screen.
-                if let (None, Tab::Vehicle(id), Slot::Ref(SlotRef::Chest(i @ (0 | 1)))) =
-                    (stack, tab, slot(tab, c, r, lists))
+                if let (None, Tab::Vehicle(id), Slot::Ref(SlotRef::Chest(i @ (0 | 1)))) = (stack, tab, cell)
                     && let Some(layer) = super::hud::mount_slot_sprite(self.mobs.entities.mount_screen(id), i)
                 {
                     super::hud::slot_hint(ui, x, y, layer);
                 }
-                // v1.14 Track 19: the rod whose line is out, in its slot.
-                let used = match slot(tab, c, r, lists) {
-                    Slot::Ref(SlotRef::Inventory(i)) => bot.hand.slot_icon(inv, bot.agent.selected, Some(i)),
-                    _ => None,
-                };
-                if let (Some(stack), Some(layer)) = (stack, used) {
-                    super::hud::draw_flat(ui, (x - 0.5, y - 0.5), 16.0, &stack, layer);
-                    super::hud::draw_decorations(ui, x - 0.5, y - 0.5, stack, true);
-                } else if let Some(stack) = stack {
-                    draw_stack(ui, x - 0.5, y - 0.5, stack, true, dial);
+                if let Some(stack) = stack {
+                    let pos = (x - 0.5, y - 0.5);
+                    match cell {
+                        Slot::Ref(slot) => {
+                            let used = match slot {
+                                SlotRef::Inventory(i) => bot.hand.slot_icon(inv, bot.agent.selected, Some(i)),
+                                SlotRef::Offhand => bot.hand.slot_icon(inv, bot.agent.selected, None),
+                                _ => None,
+                            };
+                            items.draw(ui, pos, Some(slot), stack, true, used);
+                        }
+                        _ => draw_stack(ui, pos.0, pos.1, stack, true, dial),
+                    }
                 }
                 // v0.18 Track 5: recipes missing ingredients are red, as in the book.
-                if let Slot::Recipe(i) = slot(tab, c, r, lists)
+                if let Slot::Recipe(i) = cell
                     && crafts.get(i).is_some_and(|&(.., craftable)| !craftable)
                 {
                     ui.rect(x - 0.5, y - 0.5, 16.0, 16.0, [0.8, 0.1, 0.1, 0.35]);
                 }
                 // v0.16 Track C: the beacon's power buttons and Done.
-                if let (Tab::Beacon(pos), Slot::Ref(s)) = (tab, slot(tab, c, r, lists)) {
+                if let (Tab::Beacon(pos), Slot::Ref(s)) = (tab, cell) {
                     let levels = self.world.beacon(pos).map_or(0, |b| b.levels);
                     super::beacon::draw_pad_control(ui, &bot.agent.session, levels, s, x, y);
                 }
-                if let Slot::Ref(SlotRef::EnchantOffer(i)) = slot(tab, c, r, lists)
+                if let Slot::Ref(SlotRef::EnchantOffer(i)) = cell
                     && offers[i].cost > 0
                 {
                     // The level cost, green when this player can pay it.
@@ -1357,7 +1366,7 @@ impl Game {
                     }
                 }
                 // v0.17 Track C1: a crafter's disabled slots.
-                if let (Tab::Chest(pos), Slot::Ref(SlotRef::Chest(i))) = (tab, slot(tab, c, r, lists))
+                if let (Tab::Chest(pos), Slot::Ref(SlotRef::Chest(i))) = (tab, cell)
                     && self.world.crafter_slot_disabled(pos, i)
                 {
                     super::crafter::draw_disabled(ui, x, y, 17.0);
@@ -1413,7 +1422,7 @@ impl Game {
                 self.bundle_tooltip_at(ui, stack, selected, &Tip::of_item(&stack, lines), (x + 18.0, y + 6.0), dial);
             }
             if let Some(held) = inv.cursor {
-                draw_stack(ui, x + 6.0, y + 6.0, held, true, dial);
+                items.draw(ui, (x + 6.0, y + 6.0), None, held, true, None);
             } else if stack.is_some_and(|s| voxelcraft::content::bundle::is_bundle(s.item)) {
                 // Its tooltip above names it.
             } else if let Some((e, level)) = clue {
@@ -1661,10 +1670,11 @@ mod tests {
         assert_eq!(m.press(Nav::B, NONE), Action::Close);
     }
     #[test]
-    fn small_storage_containers_expose_only_their_real_slots() {
-        for n in [5, 9] {
+    fn storage_containers_start_on_the_hotbar_and_expose_only_their_real_slots() {
+        for n in [5, 9, 27, 54] {
             let lists = Lists { container: n, ..Default::default() };
-            let mut menu = Menu::items(Tab::Chest(IVec3::ZERO));
+            let mut menu = Menu::items_with_lists(Tab::Chest(IVec3::ZERO), lists);
+            assert_eq!(menu.slot(lists), inv(0));
             menu.press(Nav::Down, lists);
             assert_eq!(menu.slot(lists), Some(Slot::Ref(SlotRef::Chest(0))));
             for _ in 0..n + 2 {

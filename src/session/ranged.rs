@@ -120,8 +120,11 @@ pub enum Ranged {
 pub struct Shot {
     pub player: PlayerId,
     pub ranged: Ranged,
-    /// The bow or crossbow broke.
+    /// The bow, crossbow or spear broke.
     pub tool_broken: Option<Item>,
+    /// A spear or Riptide push cancelled sprint, including input pending
+    /// for this tick's movement. Damage alone does not cancel it.
+    pub sprint_cancelled: bool,
 }
 
 /// v0.16 Track B: the charged-crossbow `entity_data` of a loaded firework
@@ -249,12 +252,7 @@ impl PlayerSession {
         if !matches!(off, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW) || self.drawing() {
             return None;
         }
-        let holds = self.inventory.get(main).is_some_and(|s| {
-            matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::SPYGLASS)
-                || s.blocks_attacks().is_some()
-                || self.consumes(&s)
-        });
-        if holds || self.can_charge_weapon(main, world) {
+        if self.main_holds_use(main, world) {
             return None;
         }
         self.ranged.main = Some(main);
@@ -275,9 +273,25 @@ impl PlayerSession {
     /// One fixed tick of holding use. Switching away from the bow lets the
     /// string go without shooting; a crossbow loads when fully drawn.
     pub fn tick_draw(&mut self, slot: usize, using: bool, world: &World, entities: &mut Entities) -> Option<Shot> {
+        self.tick_draw_with_reach(slot, using, world, entities).0
+    }
+
+    /// The player-aware adapter also resolves contacts along this tick's
+    /// charge segment. Never store it in the session: use can end mid-hit.
+    pub fn tick_draw_with_reach(
+        &mut self,
+        slot: usize,
+        using: bool,
+        world: &World,
+        entities: &mut Entities,
+    ) -> (Option<Shot>, Option<super::combat::ChargeReach>) {
         if self.charging_weapon() {
             return self.tick_weapon_charge(slot, using, world, entities);
         }
+        (self.tick_bow(slot, using, entities), None)
+    }
+
+    fn tick_bow(&mut self, slot: usize, using: bool, entities: &mut Entities) -> Option<Shot> {
         let (drawn_slot, ticks) = self.ranged.draw?;
         // v1.0 final track F1: an off-hand draw goes on whatever the
         // hotbar selects (`updatingUsingItem` watches the used hand).
@@ -470,8 +484,8 @@ impl PlayerSession {
         self.shot(Ranged::CrossbowFired { from: eye }, broken)
     }
 
-    fn shot(&self, ranged: Ranged, tool_broken: Option<Item>) -> Shot {
-        Shot { player: self.id, ranged, tool_broken }
+    pub(super) fn shot(&self, ranged: Ranged, tool_broken: Option<Item>) -> Shot {
+        Shot { player: self.id, ranged, tool_broken, sprint_cancelled: false }
     }
 }
 

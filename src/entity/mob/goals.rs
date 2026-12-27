@@ -111,6 +111,16 @@ const fn owner(priority: u8, start: f64, stop: f64) -> Entry {
 }
 
 use Goal as G;
+
+/// The sensing pass and the selector index the same avoid goals. Players
+/// come directly from the tick context and need no sighting slot.
+fn mob_avoids(entries: &[Entry]) -> impl Iterator<Item = Avoid> {
+    entries.iter().filter_map(|entry| match entry.goal {
+        G::Avoid(a) if a.what != Avoided::Player => Some(a),
+        _ => None,
+    })
+}
+
 // `AbstractCow.registerGoals`.
 const SNIFFER: &[Entry] = &[e(1, G::Panic, 2.0), e(2, G::Breed, 1.0), e(3, G::Tempt, 1.25)];
 const COW: &[Entry] = &[
@@ -455,8 +465,9 @@ pub(crate) struct Goals {
     pub parent: Option<(u32, DVec3)>,
     /// The nearest adult the entity pass saw this tick (the `canUse` search).
     pub adult: Option<(u32, DVec3)>,
-    /// Per avoid entry, the nearest visible mob the entity pass found.
-    pub seen: [Option<(u32, DVec3)>; 3],
+    /// Per mob avoid entry, the nearest visible mob the entity pass found.
+    /// Reuse the allocation across searches. Most kinds have no such goals.
+    pub seen: Vec<Option<(u32, DVec3)>>,
     /// The running avoid goal's entity and its latest position.
     pub avoiding: Option<(Foe, DVec3)>,
     /// `FollowOwnerGoal.start` zeroes the water malus until `stop`.
@@ -782,7 +793,7 @@ impl Mob {
                 !self.unable_to_move_to_owner()
                     && self.owner_target(ctx).is_some_and(|t| t.pos.distance_squared(self.pos) >= start * start)
             }
-            G::Avoid(a) => self.avoid_can_use(world, ctx, rng, entry, a),
+            G::Avoid(a) => self.avoid_can_use(world, ctx, rng, a),
             G::LayEgg => self.lay_egg_can_use(world, rng),
             G::GoToWater => self.go_to_water_can_use(world, rng),
             G::FleeSun => self.flee_sun_can_use(world, ctx, rng),
@@ -1039,14 +1050,7 @@ impl Mob {
     /// `maxDist` (and 3 blocks vertically), a spot up to 16 blocks away from
     /// it (`DefaultRandomPos.getPosAway(16, 7)`) farther from it than the mob
     /// is, and a path there.
-    fn avoid_can_use<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-        entry: Entry,
-        a: Avoid,
-    ) -> bool {
+    fn avoid_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng, a: Avoid) -> bool {
         if !self.avoid_allowed(a) {
             return false;
         }
@@ -1074,14 +1078,10 @@ impl Mob {
                     .min_by(|l, r| l.pos.distance_squared(self.pos).total_cmp(&r.pos.distance_squared(self.pos)))
                     .map(|t| (Foe::Player(t.id), t.pos))
             }
-            _ => {
-                let slot = table(self.kind)
-                    .iter()
-                    .filter(|e| matches!(e.goal, G::Avoid(_)))
-                    .position(|e| e.goal == entry.goal)
-                    .unwrap_or(0);
-                self.goals.seen.get(slot).copied().flatten().map(|(uid, pos)| (Foe::Mob(uid), pos))
-            }
+            _ => mob_avoids(table(self.kind))
+                .position(|other| other == a)
+                .and_then(|slot| self.goals.seen.get(slot).copied().flatten())
+                .map(|(uid, pos)| (Foe::Mob(uid), pos)),
         };
         let Some((foe, from)) = foe else { return false };
         let Some(away) = self.pos_away(world, ctx, rng, 16, 7, from) else { return false };
@@ -1139,6 +1139,9 @@ impl crate::entity::Entities {
             if t.is_empty() || !m.simulation_active || !m.alive() {
                 continue;
             }
+            let mut seen = std::mem::take(&mut self.mobs[i].goals.seen);
+            seen.clear();
+            let m = &self.mobs[i];
             let full = m.goals.full(m.uid);
             let find = |uid: u32| by_uid.get(&uid).map(|&j| self.mobs[j].pos);
             let parent = m.goals.parent.and_then(|(uid, _)| find(uid).map(|p| (uid, p)));
@@ -1171,7 +1174,6 @@ impl crate::entity::Entities {
                 }
                 _ => None,
             };
-            let mut seen = [None; 3];
             let avoiding = match m.goals.avoiding {
                 Some((Foe::Mob(uid), at)) => Some((Foe::Mob(uid), find(uid).unwrap_or(at))),
                 other => other,
@@ -1179,17 +1181,14 @@ impl crate::entity::Entities {
             if full && avoiding.is_none() {
                 let eye = m.look_eye();
                 let tame = |b: &Mob| b.animal.as_ref().is_some_and(|a| a.owner.is_some());
-                for (slot, entry) in t.iter().filter(|e| matches!(e.goal, G::Avoid(_))).take(3).enumerate() {
-                    let G::Avoid(a) = entry.goal else { continue };
-                    if a.what == Avoided::Player {
-                        continue;
-                    }
+                for a in mob_avoids(t) {
                     let mut best: Option<(f64, usize)> = None;
                     self.mob_index.visit(m.pos, a.dist + 3.0, |j| {
                         let b = &self.mobs[j];
                         if j == i
                             || !b.alive()
                             || !avoided_kind(a.what, b.kind)
+                            || (m.team.is_some() && m.team == b.team)
                             || (a.what == Avoided::Armadillo && b.armadillo.as_ref().is_some_and(|s| s.scared()))
                         {
                             return;
@@ -1205,21 +1204,17 @@ impl crate::entity::Entities {
                             && d2 <= a.dist * a.dist
                             && wild_wolf
                             && best.is_none_or(|(bd, bj)| d2 < bd || d2 == bd && j < bj)
+                            && line_of_sight(world, eye, b.look_eye())
                         {
                             best = Some((d2, j));
                         }
                     });
-                    seen[slot] = best
-                        .filter(|&(_, j)| {
-                            let b = &self.mobs[j];
-                            line_of_sight(world, eye, b.look_eye())
-                        })
-                        .map(|(_, j)| (self.mobs[j].uid, self.mobs[j].pos));
+                    seen.push(best.map(|(_, j)| (self.mobs[j].uid, self.mobs[j].pos)));
                 }
             }
             // `WolfAvoidEntityGoal.avoidLlama`: `strength >= nextInt(5)`.
             let llama_strength = (m.kind == MobKind::Wolf)
-                .then(|| seen[0].and_then(|(uid, _)| by_uid.get(&uid).map(|&j| &self.mobs[j])))
+                .then(|| seen.first().copied().flatten().and_then(|(uid, _)| by_uid.get(&uid).map(|&j| &self.mobs[j])))
                 .flatten()
                 .map(|l| l.mount.as_ref().map_or(1, |s| s.strength) as u32);
             if let Some(strength) = llama_strength

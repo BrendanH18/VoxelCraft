@@ -102,10 +102,15 @@ pub fn chunk(cpos: IVec3) -> ChunkData {
     chunk
 }
 
+/// Java's entity types in registry order, also used by typed loot values.
+pub(crate) fn entity_types() -> impl Iterator<Item = &'static str> {
+    ids(include_str!("debug_world/entity_types.txt"))
+}
+
 /// `DebugLevelSource.getEntityTypeFor`: each of Java's entity types and where
 /// it stands, on every eighth block below 0.
 pub fn entity_grid() -> impl Iterator<Item = (&'static str, DVec3)> {
-    let types: Vec<_> = ids(include_str!("debug_world/entity_types.txt")).collect();
+    let types: Vec<_> = entity_types().collect();
     let width = width(types.len());
     types.into_iter().enumerate().map(move |(i, id)| {
         let cell = IVec3::new(i as i32 / width + 1, 0, i as i32 % width + 1);

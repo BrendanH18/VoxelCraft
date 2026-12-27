@@ -512,6 +512,11 @@ fields unless the table says otherwise. A field is always there, except in
   spear or a riptide trident. It comes for things that have no health too, such as
   a minecart or an item frame. `entity` is `null` when that has no UUID. The other
   mobs a sweep hits only have `entity.hurt`.
+- A spear charge asks about the dragon once per contact even when it
+  intersects several parts. Cancelling `before.player.attack` or
+  `before.entity.hurt` lets a charge try again on the next tick.
+  A hit made with a spear reports `minecraft:spear`. If the weapon
+  breaks, later empty-hand hits in that attack report `minecraft:player_attack`.
 
 ### Projectiles and explosions
 
@@ -817,7 +822,15 @@ bottom of the level where there is none.
 |---|---|
 | `level` | level |
 | `x`, `z` | whole numbers |
-| `map` | optional, which blocks count: `"motion_blocking"` (the default: what stops movement, and fluids), `"motion_blocking_no_leaves"`, `"ocean_floor"` (not fluids) or `"world_surface"` (all but air) |
+| `map` | Optional. Choose `"motion_blocking"` (default), `"motion_blocking_no_leaves"`, `"ocean_floor"` or `"world_surface"`. |
+
+In 1.15, `motion_blocking` and `ocean_floor` use the block tag
+`minecraft:blocks_motion_in_heightmap`. The former also counts fluids.
+`motion_blocking_no_leaves` uses the separate
+`minecraft:blocks_motion_in_heightmap_no_leaves` tag and also counts
+fluids, including water in a waterlogged block. A data pack can add a
+block to either tag independently. Collision shape does not determine
+membership. `world_surface` counts every non-air block.
 
 ```json
 {"op": "world.height", "level": "minecraft:overworld", "x": 10, "z": -3}

@@ -187,7 +187,7 @@ impl Sound {
         use crate::entity::warden::Cue as W;
         match self {
             // `ExplosionParticleInfo` / the explode packet: volume 4.
-            Sound::Explosion => 4.0,
+            Sound::Explosion | Sound::Weapon(crate::weapons::Cue::WindBurst) => 4.0,
             // `LightningBolt`: thunder at 10000, heard everywhere.
             Sound::Thunder => 10000.0,
             // `InstrumentItem.play`: `range / 16`; `forJukeboxSong`: 4.
@@ -240,6 +240,11 @@ impl Sound {
     /// discs; v1.0 second gap round R16 for every sound.
     pub fn java_range(self) -> f32 {
         ranges().get(self.key()).copied().unwrap_or(16.0)
+    }
+
+    /// The built-in entry's distance, without the usual instance volume.
+    pub(super) fn attenuation_distance(self) -> f32 {
+        self.java_range() / self.java_loudness().max(1.0)
     }
 }
 
@@ -339,28 +344,13 @@ fn material_event(m: Material) -> &'static str {
 fn note_event(i: Instrument) -> &'static str {
     use Instrument::*;
     match i {
-        Harp => "harp",
-        Bass => "bass",
-        Snare => "snare",
-        Hat => "hat",
-        BassDrum => "basedrum",
-        Bell => "bell",
-        Flute => "flute",
-        Chime => "chime",
-        Guitar => "guitar",
-        Xylophone => "xylophone",
-        IronXylophone => "iron_xylophone",
-        CowBell => "cow_bell",
-        Didgeridoo => "didgeridoo",
-        Bit => "bit",
-        Banjo => "banjo",
-        Pling => "pling",
         Zombie => "imitate.zombie",
         Skeleton => "imitate.skeleton",
         Creeper => "imitate.creeper",
         Dragon => "imitate.ender_dragon",
         WitherSkeleton => "imitate.wither_skeleton",
         Piglin => "imitate.piglin",
+        _ => i.java_name(),
     }
 }
 

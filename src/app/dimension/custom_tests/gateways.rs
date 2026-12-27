@@ -1,5 +1,7 @@
 use super::*;
 
+mod first_trip;
+
 // A generated return gateway of seed 42 from the End decoration fixture.
 const GATEWAY: IVec3 = IVec3::new(-1557, 64, -1538);
 const EXIT: IVec3 = IVec3::new(100, 50, 0);
@@ -185,6 +187,79 @@ fn custom_gateways_keep_dropped_items_while_the_exit_loads_and_across_a_save() {
 }
 
 #[test]
+fn a_boat_using_a_gateway_keeps_its_local_identity_and_lead_until_the_next_leash_tick() {
+    use crate::entity::{MobKind, PlayerId, leash::Leash, minecart::CartKind};
+
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("gateway-boat");
+    let mut game = gateway_room(&f, false);
+    let here = game.session.player.pos;
+    let e = &mut game.mobs.entities;
+    let id = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, here);
+    e.cart_mut(id).unwrap().leash = Some(Leash::Player(PlayerId::HOST));
+    e.spawn(MobKind::Pig, here);
+    e.ensure_mob_ids();
+    e.mobs[0].riding = Some(id);
+    let uid = e.mobs[0].uid;
+    game.entity_portals();
+    assert_eq!(game.portal_arrivals.len(), 1);
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+
+    let mut game = gateway_room(&f, false);
+    // A newly summoned resident must not steal a queued traveller's ID.
+    let e = &mut game.mobs.entities;
+    let other = e.spawn_cart(CartKind::Rideable, here);
+    e.spawn(MobKind::Cow, here);
+    e.ensure_mob_ids();
+    assert_ne!(id, other);
+    assert_ne!(uid, e.mobs[0].uid);
+    game.world.load_ground_now(EXIT, 0);
+    game.resolve_waiting();
+    assert!(game.portal_arrivals.is_empty());
+    let e = &game.mobs.entities;
+    let boat = e.cart(id).unwrap();
+    assert_eq!((boat.pos, boat.leash), (THERE, Some(Leash::Player(PlayerId::HOST))));
+    let pig = e.mobs.iter().find(|m| m.uid == uid).unwrap();
+    assert_eq!((pig.kind, pig.riding), (MobKind::Pig, Some(id)));
+    assert_eq!(e.cart(other).unwrap().pos, here);
+}
+
+#[test]
+fn the_hosts_vehicle_resumes_a_saved_gateway_trip_in_the_same_level() {
+    use crate::entity::{PlayerId, leash::Leash, minecart::CartKind};
+
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("gateway-host-boat");
+    let mut game = gateway_room(&f, false);
+    let id = game.mobs.entities.spawn_cart(CartKind::Boat { wood: 0, chest: false }, game.session.player.pos);
+    let boat = game.mobs.entities.cart_mut(id).unwrap();
+    boat.rider = Some(PlayerId::HOST);
+    boat.leash = Some(Leash::Player(PlayerId::HOST));
+    game.session.player.vehicle = Some(id);
+    game.update_vehicle_portal();
+    assert!(game.process_portal() && game.update_arrival());
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+
+    let mut game = open(&f, &[], false, Arc::new(Installed::none()));
+    assert!(game.update_arrival());
+    game.world.load_ground_now(EXIT, 0);
+    assert!(!game.update_arrival());
+    assert_eq!(game.session.player.vehicle, Some(id));
+    let boat = game.mobs.entities.cart(id).unwrap();
+    assert_eq!((boat.pos, boat.leash), (THERE, Some(Leash::Player(PlayerId::HOST))));
+    assert_eq!(boat.seat_for(PlayerId::HOST), Some(game.session.player.pos));
+    assert!(game.portal_arrivals.is_empty());
+}
+
+#[test]
 fn an_unlinked_custom_gateway_leaves_the_original_cart_on_cooldown() {
     if !crate::app::isolated_pack_test() {
         return;
@@ -203,6 +278,44 @@ fn an_unlinked_custom_gateway_leaves_the_original_cart_on_cooldown() {
     assert!(game.mobs.entities.gateways().cooling(cell));
     assert!(game.portal_arrivals.is_empty());
     assert!(game.mobs.entities.gateways().exit(cell).is_none());
+}
+
+#[test]
+fn the_hosts_pearl_leaves_the_boat_behind_only_at_a_gateway_with_an_exit() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    use crate::entity::{PlayerId, minecart::CartKind};
+    let f = Folder::new("gateway-mounted-pearl");
+    let mut game = gateway_room(&f, false);
+    game.world.load_ground_now(EXIT, 0);
+    let here = game.session.player.pos - DVec3::X * 4.0;
+    let boat = game.mobs.entities.spawn_cart(CartKind::Boat { wood: 0, chest: false }, here);
+    game.mobs.entities.cart_mut(boat).unwrap().rider = Some(PlayerId::HOST);
+    game.session.player.vehicle = Some(boat);
+
+    // The same pearl flies through a block with no destination first.
+    let unlinked = GATEWAY - IVec3::X * 2;
+    assert!(game.world.set_block(unlinked, Block::END_GATEWAY));
+    let from = unlinked.as_dvec3() + DVec3::new(-0.5, 0.6, 0.5);
+    game.mobs.entities.throw_pearl(PlayerId::HOST, from, DVec3::X, DVec3::ZERO);
+    game.update_mobs(0.05);
+    assert!(game.mobs.entities.gateways().cooling(unlinked));
+    assert_eq!(game.mobs.entities.pearls.len(), 1);
+    assert!(game.arrival.is_none());
+    assert_eq!(game.session.player.vehicle, Some(boat));
+    assert_eq!(game.mobs.entities.cart(boat).unwrap().rider, Some(PlayerId::HOST));
+
+    game.update_mobs(0.05);
+    assert!(game.mobs.entities.pearls.is_empty());
+    assert!(game.mobs.entities.gateways().cooling(GATEWAY));
+    assert!(!game.update_arrival());
+    assert_eq!(game.session.player.pos, THERE);
+    assert_eq!(game.mobs.entities.cart(boat).unwrap().pos, here);
+    game.ride_minecarts(Default::default());
+    assert_eq!(game.session.player.pos, THERE, "a seat tick must not pull the host back");
+    assert_eq!(game.session.player.vehicle, None);
+    assert!(!game.mobs.entities.cart(boat).unwrap().occupied());
 }
 
 #[test]

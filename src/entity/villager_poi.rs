@@ -192,6 +192,15 @@ impl Entities {
         }
     }
 
+    /// A level whose villagers hold tickets elsewhere needs to report them
+    /// even if it has no chunks to tick. Check the two optional markers
+    /// written by `villagers_to_string` and `stored_index_to_string` so startup
+    /// needn't deserialize every level's mobs to decide which levels to open.
+    pub fn has_saved_away_claims(props: &std::collections::BTreeMap<String, String>) -> bool {
+        props.get("villagers").is_some_and(|v| v.contains("\"memory_dims\":"))
+            || props.get("stored_index").is_some_and(|index| index.split('|').any(|entry| entry.starts_with('A')))
+    }
+
     /// R13b: the tickets this level's villagers (loaded and stored) hold in
     /// other dimensions, for the game to hand to those levels.
     pub fn away_claims(&self) -> Vec<(crate::world::terrain::Dimension, AwayClaim)> {
@@ -249,6 +258,20 @@ impl Entities {
                 *self.claimed_meetings.entry(p).or_default() += 1;
             }
         }
+    }
+
+    // Combine the live and cross-dimension tickets from rebuild_poi_claims
+    // with stored villagers' tickets, looking up only the POI being tested.
+    pub(super) fn bed_claimed(&self, p: IVec3) -> bool {
+        self.claimed_beds.contains(&p) || self.storage.claims_bed(p)
+    }
+
+    pub(super) fn job_claimed(&self, p: IVec3) -> bool {
+        self.claimed_jobs.contains(&p) || self.storage.claims_job(p)
+    }
+
+    pub(super) fn meeting_claims(&self, p: IVec3) -> u32 {
+        u32::from(self.claimed_meetings.get(&p).copied().unwrap_or(0)) + self.storage.meeting_claims(p)
     }
 
     /// `ValidateNearbyPoi` for each memory: a POI of this dimension within
@@ -533,13 +556,9 @@ impl Entities {
                 continue;
             }
             let free = match memory {
-                Memory::Home => !self.claimed_beds.contains(&p) && !self.storage.claims_bed(p),
-                // R13b: stored villagers' tickets count too.
-                Memory::Meeting => {
-                    u32::from(self.claimed_meetings.get(&p).copied().unwrap_or(0)) + self.storage.meeting_claims(p)
-                        < u32::from(MEETING_TICKETS)
-                }
-                Memory::PotentialJob => !self.claimed_jobs.contains(&p) && !self.storage.claims_job(p),
+                Memory::Home => !self.bed_claimed(p),
+                Memory::Meeting => self.meeting_claims(p) < u32::from(MEETING_TICKETS),
+                Memory::PotentialJob => !self.job_claimed(p),
             };
             if !free {
                 continue;

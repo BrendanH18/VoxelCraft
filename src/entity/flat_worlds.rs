@@ -3,34 +3,32 @@
 //! since all of the land is under y 40, and no wandering trader in The Void.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use rustc_hash::FxHashMap;
 
 use super::*;
+use crate::world::chunk::CHUNK_SIZE_I;
 use crate::world::terrain::{Generation, Generator};
 use crate::world::world_type::{BiomeName, FlatSettings, WorldKind, WorldOptions, flat};
 
 const SEED: u64 = 12345;
-
-fn generator(kind: WorldKind) -> Generator {
-    Generator::with_options(SEED, Dimension::Overworld, Generation::LATEST, Arc::new(WorldOptions::new(kind)))
-}
+const CENTER: DVec3 = DVec3::new(0.5, 80.0, 0.5);
 
 fn preset(id: &str) -> FlatSettings {
     flat::preset(id).unwrap().settings.clone()
 }
 
-/// A world of `kind` with the land round the origin made.
-fn loaded(kind: WorldKind, distance: i32) -> World {
-    let mut world = World::new_headless(Arc::new(generator(kind)), Default::default(), distance);
-    let edge = (distance - 1) * 32;
-    let around = || (-edge..=edge).step_by(32);
-    let until = Instant::now() + Duration::from_secs(120);
-    while !around().all(|x| around().all(|z| world.column_loaded(x, z))) {
-        assert!(Instant::now() < until, "the land is made");
-        world.update(DVec3::new(0.5, 80.0, 0.5));
-        std::thread::sleep(Duration::from_millis(2));
+/// Load exactly the requested square. Streaming can install extra columns
+/// before the last one in the square arrives.
+fn loaded(options: WorldOptions, distance: i32) -> World {
+    let generator = Generator::with_options(SEED, Dimension::Overworld, Generation::LATEST, Arc::new(options));
+    let mut world = World::new_headless(Arc::new(generator), Default::default(), distance);
+    world.set_simulation_players([CENTER]);
+    let radius = distance - 1;
+    for z in -radius..=radius {
+        for x in -radius..=radius {
+            world.load_column_now(IVec3::new(x, 0, z) * CHUNK_SIZE_I);
+        }
     }
     world.update_block_light();
     world
@@ -40,29 +38,37 @@ fn day(at: DVec3, spawning: bool) -> Ctx {
     Ctx { spawning, ..Ctx::overworld(vec![Target::new(PlayerId::HOST, at, false)], 1.0) }
 }
 
-/// An ordinary world comes with animals, a flat one of Plains with
-/// none, natural spawning or not.
+/// With natural spawning off, only the standard world starts with herds.
 #[test]
 fn no_herds_come_with_flat_land() {
-    for (kind, herds) in [
-        (WorldKind::Default, true),
-        (WorldKind::Flat(preset("classic_flat")), false),
-        (WorldKind::Flat(preset("overworld")), false),
+    let ctx = day(CENTER, false);
+    for (name, kind, herds) in [
+        ("default", WorldKind::Default, true),
+        ("classic_flat", WorldKind::Flat(preset("classic_flat")), false),
+        ("overworld", WorldKind::Flat(preset("overworld")), false),
     ] {
-        let world = loaded(kind.clone(), 3);
+        // Structure residents count as creatures too, including the two
+        // outpost allays in column (3, 1) of this seed's Overworld preset.
+        let world = loaded(WorldOptions { kind, structures: false }, 3);
+        // Only the inner 3×3 storage columns have all eight neighbours lit.
+        // Each contains four 16-block columns eligible for the herd pass.
+        let mut ready = 0;
+        world.visit_spawn_columns(&mut |_| ready += 1);
+        assert_eq!(ready, 36, "{name}");
+
         let mut e = Entities::new(SEED);
         for _ in 0..20 {
-            e.update(0.05, &world, &day(DVec3::new(0.5, 80.0, 0.5), false));
+            e.update(0.05, &world, &ctx);
         }
         let animals = e.mobs.iter().filter(|m| m.kind.category() == category::MobCategory::Creature).count();
-        assert_eq!(animals > 0, herds, "{}: {animals}", kind.preset_name());
+        assert_eq!(animals > 0, herds, "{name}: {animals}");
     }
 }
 
 /// `Slime.checkSlimeSpawnRules` under y 40: the monsters of a Superflat day.
 #[test]
 fn slimes_come_by_day_in_slime_chunks() {
-    let world = loaded(WorldKind::Flat(preset("classic_flat")), 4);
+    let world = loaded(WorldOptions::new(WorldKind::Flat(preset("classic_flat"))), 4);
     let mut e = Entities::new(3);
     let ctx = day(DVec3::new(0.5, -60.0, 0.5), true);
     let mut seen = FxHashMap::default();
@@ -90,7 +96,7 @@ fn slimes_come_by_day_in_slime_chunks() {
 fn no_wandering_trader_comes_to_the_void() {
     for (biome, comes) in [("plains", true), ("the_void", false)] {
         let settings = FlatSettings { biome: BiomeName::parse(biome).unwrap(), ..preset("classic_flat") };
-        let world = loaded(WorldKind::Flat(settings), 3);
+        let world = loaded(WorldOptions::new(WorldKind::Flat(settings)), 3);
         let mut e = Entities::new(9);
         let came = (0..50).any(|_| e.spawn_trader(&world, IVec3::new(8, -60, 8)));
         assert_eq!((came, !e.mobs.is_empty()), (comes, comes), "{biome}");

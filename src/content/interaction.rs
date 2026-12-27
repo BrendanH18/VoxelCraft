@@ -3,7 +3,7 @@ use glam::IVec3;
 
 use crate::{
     item::Item,
-    world::{World, block::Block, chest, composter, furnace},
+    world::{BlockHit, World, block::Block, chest, composter, furnace},
 };
 pub fn blocks_item_use(b: Block) -> bool {
     b == Block::CRAFTING_TABLE
@@ -51,12 +51,12 @@ pub fn has_menu(world: &World, p: IVec3, b: Block) -> bool {
 
 /// Shelves and chiseled bookshelves act only for a click on their front
 /// (`getHitSlot`); any other face returns `PASS` and the held item is used.
-fn front_face_use(world: &World, pos: IVec3, b: Block, aim: (glam::DVec3, glam::DVec3)) -> bool {
+fn front_face_use(b: Block, normal: IVec3) -> bool {
     use crate::world::wood::{bookshelf, shelves};
     let Some(facing) = shelves::shelf(b).map(|s| s.facing).or_else(|| bookshelf::shelf(b).map(|(f, _)| f)) else {
         return false;
     };
-    crate::physics::ray_shape(world, pos, aim.0, aim.1).is_some_and(|(_, normal)| normal == facing.offset())
+    normal == facing.offset()
 }
 
 /// `ServerPlayerGameMode.useItemOn`'s `suppressUsingBlock` (Java 26.4.1; the
@@ -79,9 +79,16 @@ pub fn block_use_precedes_item(
     skipped: bool,
     aim: (glam::DVec3, glam::DVec3),
 ) -> bool {
+    let (t, normal) = crate::physics::ray_shape(world, pos, aim.0, aim.1).unwrap_or((0., IVec3::ZERO));
+    let hit = BlockHit { cell: pos, point: aim.0 + aim.1 * t, normal };
+    block_use_at(world, hit, held, skipped)
+}
+
+fn block_use_at(world: &World, hit: BlockHit, held: Option<Item>, skipped: bool) -> bool {
     if skipped {
         return false;
     }
+    let pos = hit.cell;
     let Some(b) = world.get_block(pos) else { return false };
     // `NoteBlock.useItemOn` passes items tagged as top instruments to
     // their own use, only on the upper face.
@@ -90,7 +97,7 @@ pub fn block_use_precedes_item(
             use crate::datapack::game_tags::{ItemTag, item_or};
             item_or(ItemTag::NoteBlockTopInstruments, i, || crate::world::skulls::kind_of_item(i).is_some())
         })
-        && crate::physics::ray_shape(world, pos, aim.0, aim.1).is_some_and(|(_, n)| n == IVec3::Y)
+        && hit.normal == IVec3::Y
     {
         return false;
     }
@@ -102,9 +109,23 @@ pub fn block_use_precedes_item(
         || crate::world::jukebox::has_record(b)
         || (crate::world::jukebox::is_jukebox(b) && held.is_some_and(|i| crate::world::jukebox::song_of(i).is_some()))
         || crate::world::wood::signs::sign(b).is_some()
-        || front_face_use(world, pos, b, aim)
-        || (world.redstone_usable(pos) && (b.base() != Block::BELL || world.bell_hit_rings(pos, aim.0, aim.1)))
+        || front_face_use(b, hit.normal)
+        || (world.redstone_usable(pos)
+            && (b.base() != Block::BELL
+                || crate::world::bell_states::proper_hit(b, hit.normal, hit.point.y - f64::from(pos.y))))
         || composter::level(b).is_some_and(|level| level == 8 || held.is_some_and(|item| composter::chance(item) > 0.0))
+}
+
+/// The use decision and the action must agree on the face and point,
+/// including a player pick that starts inside the outline.
+pub(crate) fn block_use_precedes_hit(
+    world: &World,
+    hit: BlockHit,
+    held: Option<crate::inventory::Stack>,
+    skipped: bool,
+) -> bool {
+    block_use_at(world, hit, held.map(|s| s.item), skipped)
+        || (!skipped && world.get_block(hit.cell).is_some_and(|b| crate::world::utilities::cauldron::washes(b, held)))
 }
 
 /// [`block_use_precedes_item`] for the whole held stack, adding the uses

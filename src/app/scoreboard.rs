@@ -125,7 +125,9 @@ impl Game {
             visibility => {
                 let own = visibility == Visibility::HideForOtherTeams;
                 for (id, name) in self.named_players() {
-                    if team.members.contains(&name) == own {
+                    // PlayerList.broadcastSystemToTeam skips the victim,
+                    // who still receives the death screen separately.
+                    if name != victim && team.members.contains(&name) == own {
                         self.send_chat_to(id, line);
                     }
                 }

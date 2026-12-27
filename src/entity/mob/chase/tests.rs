@@ -243,6 +243,111 @@ fn melee_hits_every_twenty_ticks() {
     assert!(hits.windows(2).all(|w| w[1] - w[0] >= 20), "{hits:?}");
 }
 
+fn mounted(kind: MobKind) -> Entities {
+    let mut e = Entities::new(2);
+    let at = DVec3::new(0.5, 0.0, 0.5);
+    e.mobs.push(Mob::new(kind, at, 0.0));
+    e.mobs.push(Mob::new(MobKind::ZombieHorse, at, 0.0));
+    e.ensure_mob_ids();
+    e.mobs[0].riding = Some(crate::entity::mounts::MOB_VEHICLE | e.mobs[1].uid);
+    e.position_mob_riders();
+    e
+}
+
+/// Java 26.4.1: `Mob.getAttackBoundingBox` includes the mount along X
+/// and Z. Only the rider's own height can overlap the target.
+#[test]
+fn a_riding_zombies_melee_reaches_across_its_mount() {
+    let world = Grid::flat(0);
+    let mut e = mounted(MobKind::Zombie);
+    let at = e.mobs[1].pos;
+    e.mobs[0].reinforce_target = Some(PlayerId::HOST);
+    let c = ctx(vec![Target::new(PlayerId::HOST, at + DVec3::X * 1.7, true)]);
+    let events = e.update(0.05, &world, &c);
+    assert!(events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. })));
+
+    let mut e = mounted(MobKind::Zombie);
+    e.sense_looks(&world);
+    let reaches = |e: &Entities, pos| e.mobs[0].in_melee_reach(pos, c.players[0].shape);
+    assert!(reaches(&e, at + DVec3::Z * 1.7));
+    assert!(!reaches(&e, at + DVec3::Z * 1.9));
+    assert!(!reaches(&e, at - DVec3::Y * 1.7));
+    e.mobs[0].riding = Some(e.spawn_cart(crate::entity::minecart::CartKind::Rideable, at));
+    assert!(!reaches(&e, at + DVec3::Z * 1.7), "the old mount's reach is gone");
+    e.mobs[0].riding = None;
+    e.sense_looks(&world);
+    assert!(!reaches(&e, at + DVec3::Z * 1.7));
+}
+
+/// An off-centre seat can place one edge of the rider beyond the
+/// vehicle. Neither using the larger width nor testing just the boat works.
+#[test]
+fn a_riding_zombies_attack_spans_both_boxes_at_an_offset_seat() {
+    use crate::entity::minecart::CartKind;
+    let mut e = Entities::new(3);
+    let id = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::X * 0.5);
+    let mut zombie = Mob::new(MobKind::Zombie, DVec3::ZERO, 0.0);
+    zombie.riding = Some(id);
+    e.mobs.push(zombie);
+    e.sense_looks(&Grid::flat(0));
+    let shape = Target::new(PlayerId::HOST, DVec3::ZERO, true).shape;
+    let reaches = |x| e.mobs[0].in_melee_reach(DVec3::X * x, shape);
+    assert!(reaches(-1.4) && !reaches(-1.5), "rider's left edge");
+    assert!(reaches(2.2) && !reaches(2.4), "boat's right edge");
+}
+
+#[test]
+fn a_riding_zombies_melee_reach_is_shared_by_other_attack_goals() {
+    use crate::entity::intent::{Intent, Who};
+    use crate::entity::mob::goals::Foe;
+    let world = Grid::flat(0);
+    for kind in [MobKind::Drowned, MobKind::Frostbite, MobKind::Zombie] {
+        let mut e = mounted(kind);
+        let c = ctx(vec![Target::new(PlayerId::HOST, e.mobs[1].pos + DVec3::X * 1.7, true)]);
+        if kind == MobKind::Zombie {
+            crate::entity::custom::tests::name_all(&mut e);
+            let intent = Intent::Attack { target: Who::Player(PlayerId::HOST), speed: 1.0 };
+            e.set_mob_intent(e.mobs[0].uuid, intent).unwrap();
+            // Give its old goals their two ticks to stop.
+            for _ in 0..2 {
+                e.update(0.05, &world, &c);
+            }
+        } else {
+            if kind == MobKind::Frostbite {
+                let ball = crate::inventory::Stack::new(crate::entity::frostbite::ICE_BALL, 1);
+                e.mobs[0].equipment.set(crate::entity::equipment::Slot::MainHand, Some(ball));
+            }
+            e.mobs[0].set_hostile_target(Some(Foe::Player(PlayerId::HOST)));
+        }
+        let events = e.update(0.05, &world, &c);
+        assert!(events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. })), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_riding_zombies_melee_also_reaches_a_villager_beside_its_mount() {
+    for blocked in [false, true] {
+        let mut world = Grid::flat(0);
+        if blocked {
+            // Narrow enough to block the ray without suffocating either mob.
+            for y in 0..4 {
+                for z in -1..=1 {
+                    world.set(IVec3::new(1, y, z), Block::IRON_BARS);
+                }
+            }
+        }
+        let mut e = mounted(MobKind::Zombie);
+        e.spawn(MobKind::Villager, e.mobs[1].pos + DVec3::X * 1.7);
+        assert_eq!(line_of_sight(&world, e.mobs[0].look_eye(), e.mobs[2].look_eye()), !blocked);
+        let health = e.mobs[2].health;
+        e.update(0.05, &world, &ctx(vec![]));
+        let (uid, _) = e.mobs[0].zombie_goals().unwrap().villager.unwrap();
+        assert_eq!(uid, e.mobs[2].uid, "hunt still identifies the newly spawned villager");
+        assert_eq!(e.mobs[0].attack_cooldown > 0.0, !blocked);
+        assert_eq!(e.mobs[2].health < health, !blocked, "blocked={blocked}");
+    }
+}
+
 /// The zombie goal table: a held spear gives `SpearUseGoal` (priority 2)
 /// the move and look flags over `ZombieAttackGoal` (3); it lowers the spear
 /// within 10 blocks for `reducedTickDelay(delay + damage window)` updates.
@@ -303,7 +408,7 @@ fn a_charging_spear_stabs_the_player_in_front() {
         let mut events = Vec::new();
         e.mob_spear_stabs(&world, &c, &mut events);
         for ev in events {
-            if let EntityEvent::PlayerHit { damage, .. } = ev {
+            if let EntityEvent::PlayerStab(crate::entity::MobSpearHit { damage: Some(damage), .. }) = ev {
                 hits.push((tick, damage));
                 assert!((e.mobs[0].vel.x - 2.4).abs() < 1e-9, "slowed by the push");
             }

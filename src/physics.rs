@@ -61,6 +61,12 @@ pub trait BlockSource {
     /// (`Entity.collectCollidersIgnoringWorldBorder`'s
     /// `isInsideCloseToBorder`). Only worlds have a border.
     fn border_boxes(&self, _min: DVec3, _max: DVec3, _f: &mut dyn FnMut(DVec3, DVec3)) {}
+
+    /// `WorldBorder.isWithinBounds(AABB)` for stand-up positions and target
+    /// selectors. A dismount can start outside the movement collision walls.
+    fn within_world_border(&self, min: DVec3, max: DVec3) -> bool {
+        crate::world::portal::BORDER.contains_box(min, max)
+    }
 }
 
 impl BlockSource for World {
@@ -105,6 +111,10 @@ impl BlockSource for World {
         if self.border.close_inside(c.x, c.z, min, max) {
             self.border.collision_boxes(min, max, f);
         }
+    }
+
+    fn within_world_border(&self, min: DVec3, max: DVec3) -> bool {
+        self.border.contains_box(min, max)
     }
 }
 
@@ -182,7 +192,8 @@ impl Shape {
     }
 }
 
-const EPS: f64 = 1e-5;
+/// Separation left between a moving box and the face it collided with.
+pub(crate) const EPS: f64 = 1e-5;
 
 /// Which axes were blocked by a [`move_box`] call.
 #[derive(Clone, Copy, Default, Debug)]
@@ -994,6 +1005,22 @@ pub fn box_distance_squared(p: DVec3, min: DVec3, max: DVec3) -> f64 {
 /// misses. A ray starting inside the box hits at 0.
 pub fn ray_aabb(origin: DVec3, dir: DVec3, min: DVec3, max: DVec3) -> Option<f64> {
     ray_aabb_face(origin, dir, min, max).map(|(t, _)| t)
+}
+
+/// `VoxelShape.clip` reports the face opposite the dominant look
+/// direction for an inside hit. Ties go to Y, then Z, then X.
+pub(crate) fn inside_hit_face(dir: DVec3) -> IVec3 {
+    let a = dir.abs();
+    let axis = if a.x > a.y && a.x > a.z {
+        0
+    } else if a.y >= a.z {
+        1
+    } else {
+        2
+    };
+    let mut face = IVec3::ZERO;
+    face[axis] = if dir[axis] > 0.0 { -1 } else { 1 };
+    face
 }
 
 /// Like [`ray_aabb`], plus the outward normal of the face the ray enters

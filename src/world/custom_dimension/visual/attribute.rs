@@ -16,11 +16,22 @@ pub(super) fn unit(v: &Value) -> Result<f32, String> {
 /// Java's RGB and ARGB vector codecs accept a hex string, a packed integer,
 /// or a list of floats. Alpha is first in hex and last in the vector.
 fn color(v: &Value, alpha: bool) -> Result<Rgba, String> {
+    decode_color(v, alpha, unit)
+}
+
+/// ExtraCodecs' RGB and ARGB vectors take plain floats. The restrictions
+/// on the renderer's dimension inputs do not apply to a comparison value.
+pub(crate) fn expected_color<const N: usize>(v: &Value) -> Result<[f32; N], String> {
+    let rgba = decode_color(v, N == 4, number)?;
+    Ok(std::array::from_fn(|i| rgba[i]))
+}
+
+fn decode_color(v: &Value, alpha: bool, channel: fn(&Value) -> Result<f32, String>) -> Result<Rgba, String> {
     let count = if alpha { 4 } else { 3 };
     if let Some(channels) = v.as_array().filter(|a| a.len() == count) {
         let mut out = [1.0; 4];
         for (dst, c) in out.iter_mut().zip(channels) {
-            *dst = unit(c)?;
+            *dst = channel(c)?;
         }
         return Ok(out);
     }

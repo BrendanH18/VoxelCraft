@@ -224,7 +224,13 @@ fn condition_params(c: &Condition) -> Option<u16> {
         Condition::DamageSourceProperties(_) => ORIGIN | DAMAGE_SOURCE,
         Condition::LocationCheck(..) => ORIGIN,
         Condition::EnchantmentActiveCheck(_) => ENCHANTMENT_ACTIVE,
-        Condition::EnvironmentAttributeCheck(_) => ORIGIN,
+        Condition::EnvironmentAttributeCheck(check) => {
+            if check.positional() {
+                ORIGIN
+            } else {
+                0
+            }
+        }
         _ => return None,
     })
 }
@@ -539,6 +545,22 @@ impl<'a> Validator<'a> {
 
     fn function_body(&mut self, path: &str, kind: &Kind) {
         self.require(path, function_params(kind));
+        if let Kind::EnchantWithLevels(_, Some(options)) | Kind::EnchantRandomly(Some(options), _) = kind {
+            match options {
+                super::Ids::Tag(tag) if super::enchantments::tag(self.registries, tag).is_none() => {
+                    self.report(path, true, format!("Unknown enchantment tag: #{tag}"));
+                }
+                super::Ids::List(ids) => {
+                    if let Some(id) = ids.iter().find(|id| {
+                        super::enchantments::by_id(id).is_none()
+                            && !self.registries.is_some_and(|r| r.pack_enchantments.contains(*id))
+                    }) {
+                        self.report(path, true, format!("Unknown enchantment: {id}"));
+                    }
+                }
+                _ => {}
+            }
+        }
         match kind {
             Kind::SetRandomPotion(Some(super::Ids::Tag(tag))) => {
                 if !self.registries.is_some_and(|r| r.potion_tags.contains_key(tag)) {

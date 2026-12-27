@@ -72,14 +72,14 @@ impl Mob {
             return;
         }
         if self.tick_count.wrapping_add(self.uid).is_multiple_of(1200) {
-            for t in ctx.players.iter().filter(|t| t.targetable && t.alive && t.pos.distance_squared(self.pos) < 2500.0)
-            {
-                events.push(EntityEvent::PlayerEffect {
-                    player: t.id,
-                    effect: crate::simulation::effects::Effect::MiningFatigue,
-                    amplifier: 2,
-                    ticks: 6000,
-                });
+            for t in &ctx.players {
+                if t.targetable
+                    && t.alive
+                    && t.pos.distance_squared(self.pos) < 2500.0
+                    && !self.allied_to_player(ctx, t)
+                {
+                    events.push(EntityEvent::ElderGuardianCurse { player: t.id, silent: self.silent() });
+                }
             }
         }
         if self.restrict.is_none() {

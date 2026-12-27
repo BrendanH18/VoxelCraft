@@ -98,6 +98,52 @@ fn packs_are_found_as_java_finds_them() {
 }
 
 #[test]
+fn rich_descriptions_survive_discovery_selection_and_reopening() {
+    let f = Folder::new("components");
+    let folder = br#"{"pack":{"min_format":104,"max_format":104,"description":[
+        {"text":"For ","extra":[{"selector":"@a","separator":", "}]},
+        {"score":{"name":"*","objective":"points"},"extra":["!"]}
+    ]}}"#;
+    let zip = br#"{"pack":{"min_format":104,"max_format":104,"description":{
+        "nbt":"Items[0].id","source":"block","block":"~ ~ ~","extra":[
+            {"object":"atlas","sprite":"demo:badge","fallback":["\u00a7aBadge",{"text":" pack"}]}
+        ]
+    }}}"#;
+    f.folder("folder", &[("pack.mcmeta", folder)]);
+    f.zip("icons.zip", &[("pack.mcmeta", zip), ("assets/demo/texts/splashes.txt", b"Badge")], true);
+    // No format declaration: the description-only fallback still lists a
+    // correctly formed component even when it produces no visible text.
+    let silent = br#"{"pack":{"description":{"score":{"name":"*","objective":"points"}}}}"#;
+    f.folder("silent", &[("pack.mcmeta", silent)]);
+    f.folder("broken", &[("pack.mcmeta", br#"{"pack":{"description":{"score":{"name":"*"}}}}"#)]);
+    let mut repo = f.repo();
+    assert_eq!(ids(&repo), ["file/folder", "file/icons.zip", "file/silent", VANILLA]);
+    assert_eq!(repo.pack("file/silent").unwrap().compatibility, Compatibility::Unknown);
+    let mut model = SelectionModel::new(&repo);
+    model.select(&repo, "file/folder");
+    model.select(&repo, "file/icons.zip");
+    model.select(&repo, "file/silent");
+    model.commit(&mut repo);
+    let mut saved = PackOptions::default();
+    repo.update_options(&mut saved);
+    assert_eq!(saved.resource_packs, [VANILLA, "file/folder", "file/icons.zip", "file/silent"]);
+    assert_eq!(saved.incompatible, ["file/silent"]);
+
+    let mut fresh = f.repo();
+    let mut options = PackOptions {
+        resource_packs: read_list(&write_list(&saved.resource_packs)),
+        incompatible: read_list(&write_list(&saved.incompatible)),
+    };
+    fresh.load_selected(&mut options);
+    fresh.reload();
+    assert_eq!(fresh.selected, saved.resource_packs);
+    assert_eq!(fresh.pack("file/folder").unwrap().extended_description(), "For @a!");
+    assert_eq!(fresh.pack("file/icons.zip").unwrap().extended_description(), "Badge pack");
+    assert_eq!(fresh.pack("file/silent").unwrap().extended_description(), "");
+    assert_eq!(Stack::open(&fresh).get_bytes("demo", "texts/splashes.txt").unwrap(), b"Badge");
+}
+
+#[test]
 fn pack_mcmeta_formats_are_checked_as_java_checks_them() {
     let compat = |json: &str| meta::read(json.as_bytes()).map(|m| m.compatibility);
     assert_eq!(meta::FORMAT, PackFormat::of(104, 0));
