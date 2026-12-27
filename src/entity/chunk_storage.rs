@@ -515,6 +515,17 @@ impl Entities {
         out
     }
 
+    /// Region batches load in isolation, and in-memory chunks skip
+    /// deserialization. In either case a golem's or trader llama's UUID
+    /// may already have returned to the level while the chunk was away.
+    fn append_chunk_mobs(&mut self, mut mobs: Vec<Mob>) {
+        mobs.retain_mut(|m| {
+            !matches!(m.kind, MobKind::IronGolem | MobKind::SnowGolem | MobKind::TraderLlama)
+                || self.accept_village_mob(m)
+        });
+        self.mobs.append(&mut mobs);
+    }
+
     /// Brings back a loading chunk's entities from its record: each batch
     /// is read as the level file would be, then joins the level.
     fn restore_batches(&mut self, batches: Vec<Props>) {
@@ -535,7 +546,7 @@ impl Entities {
                 count_away(&mut self.storage.disk.away, m, false);
                 self.storage.disk_creakings.remove(&m.uid);
             }
-            self.mobs.append(&mut scratch.mobs);
+            self.append_chunk_mobs(scratch.mobs);
             self.raiders_returned();
             self.items.append(&mut scratch.items);
             self.orbs.append(&mut scratch.orbs);
@@ -663,7 +674,7 @@ impl Entities {
         for m in &c.mobs {
             self.storage.release_claims(m);
         }
-        self.mobs.extend(c.mobs);
+        self.append_chunk_mobs(c.mobs);
         self.raiders_returned();
         self.items.extend(c.items);
         self.orbs.extend(c.orbs);
@@ -1261,6 +1272,102 @@ mod tests {
         e.load_props(props);
         e.load_entity_ids(&props["entity_ids"]);
         (w, e)
+    }
+
+    #[test]
+    fn a_returning_golem_cannot_duplicate_a_live_uuid() {
+        use crate::entity::holder::Uuid;
+
+        let dir = std::env::temp_dir().join(format!("voxelcraft-golem-uuid-{}", std::process::id()));
+        let column = IVec2::new(2, 0);
+        for disk in [true, false] {
+            let columns = [IVec2::ZERO, column];
+            let mut w = if disk { region_world(&dir, columns) } else { world(columns) };
+            let mut e = Entities::new(5);
+            e.spawn(MobKind::IronGolem, at(70.5, 4.5));
+            e.mobs[0].uuid = Uuid(42);
+            e.ensure_mob_ids();
+            w.unload_test_column(column);
+            e.sync_chunk_entities(&mut w);
+            assert!(e.mobs.is_empty());
+            if disk {
+                w.flush_regions().unwrap();
+            }
+
+            // /summon can give a new mob a UUID while its owner is unloaded.
+            e.spawn(MobKind::IronGolem, at(4.5, 4.5));
+            e.mobs[0].uuid = Uuid(42);
+            e.ensure_mob_ids();
+            w.load_test_column(column, GROUND);
+            e.sync_chunk_entities(&mut w);
+            assert_eq!(e.mobs.len(), 1, "disk = {disk}");
+            assert_eq!(e.mobs[0].pos, at(4.5, 4.5));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn crowded_golems_survive_a_restart_and_chunk_reloads_once_each() {
+        use crate::entity::holder::Uuid;
+        use crate::world::region::REGION_DIR;
+        use crate::world::storage::{LevelInfo, Storage};
+
+        let dir = std::env::temp_dir().join(format!("voxelcraft-crowded-golems-{}", std::process::id()));
+        let regions = dir.join(REGION_DIR);
+        let storage = Storage::new(&dir);
+        let mut w = region_world(&regions, [IVec2::ZERO]);
+        let mut e = Entities::new(5);
+        // The three kinds share a save path. The iron golems have only
+        // local uids, the snow golems also have command UUIDs.
+        for kind in [MobKind::IronGolem, MobKind::SnowGolem, MobKind::TraderLlama] {
+            e.spawn(kind, at(4.5, 4.5));
+            e.spawn(kind, at(4.5625, 4.5));
+        }
+        e.ensure_mob_ids();
+        e.mobs[0].built = true;
+        e.mobs[1].health = 42.0;
+        e.mobs[2].uuid = Uuid(12);
+        e.mobs[3].uuid = Uuid(13);
+        e.mobs[3].sheared = true;
+        let snapshot = |e: &Entities| {
+            e.mobs.iter().map(|m| (m.kind, m.uid, m.uuid, m.pos, m.built, m.health, m.sheared)).collect::<Vec<_>>()
+        };
+        let original = snapshot(&e);
+        storage.save_level(&LevelInfo { seed: 5, player: None, props: checkpoint(&mut w, &mut e) }).unwrap();
+        drop(w);
+
+        let level = storage.load_level().unwrap();
+        let (mut w, mut e) = reopen(&regions, &level.props);
+        assert_eq!(snapshot(&e), original, "each mob from the level file");
+        // The group moves into a new column. Replaying the same identities
+        // at their old positions must not add a second copy.
+        let column = IVec2::new(2, 0);
+        w.load_test_column(column, GROUND);
+        for m in &mut e.mobs {
+            m.pos.x += 64.0;
+        }
+        let moved = snapshot(&e);
+        e.load_villagers(&level.props["villagers"]);
+        assert_eq!(snapshot(&e), moved);
+        w.unload_test_column(column);
+        e.sync_chunk_entities(&mut w);
+        assert!(e.mobs.is_empty() && e.stored_entities() == 0);
+        w.flush_regions().unwrap();
+        drop(w);
+
+        // A restart before the next level save must prefer the newer
+        // region copies. Each subsequent unload must replace them.
+        let (mut w, mut e) = reopen(&regions, &storage.load_level().unwrap().props);
+        for _ in 0..2 {
+            e.sync_chunk_entities(&mut w);
+            assert!(e.mobs.is_empty() && e.stored_entities() == 0);
+            w.load_test_column(column, GROUND);
+            e.sync_chunk_entities(&mut w);
+            assert_eq!(snapshot(&e), moved, "each mob from the region record");
+            w.unload_test_column(column);
+        }
+        drop(w);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Review fix S6, round 2: a mob made after the last save and stored in

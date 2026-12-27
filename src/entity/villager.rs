@@ -1876,6 +1876,26 @@ impl Entities {
         // R13: `clock` marks villager times as game time (older saves: day clock).
         json!({"clock":"game","trader_spawner":[self.trader_spawner.delay,self.trader_spawner.chance],"next":self.next_villager_id,"mobs":mobs,"births":self.villager_births.iter().map(|p|p.to_array()).collect::<Vec<_>>()}).to_string()
     }
+    /// Merchants are checked by merchant id. Golems and trader llamas use
+    /// Java's PersistentEntitySectionManager UUID check. If either UUID is
+    /// missing, only a nonzero uid of the same kind can identify a repeat.
+    /// Older saves can have multiple anonymous mobs in the same place.
+    pub(super) fn accept_village_mob(&self, m: &mut Mob) -> bool {
+        let existing = if m.uid == 0 { None } else { self.mobs.iter().find(|o| o.uid == m.uid) };
+        if m.villager.is_none() {
+            let same_uuid = m.uuid.is_some() && self.mobs.iter().any(|o| o.uuid == m.uuid);
+            let same_uid = existing.is_some_and(|o| o.kind == m.kind && (!m.uuid.is_some() || !o.uuid.is_some()));
+            if same_uuid || same_uid {
+                return false;
+            }
+        }
+        if existing.is_some() {
+            // A different mob owns the local uid. Leave it for ensure_mob_ids.
+            m.uid = 0;
+        }
+        true
+    }
+
     pub fn load_villagers(&mut self, text: &str) {
         let Ok(root) = serde_json::from_str::<Value>(text) else { return };
         self.trader_spawner.delay = root["trader_spawner"][0].as_f64().unwrap_or(1200.0).clamp(0.0, 1200.0) as f32;
@@ -1929,9 +1949,6 @@ impl Entities {
                     return None;
                 }
                 if matches!(kind, MobKind::IronGolem | MobKind::SnowGolem | MobKind::TraderLlama) {
-                    if self.mobs.iter().any(|m| m.kind == kind && m.pos.distance_squared(p) < 0.01) {
-                        return None;
-                    }
                     let mut m = Mob::new(kind, p, yaw);
                     m.attrs = super::zombie::Attrs::load(&a["attributes"]);
                     if kind == MobKind::TraderLlama {
@@ -2073,12 +2090,12 @@ impl Entities {
                 m.riding = a["riding"].as_u64().and_then(|u| u32::try_from(u).ok());
                 m.restore_fall_distance(a["fall_distance"].as_f64().unwrap_or(0.0));
                 m.free_itself_after_loading();
-                // v1.0 Track 3b: the uid it had, unless another mob has it.
-                if let Some(uid) = a["uid"].as_u64().and_then(|u| u32::try_from(u).ok()).filter(|&u| u != 0)
-                    && !self.mobs.iter().any(|o| o.uid == uid)
-                {
-                    m.uid = uid;
-                    self.next_uid = self.next_uid.max(uid.saturating_add(1));
+                m.uid = a["uid"].as_u64().and_then(|u| u32::try_from(u).ok()).unwrap_or(0);
+                if !self.accept_village_mob(&mut m) {
+                    continue;
+                }
+                if m.uid != 0 {
+                    self.next_uid = self.next_uid.max(m.uid.saturating_add(1));
                 }
                 if let Some(v) = m.villager.as_ref() {
                     self.next_villager_id = self.next_villager_id.max(v.id.saturating_add(1));
@@ -2532,6 +2549,26 @@ mod tests {
             assert!(!offer.output.enchants.is_empty());
             assert!(offer.output.enchants.iter().all(|(e, _)| e.fits(Item::CROSSBOW)));
         }
+    }
+
+    #[test]
+    fn distinct_golem_uuids_survive_a_local_uid_collision() {
+        use crate::entity::holder::Uuid;
+
+        let mut e = Entities::new(5);
+        for id in [Uuid(21), Uuid(22)] {
+            e.spawn(MobKind::IronGolem, DVec3::ZERO);
+            let mob = e.mobs.last_mut().unwrap();
+            mob.uuid = id;
+            mob.uid = 7;
+        }
+        let mut restored = Entities::new(5);
+        restored.load_villagers(&e.villagers_to_string());
+        restored.ensure_mob_ids();
+        assert_eq!(restored.mobs.len(), 2);
+        assert_eq!((restored.mobs[0].uuid, restored.mobs[1].uuid), (Uuid(21), Uuid(22)));
+        assert_eq!(restored.mobs[0].uid, 7);
+        assert_ne!(restored.mobs[1].uid, 7);
     }
 
     #[test]
