@@ -307,6 +307,13 @@ profiles in a different order. Commands and data packs still cover
 part of the reference. Recounting the 134 rows left the totals
 unchanged. Owner play remains open.
 
+**Refreshed 2026-12-27 UTC** for the [1.15 tag](delivery-records.md#115-release-preparation)
+at `00372d2b5`. The [audit fixes](verification/2026-12-26-code-audit.md)
+and release checks add evidence to existing rows. Recounting all 134
+rows confirmed the totals below. DEF-03 (commands) and DEF-05 (packs)
+remain Partial. The owner requested a private draft and has not reported
+play on this build.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |
