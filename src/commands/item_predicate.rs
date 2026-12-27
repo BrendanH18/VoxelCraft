@@ -17,7 +17,8 @@ use serde_json::Value;
 use super::reader::{Parse, Reader};
 use crate::inventory::{Stack, own};
 use crate::loot_data::number::Bounds;
-use crate::loot_data::predicate::{ComponentPred, components, json_equal};
+use crate::loot_data::predicate::{ComponentPred, NbtPred, components, json_equal};
+use crate::nbt::{self, Tag};
 
 /// Java 26.3's `DATA_COMPONENT_TYPE` registry.
 pub const COMPONENTS: &[&str] = &[
@@ -184,6 +185,8 @@ pub enum Test {
     Has(String),
     /// The component's value is exactly this.
     Equals(String, Value),
+    /// The CustomData codecs compare tags, including their numeric types.
+    EqualsData(String, Tag),
     /// `count`: the stack's count within the bounds.
     Count(Bounds),
     /// A `DataComponentPredicate`.
@@ -232,7 +235,11 @@ fn term(r: &mut Reader) -> Parse<Term> {
     let short = id.strip_prefix("minecraft:").unwrap_or(id).to_string();
     let full = format!("minecraft:{short}");
     let component = COMPONENTS.contains(&short.as_str());
-    let test = if r.eat('=') {
+    let test = if matches!(short.as_str(), "custom_data" | "bucket_entity_data") && r.eat('=') {
+        Test::EqualsData(full, custom_data(r)?)
+    } else if short == "custom_data" && r.eat('~') {
+        Test::Predicate(ComponentPred::CustomData(NbtPred(custom_data(r)?)))
+    } else if r.eat('=') {
         let value = tag(r)?;
         if short == "count" {
             Test::Count(bounds(r, &full, &value, false)?)
@@ -275,6 +282,19 @@ fn term(r: &mut Reader) -> Parse<Term> {
     Ok(Term { negated, test })
 }
 
+/// Both CustomData and NbtPredicate read a compound or its SNBT text.
+fn custom_data(r: &mut Reader) -> Parse<Tag> {
+    let at = r.at;
+    let tag = match super::nbt_path::value(r)? {
+        Tag::String(text) => match nbt::parse(&text) {
+            Ok(tag) => tag,
+            Err(e) => return r.error_at(at, e.message),
+        },
+        tag => tag,
+    };
+    if matches!(tag, Tag::Compound(_)) { Ok(tag) } else { r.error_at(at, "Expected compound tag") }
+}
+
 /// An SNBT value, as the JSON a codec takes.
 fn tag(r: &mut Reader) -> Parse<Value> {
     Ok(crate::loot_data::nbt_json(&super::nbt_path::value(r)?))
@@ -301,6 +321,9 @@ impl Term {
             Test::Predicate(p) => p.test(stack),
             Test::Has(id) => has(stack, id),
             Test::Equals(id, want) => value(stack, id).is_some_and(|have| json_equal(&have, want)),
+            Test::EqualsData(id, want) => {
+                super::entity_nbt::stack_tag(stack).compound("components").and_then(|c| c.get(id)) == Some(want)
+            }
         };
         pass != self.negated
     }

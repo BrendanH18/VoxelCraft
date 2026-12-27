@@ -120,6 +120,10 @@ impl Compound {
         self.entries.iter().map(|(k, v)| (k.as_str(), v))
     }
 
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut Tag)> {
+        self.entries.iter_mut().map(|(k, v)| (k.as_str(), v))
+    }
+
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|(k, _)| k.as_str())
     }
@@ -1200,10 +1204,18 @@ impl Parser<'_> {
         } else {
             text.parse::<f64>().ok().filter(|v| v.is_finite()).map(Tag::Double)
         };
-        if tag.is_none() {
-            self.store(at, "Non-finite numbers are not allowed");
+        match tag {
+            // FloatTag.valueOf and DoubleTag.valueOf return their shared
+            // positive zero even for -0 or a negative value that underflows.
+            // Keep the exact bits when reading an existing save.
+            Some(Tag::Float(0.0)) if self.saved.is_none() => Some(Tag::Float(0.0)),
+            Some(Tag::Double(0.0)) if self.saved.is_none() => Some(Tag::Double(0.0)),
+            None => {
+                self.store(at, "Non-finite numbers are not allowed");
+                None
+            }
+            value => value,
         }
-        tag
     }
 
     fn integer_literal(&mut self) -> Option<IntegerLiteral> {
@@ -1656,6 +1668,14 @@ mod tests {
         assert_eq!(java_float(0.1), "0.1");
         assert_eq!(java_float(20.0), "20.0");
         assert_eq!(java_float(3.4028235e38), "3.4028235E38");
+    }
+
+    #[test]
+    fn command_numbers_use_javas_zero_but_saved_numbers_keep_their_sign() {
+        assert_eq!(parse("-1e-1000f"), Ok(Tag::Float(0.0)));
+        assert_eq!(parse("-0.0d"), Ok(Tag::Double(0.0)));
+        assert_eq!(parse_saved("-0.0f", MAX_DEPTH), Ok(Tag::Float(-0.0)));
+        assert_eq!(parse_saved("-0.0d", MAX_DEPTH), Ok(Tag::Double(-0.0)));
     }
 
     #[test]

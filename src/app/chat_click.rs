@@ -259,12 +259,8 @@ impl ChatConfirm {
 /// `HoverEvent.ShowItem`'s stack: the item with its components, as an
 /// item argument reads them.
 fn hover_stack(id: &str, count: i32, components: Option<&str>) -> Option<crate::inventory::Stack> {
-    let mut argument = id.to_string();
-    if let Some(serde_json::Value::Object(map)) = components.and_then(|c| serde_json::from_str(c).ok()) {
-        let parts: Vec<String> = map.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        argument = format!("{id}[{}]", parts.join(","));
-    }
-    let mut stack = voxelcraft::agent::item_argument::parse(&argument)
+    let components = components.and_then(|c| serde_json::from_str(c).ok());
+    let mut stack = voxelcraft::agent::item_argument::display_item(id, components.as_ref())
         .or_else(|_| voxelcraft::agent::item_argument::parse(id))
         .ok()?;
     stack.count = count.clamp(1, 99) as u8;
@@ -444,6 +440,17 @@ mod tests {
 
     fn clicking(click: ClickEvent) -> Style {
         Style { click: Some(Arc::new(click)), ..Style::default() }
+    }
+
+    #[test]
+    fn item_hovers_keep_json_numbers_and_fall_back_on_invalid_components() {
+        let hover = |parts| hover_stack("stick", 2, Some(parts)).unwrap();
+        let stack = hover(r#"{"custom_name":"Key","custom_data":{"id":2147483648}}"#);
+        assert_eq!(stack.count, 2);
+        assert_eq!(stack.name.as_str(), Some("Key"));
+        let data = stack.extra.unwrap().custom_data().unwrap();
+        assert_eq!(data.get("id"), Some(&voxelcraft::nbt::Tag::Long(2147483648)));
+        assert_eq!(hover(r#"{"custom_name":"Key","unknown":{}}"#).name.as_str(), None);
     }
 
     /// `handleComponentClicked`'s dispatch.

@@ -120,6 +120,10 @@ fn dialog_items_report_bad_components_instead_of_silently_losing_the_others() {
     let Body::Item { item, .. } = &d.common.body[0] else { panic!() };
     assert_eq!(item.name.as_str(), Some("Prize"));
     assert_eq!(item.repair_cost, 2);
+    let escaped = "Prize\r\u{0001}名";
+    let d = parse(&notice(json!({"custom_name": escaped}))).unwrap();
+    let Body::Item { item, .. } = &d.common.body[0] else { panic!() };
+    assert_eq!(item.name.as_str(), Some(escaped));
     let mixed = notice(json!({"custom_name": "Prize", "unknown": 2}));
     assert!(parse(&mixed).unwrap_err().contains("unknown"));
     assert!(parse(&notice(json!([]))).is_err());

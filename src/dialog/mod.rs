@@ -687,25 +687,9 @@ fn parse_item(v: &Json) -> Result<crate::inventory::Stack> {
         Json::Object(o) => (string(o, "id")?, int_in(o, "count", 1, 1, 99)?, o.get("components")),
         other => return Err(format!("Not a string or a map: {other}")),
     };
-    let mut argument = identifier(&id)?;
-    if let Some(components) = components {
-        let components = object(components, "item components")?;
-        let mut list = Vec::with_capacity(components.len());
-        for (key, value) in components {
-            if let Some(removed) = key.strip_prefix('!') {
-                if !value.as_object().is_some_and(Map::is_empty) {
-                    return Err(format!("Expected an empty object for {key}"));
-                }
-                list.push(format!("!{}", identifier(removed)?));
-            } else {
-                list.push(format!("{}={value}", identifier(key)?));
-            }
-        }
-        if !list.is_empty() {
-            argument = format!("{argument}[{}]", list.join(","));
-        }
-    }
-    let mut stack = crate::agent::item_argument::parse(&argument).map_err(|e| format!("Dialog item {id}: {e}"))?;
+    let components = components.map(|v| object(v, "item components")).transpose()?;
+    let mut stack = crate::agent::item_argument::display_item(&identifier(&id)?, components)
+        .map_err(|e| format!("Dialog item {id}: {e}"))?;
     stack.count = count.min(u32::from(stack.max().max(1))) as u8;
     Ok(stack)
 }

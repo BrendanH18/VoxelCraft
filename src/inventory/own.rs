@@ -828,7 +828,7 @@ fn sound(v: &Value) -> Result<String, String> {
 fn template(v: &Value) -> Option<Stack> {
     match v {
         Value::String(id) => crate::java_registry::item(id, "").map(|i| Stack::new(i, 1)),
-        v => match crate::commands::stack_nbt::json_tag(v) {
+        v => match crate::commands::stack_nbt::template_tag(v) {
             crate::nbt::Tag::Compound(c) => crate::commands::entity_nbt::stack_from_tag(&c),
             _ => None,
         },
@@ -836,7 +836,8 @@ fn template(v: &Value) -> Option<Stack> {
 }
 
 fn template_json(stack: &Stack) -> Value {
-    crate::commands::stack_nbt::stack_json(stack)
+    let tag = crate::commands::entity_nbt::stack_tag(stack);
+    crate::commands::stack_nbt::template_json(crate::nbt::Tag::Compound(tag))
 }
 
 /// The most projectiles a crossbow holds: Java's 1024 is more than one
