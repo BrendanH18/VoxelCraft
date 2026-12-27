@@ -24,6 +24,28 @@ fn faces_of<'a>(baked: &'a Baked, model: &StateModel) -> Vec<&'a BlockFace> {
 }
 
 #[test]
+fn piston_heads_keep_both_arm_lengths_for_motion() {
+    let pack = MemoryPack::default()
+        .with(
+            "minecraft/blockstates/piston_head.json",
+            json!({"variants": {
+                "short=false": {"model": "example:block/long"},
+                "short=true": {"model": "example:block/short"}
+            }}),
+        )
+        .with("example/models/block/long.json", cuboid([0; 3], [16; 3], "minecraft:block/stone"))
+        .with("example/models/block/short.json", cuboid([0; 3], [12; 3], "minecraft:block/stone"));
+    let baked = bake_all(&pack);
+    assert!(baked.warnings.is_empty(), "{:?}", baked.warnings);
+    let head = crate::world::redstone_blocks::piston_head(2, true);
+    let long = baked.blocks.loose_model(head, false).unwrap();
+    let short = baked.blocks.loose_model(head, true).unwrap();
+    assert_eq!(Some(long), baked.blocks.model_at(head, &|_| Block::AIR));
+    let reach = |m| faces_of(&baked, m).iter().flat_map(|f| f.pos.map(|p| p[0])).max().unwrap();
+    assert_eq!((reach(long), reach(short)), (16 * 256, 12 * 256));
+}
+
+#[test]
 fn a_fence_draws_the_arms_its_neighbours_give_it() {
     let baked = bake_all(&fence_pack());
     assert!(baked.warnings.is_empty(), "{:?}", baked.warnings);

@@ -1392,18 +1392,18 @@ impl StateModel {
     }
 }
 
-/// [`Blocks::state`]'s flag for a state whose model depends on its neighbours.
+/// [`Blocks::state`]'s flag for a model derived from neighbours or motion.
 pub const STATE_DERIVED: u32 = 1 << 31;
 
 /// Every taken-over block state's baked model.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Blocks {
     /// Per state id: 0 for the game's own drawing, else 1 + its index in
-    /// [`Blocks::models`], or for a state whose model depends on its
-    /// neighbours [`STATE_DERIVED`], its [`Derived`] kind in bits 24 to
+    /// [`Blocks::models`], or for a state with computed properties
+    /// [`STATE_DERIVED`], its [`Derived`] kind in bits 24 to
     /// 30 and where its combinations start in [`Blocks::derived`].
     pub state: Vec<u32>,
-    /// Per combination of a neighbour-shaped state's connection
+    /// Per combination of a state's derived
     /// properties ([`Derived::combo`]): 1 + its model's index in
     /// [`Blocks::models`], or 0 where the blockstate gives it no model.
     pub derived: Vec<u32>,
@@ -1415,7 +1415,7 @@ pub struct Blocks {
 
 impl Blocks {
     /// The model drawn for state `b`, if a pack took it over and it
-    /// doesn't depend on the block's neighbours.
+    /// doesn't depend on the block's neighbours or motion.
     #[inline]
     pub fn model(&self, b: Block) -> Option<&StateModel> {
         match self.state.get(usize::from(b.0)) {
@@ -1439,7 +1439,17 @@ impl Blocks {
         self.models.get((m as usize).checked_sub(1)?)
     }
 
-    /// The model of state `b` with the connection properties of
+    /// A moving block stands alone. Only a sliding piston head takes
+    /// a different model according to its progress.
+    fn loose_model(&self, b: Block, short_head: bool) -> Option<&StateModel> {
+        if short_head && Derived::of(b) == Some(Derived::PistonHead) {
+            self.model_combo(b, 1)
+        } else {
+            self.model_at(b, &|_| Block::AIR)
+        }
+    }
+
+    /// The model of state `b` with the derived properties of
     /// combination `combo` (a taken-over fence with given arms).
     pub fn model_combo(&self, b: Block, combo: usize) -> Option<&StateModel> {
         let i = *self.state.get(usize::from(b.0))?;
@@ -1660,7 +1670,7 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
     let mut defs: HashMap<&'static str, Option<(Arc<Value>, bool)>> = HashMap::new();
     let mut taken: std::collections::BTreeSet<&'static str> = Default::default();
     // Whether any model a blockstate file names comes from a pack (for the
-    // states whose models depend on their neighbours).
+    // states whose models depend on their neighbours or motion).
     let mut names_pack_model: HashMap<&'static str, bool> = HashMap::new();
     for state in 1..STATE_CAPACITY as u16 {
         let b = Block(state);
@@ -1707,8 +1717,8 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
             taken.insert(id);
             continue;
         };
-        // A fence, wall, pane, wire, string, gate, chorus plant or door's
-        // upper half: one model per combination of the properties the mesher works out.
+        // One model per combination of properties derived from neighbours
+        // or from motion (a piston head's short arm).
         let from_pack = def_from_pack
             || *names_pack_model.entry(id).or_insert_with(|| {
                 let mut models = Vec::new();
@@ -1771,6 +1781,8 @@ pub struct Loose {
     pub seed: [i32; 3],
     /// The biome colours where it is, by [`TintKind::index`].
     pub biome: [u32; 4],
+    /// `PistonHeadBlock.SHORT` on a sliding head, false on other blocks.
+    pub short_head: bool,
 }
 
 /// The quads of a pack's model of state `b` drawn loose, or `None` where
@@ -1794,7 +1806,7 @@ pub fn visit_loose_quads(
     mut visit: impl FnMut(crate::world::colour_blocks::banner::Quad, usize),
 ) -> Option<()> {
     let pack = installed()?;
-    let model = pack.blocks.model_at(b, &|_| Block::AIR)?;
+    let model = pack.blocks.loose_model(b, loose.short_head)?;
     let over = |colour: u32, painted: u32| {
         let c = |shift: u32| {
             let (a, b) = ((colour >> shift & 0xFF) as f32, (painted >> shift & 0xFF).max(1) as f32);

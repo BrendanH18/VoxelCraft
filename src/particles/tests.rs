@@ -358,6 +358,30 @@ fn cells_with_nothing_to_give_make_nothing() {
     }
 }
 
+/// `Bee.tick` requests the same falling drop as `/particle falling_nectar`.
+/// Its tiny collision box is independent of the sprite's size.
+#[test]
+fn bee_nectar_starts_falling_and_vanishes_on_landing() {
+    let mut w = world();
+    w.set_block(HERE.floor().as_ivec3() - IVec3::Y, Block::STONE);
+    let mut system = System::new(11);
+    let pos = HERE + DVec3::Y * 0.01;
+    system.request(Request::Nectar { pos }, Setting::Minimal, &w);
+    assert_eq!(system.pool.iter().count(), 0);
+    system.request(Request::Nectar { pos }, Setting::All, &w);
+    let p = system.pool.iter().next().unwrap();
+    assert_eq!(p.style, Kind::FallingNectar);
+    assert_eq!(p.texture, Texture::Cell(sheet::Set::Drip, 1));
+    assert!((0.1..=0.2).contains(&p.size));
+    assert_eq!(p.collision_size, 0.01);
+    assert_eq!(p.color, [0.92, 0.782, 0.72, 1.0]);
+    assert!((16..=80).contains(&p.lifetime));
+    system.tick(&w, Setting::All);
+    assert!((system.pool.iter().next().unwrap().pos.y - (pos.y - 0.007)).abs() < 1e-8);
+    system.tick(&w, Setting::All);
+    assert_eq!(system.pool.iter().count(), 0, "no landing sprite or splash");
+}
+
 /// `DripParticle.isGlowing`, set by the lava and tear providers only: what
 /// hangs, falls or lies of them is lit as a full light would, honey's,
 /// nectar's and water's by where they are.

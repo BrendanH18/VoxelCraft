@@ -1,15 +1,14 @@
 //! v1.8 Track 3: the Java block state a pack's blockstate file sees.
 //!
 //! The game keeps some of Java's properties in its block states and works
-//! the rest out from a block's neighbours while meshing (a fence's arms, a
-//! wall's sides, redstone dust's lines). A pack's blockstate file names
+//! the rest out from neighbours (a fence's arms, a wall's sides, redstone
+//! dust's lines) or piston motion. A pack's blockstate file names
 //! both, so a state's model is found from:
 //!
 //! - [`stored`]: [`crate::commands::blocks::properties`], with Java's
 //!   default for each property the game doesn't keep;
-//! - [`Derived`]: the connection properties of the blocks listed there,
-//!   one model per combination, picked by the mesher from the neighbours
-//!   with the functions the game's own shapes use ([`Derived::combo`]);
+//! - [`Derived`]: the other properties, one model per combination, picked
+//!   by the mesher ([`Derived::combo`]) or the moving block renderer;
 //! - [`tint_sources`]: Java's `BlockColors` list for the block, which a
 //!   face's `tintindex` indexes.
 
@@ -58,8 +57,8 @@ pub fn stored(b: Block) -> Props {
     all.filter(|(k, _)| !of_kind.contains(k)).map(|(k, v)| (k, v.to_owned())).collect()
 }
 
-/// The blocks whose connection properties the game works out from their
-/// neighbours while meshing.
+/// Model properties derived from neighbours while meshing or from motion
+/// while drawing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Derived {
@@ -80,13 +79,15 @@ pub enum Derived {
     /// `DoorBlock`'s upper half: `facing`, `open` and `hinge`, which the
     /// lower half keeps.
     Door,
+    /// `PistonHeadRenderer` selects `short` from interpolated progress.
+    PistonHead,
 }
 
 const WALL_SIDES: [&str; 3] = ["none", "low", "tall"];
 const WIRE_SIDES: [&str; 3] = ["none", "side", "up"];
 
 impl Derived {
-    pub const ALL: [Derived; 8] = [
+    pub const ALL: [Derived; 9] = [
         Derived::Fence,
         Derived::Pane,
         Derived::Wall,
@@ -95,6 +96,7 @@ impl Derived {
         Derived::Gate,
         Derived::Chorus,
         Derived::Door,
+        Derived::PistonHead,
     ];
 
     /// The names of the properties it gives.
@@ -103,11 +105,12 @@ impl Derived {
             Derived::Gate => &["in_wall"],
             Derived::Chorus => &["down", "up", "north", "south", "west", "east"],
             Derived::Door => &["facing", "open", "hinge"],
+            Derived::PistonHead => &["short"],
             _ => &["south", "north", "east", "west"],
         }
     }
 
-    /// The kind of `b`, if its model depends on its neighbours.
+    /// The kind of `b`, if its model has a derived property.
     pub fn of(b: Block) -> Option<Derived> {
         let d = b.canonical();
         match d.shaped() {
@@ -118,11 +121,11 @@ impl Derived {
             Some(Shaped::Door { upper: true, .. }) => return Some(Derived::Door),
             _ => {}
         }
-        if matches!(
-            crate::world::redstone_blocks::component(d),
-            Some(crate::world::redstone_blocks::Component::Wire(_))
-        ) {
-            return Some(Derived::Wire);
+        use crate::world::redstone_blocks::{Component, component};
+        match component(d) {
+            Some(Component::Wire(_)) => return Some(Derived::Wire),
+            Some(Component::PistonHead { .. }) => return Some(Derived::PistonHead),
+            _ => {}
         }
         if crate::world::gadgets::wire_state(d).is_some() {
             return Some(Derived::Tripwire);
@@ -135,7 +138,7 @@ impl Derived {
         match self {
             Derived::Fence | Derived::Pane | Derived::Tripwire | Derived::Door => 16,
             Derived::Wall | Derived::Wire => 81,
-            Derived::Gate => 2,
+            Derived::Gate | Derived::PistonHead => 2,
             Derived::Chorus => 64,
         }
     }
@@ -157,6 +160,7 @@ impl Derived {
                 }
             }
             Derived::Gate => out.push(("in_wall", flag(combo != 0))),
+            Derived::PistonHead => out.push(("short", flag(combo != 0))),
             Derived::Door => {
                 // The game's facing is the side the closed door is on.
                 out.push(("facing", facing_name(Facing::ALL[combo & 3].opposite()).into()));
@@ -182,6 +186,8 @@ impl Derived {
         let base3 =
             |digit: &dyn Fn(Facing) -> usize| Facing::ALL.into_iter().rev().fold(0, |acc, f| acc * 3 + digit(f));
         match self {
+            // A stationary head always has the long arm.
+            Derived::PistonHead => 0,
             Derived::Fence => bits(&|f| shape::fence_connects(b, side(f), f)),
             Derived::Pane => bits(&|f| shape::pane_connects_on(side(f), f)),
             Derived::Wall => {

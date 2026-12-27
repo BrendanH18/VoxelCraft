@@ -83,6 +83,18 @@ pub struct Moving {
     pub order: u64,
 }
 
+/// One part of a moving piston at render time. The short arm is a
+/// transient model choice, independent of collision and the saved state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnBlock {
+    pub block: Block,
+    /// Interpolated lower corner, in world coordinates.
+    pub min: DVec3,
+    /// Moving block entity's cell, used to pick a model variant.
+    pub cell: IVec3,
+    pub short_head: bool,
+}
+
 impl Moving {
     pub fn direction(&self) -> IVec3 {
         r::direction(self.facing)
@@ -393,7 +405,7 @@ impl World {
     /// retracting pistons sliding home, each with its moving cell
     /// (`PistonHeadRenderer.createMovingBlock`'s `randomSeedPos`), for a
     /// resource pack's model of the block.
-    pub fn moving_piston_drawn(&self, alpha: f64) -> impl Iterator<Item = (Block, DVec3, IVec3)> + '_ {
+    pub fn moving_piston_drawn(&self, alpha: f64) -> impl Iterator<Item = DrawnBlock> + '_ {
         let a = alpha.clamp(0.0, 1.0) as f32;
         self.pistons
             .moving
@@ -401,8 +413,20 @@ impl World {
             .flat_map(move |(&p, m)| {
                 let progress = m.progress_o + (m.progress - m.progress_o) * a;
                 let slid = p.as_dvec3() + m.direction().as_dvec3() * f64::from(m.extended_progress(progress));
-                let base = m.retracting_base().then(|| (r::piston(m.facing, m.sticky_type(), true), p.as_dvec3(), p));
-                [base, Some((m.drawn(), slid, p))]
+                let base = m.stationary_base().map(|block| DrawnBlock {
+                    block,
+                    min: p.as_dvec3(),
+                    cell: p,
+                    short_head: false,
+                });
+                // In 26.4.1 PistonHeadRenderer.extractRenderState the head
+                // is short at half travel in both directions.
+                let short_head = if base.is_some() {
+                    progress >= 0.5
+                } else {
+                    progress <= 0.5 && matches!(r::component(m.moved), Some(Component::PistonHead { .. }))
+                };
+                [base, Some(DrawnBlock { block: m.drawn(), min: slid, cell: p, short_head })]
             })
             .flatten()
     }
@@ -644,6 +668,36 @@ mod tests {
                 w.get_block(P + IVec3::X * 2) == Some(Block::GOLD_BLOCK)
             })
             .expect("the gold block never landed")
+    }
+
+    #[test]
+    fn drawn_head_changes_length_at_interpolated_half_travel() {
+        let mut w = pushed_once();
+        let mut guest = World::new_remote(Arc::new(Generator::new(7)), 2);
+        let head = r::piston_head(EAST, true);
+        let mut check = |w: &World, alpha, travel: f64, short| {
+            guest.apply_moving_pistons(&w.moving_pistons_near(P.as_dvec3(), 16.0));
+            for view in [w, &guest] {
+                let mut parts = view.moving_piston_drawn(alpha);
+                let drawn = parts.find(|m| m.block == head).expect("moving head");
+                assert_eq!(drawn.min, P.as_dvec3() + DVec3::X * travel);
+                assert_eq!(drawn.short_head, short);
+                assert!(view.moving_piston_drawn(alpha).all(|m| !m.short_head || m.block == head));
+            }
+        };
+        check(&w, 0.5, 0.25, true);
+        check(&w, 1.0, 0.5, true);
+        w.tick_redstone();
+        check(&w, 0.0, 0.5, true);
+        check(&w, 0.5, 0.75, false);
+        w.tick_redstone();
+        assert!(w.edit(P - IVec3::X, Block::AIR, false));
+        w.tick_redstone();
+        check(&w, 0.5, 0.75, false);
+        check(&w, 1.0, 0.5, true);
+        w.tick_redstone();
+        check(&w, 0.0, 0.5, true);
+        check(&w, 0.5, 0.25, true);
     }
 
     /// v1.12 Track 8 (owner decision 6): a world 1.11 saved mid-push wrote

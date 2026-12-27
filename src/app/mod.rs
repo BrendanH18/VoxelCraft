@@ -3953,9 +3953,10 @@ impl Game {
         let packed = voxelcraft::resource_pack::models::installed().is_some_and(|p| !p.blocks.ids.is_empty());
         // v1.14 Track 1: without a pack it still marks a block of the world's,
         // which keeps its state where an item turns to its model's facing.
-        let loose = |seed: IVec3, at: DVec3| {
+        let loose = |seed: IVec3, at: DVec3, short_head| {
             Some(voxelcraft::resource_pack::models::Loose {
                 seed: seed.to_array(),
+                short_head,
                 biome: voxelcraft::world::biome_tint::TintKind::ALL.map(|k| {
                     let tint = || self.world.biome_tint(at.x.floor() as i32, at.z.floor() as i32, k);
                     packed.then(tint).flatten().unwrap_or(k.reference())
@@ -3972,7 +3973,7 @@ impl Game {
                     let (data, uuid) = f.look();
                     self.model_outline(data, uuid)
                 },
-                loose: loose(f.start_pos(), f.pos),
+                loose: loose(f.start_pos(), f.pos, false),
                 patterns: None,
                 lid: None,
                 swing: None,
@@ -3995,7 +3996,7 @@ impl Game {
                     let (overlay, s) = t.drawn(alpha as f32);
                     crate::render::BlockModel {
                         outline: self.model_outline(t.map_data, t.uuid),
-                        loose: loose(t.pos.floor().as_ivec3(), t.pos),
+                        loose: loose(t.pos.floor().as_ivec3(), t.pos, false),
                         patterns: None,
                         lid: None,
                         swing: None,
@@ -4016,17 +4017,17 @@ impl Game {
                     }
                 },
             ))
-            .chain(self.world.moving_piston_drawn(alpha).map(|(block, min, cell)| crate::render::BlockModel {
+            .chain(self.world.moving_piston_drawn(alpha).map(|part| crate::render::BlockModel {
                 outline: None,
-                loose: loose(cell, min),
+                loose: loose(part.cell, part.min, part.short_head),
                 patterns: None,
                 lid: None,
                 swing: None,
-                min,
+                min: part.min,
                 size: 1.0,
-                block,
-                sky_light: crate::entity::sky_light(&self.world, min + glam::DVec3::splat(0.5)),
-                block_light: self.torch_light(min + glam::DVec3::splat(0.5)),
+                block: part.block,
+                sky_light: crate::entity::sky_light(&self.world, part.min + glam::DVec3::splat(0.5)),
+                block_light: self.torch_light(part.min + glam::DVec3::splat(0.5)),
                 yaw: 0.0,
                 icon: None,
                 orient: None,

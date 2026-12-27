@@ -1220,8 +1220,15 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
                 ((px - 8.0) / 4.6).powi(2) + ((py - 10.0) / 4.4).powi(2) <= 1.0
                     || ((6..=9).contains(&x) && (2..=6).contains(&y))
             };
-            let pip = y == 11 && (5..5 + 2 * (level as i32 + 1)).contains(&x) && x % 2 == 1;
-            if pip {
+            // A single row of five spaced dots would run through the rim.
+            let pips: &[(i32, i32)] = match level {
+                0 => &[(7, 10)],
+                1 => &[(6, 10), (9, 10)],
+                2 => &[(5, 10), (7, 10), (9, 10)],
+                3 => &[(6, 8), (9, 8), (6, 11), (9, 11)],
+                _ => &[(5, 8), (9, 8), (7, 10), (5, 12), (9, 12)],
+            };
+            if pips.contains(&(x, y)) {
                 Some(tint([230, 230, 230], 1.0))
             } else if (6..=9).contains(&x) && y == 2 {
                 Some(tint([80, 70, 60], 1.0))
@@ -1797,6 +1804,27 @@ pub fn map_decoration_pixel(kind: u16, x: usize, y: usize) -> Rgba {
 mod tests {
     use super::*;
     use crate::item::Item;
+
+    #[test]
+    fn ominous_bottle_pips_stay_inside_the_flask_at_every_level() {
+        let bottle = |level| crate::world::trial::ominous_bottle(level).info().sprite;
+        for level in 0..=4 {
+            let mut pips = 0;
+            for y in 0..16 {
+                for x in 0..16 {
+                    let p = pixel(bottle(level), x, y);
+                    assert_eq!(p[3], pixel(bottle(0), x, y)[3], "level {level} at ({x}, {y})");
+                    if p == [230, 230, 230, 255] {
+                        pips += 1;
+                        for (u, v) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                            assert_eq!(pixel(bottle(0), u, v)[3], 255, "pip on the rim at ({x}, {y})");
+                        }
+                    }
+                }
+            }
+            assert_eq!(pips, level + 1);
+        }
+    }
 
     #[test]
     fn every_sprite_draws_something_and_leaves_a_border() {
