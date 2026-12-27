@@ -128,6 +128,16 @@ start a timer as the chunk loads. The entry applies only to that exact
 state. Replacing it or scheduling a real tick clears the entry. Older
 saves without these entries keep the repair for missing ticks.
 
+The same schedule now keeps pending ticks for sculk sensors, calibrated
+sensors, shriekers and catalysts. If an old save has already lost one of
+these ticks, the loader cannot tell it apart from intentional idle placement.
+
+Golems made of iron or snow and trader llamas can stand in the same spot.
+The loader uses their saved UUIDs or nonzero local IDs to detect duplicates.
+Old records with neither ID remain separate. An End fight with a living
+dragon appends an optional `;flight` section to its existing entry. Missing
+or unreadable flight data uses the old starting position.
+
 **Save generations.** Each level file save is numbered (`save_generation`,
 one more each save), and every record the game writes, and the header of
 its region file, carries the number of the level file save it goes with:
