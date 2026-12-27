@@ -2,7 +2,7 @@
 //! the player; the player's own arrows hurt mobs and can be picked back up.
 
 use super::passengers::VehicleRoots;
-use glam::{DVec3, Vec3};
+use glam::{DVec3, IVec3, Vec3};
 
 use super::projectile_tick::ProjectileTick;
 use super::{EntityEvent, Mob, PlayerId, Rng, Target, minecart::Minecart, trident::Owner};
@@ -1351,6 +1351,81 @@ pub(super) fn block_hit(
     let mut normal = glam::IVec3::ZERO;
     normal[axis] = d[axis].signum();
     EntityEvent::ProjectileBlockHit { cell, pos: from, normal, arrow: false, burning, mob_owned, by, impact }
+}
+
+/// Java 26.4.1 BlockGetter.clip with COLLIDER and no fluid. Walk the
+/// crossed cells in order, including brief crossings at block corners.
+/// Fireballs store their centre, rockets their feet. The collision
+/// context always needs the feet, independently of where the ray starts.
+/// The caller supplies its face test because the slab and Java entry
+/// tests can pick different faces at a corner.
+pub(super) fn clip_blocks<W: BlockSource + ?Sized>(
+    world: &W,
+    from: DVec3,
+    delta: DVec3,
+    feet_y: f64,
+    entry: impl Fn(DVec3, DVec3, DVec3, DVec3) -> Option<(f64, IVec3)>,
+) -> Option<(f64, IVec3, IVec3)> {
+    use crate::physics::JAVA_EPSILON;
+    if delta.length_squared() < JAVA_EPSILON {
+        return None;
+    }
+    // BlockGetter.traverseBlocks extends both ends for the cell walk
+    // only. The shape test still uses the original segment.
+    let start = from - delta * JAVA_EPSILON;
+    let walk = (from + delta) + delta * JAVA_EPSILON - start;
+    let mut cell = start.floor().as_ivec3();
+    let step = walk.signum().as_ivec3();
+    let interval = walk.abs().recip();
+    let mut next = DVec3::from_array(std::array::from_fn(|i| {
+        if walk[i] == 0.0 {
+            return f64::INFINITY;
+        }
+        let fraction = start[i] - f64::from(cell[i]);
+        interval[i] * if walk[i] > 0.0 { 1.0 - fraction } else { fraction }
+    }));
+    let context = crate::physics::CollisionContext::entity(feet_y, 0.0, false);
+    let probe = from + delta * 0.001;
+    for _ in 0..(walk.abs().ceil().element_sum() + 4.0) as usize {
+        let mut hit: Option<(f64, IVec3)> = None;
+        let mut inside = false;
+        if world.block(cell).is_some_and(|b| b != crate::world::block::Block::AIR) {
+            crate::physics::cell_boxes_context(world, cell, Some(context), |min, max| {
+                if !max.cmpgt(min).all() {
+                    return;
+                }
+                // VoxelShape.clip checks the probe against the entire
+                // shape before it tries any individual entry face.
+                inside |= probe.cmpge(min).all() && probe.cmplt(max).all();
+                if !inside
+                    && let Some((t, normal)) = entry(from, delta, min, max)
+                    && t > 0.0
+                    && t < hit.map_or(1.0, |(best, _)| best)
+                {
+                    hit = Some((t, normal));
+                }
+            });
+        }
+        if inside {
+            return Some((0.001, cell, crate::physics::inside_hit_face(delta)));
+        }
+        if let Some((t, normal)) = hit {
+            return Some((t, cell, normal));
+        }
+        let axis = if next.x < next.y && next.x < next.z {
+            0
+        } else if next.y < next.z {
+            1
+        } else {
+            2
+        };
+        if next[axis] > 1.0 {
+            break;
+        }
+        cell[axis] += step[axis];
+        next[axis] += interval[axis];
+    }
+    None
 }
 
 /// v1.1 Track 6 (AUT-01b): where a projectile's move from `from` to `to`

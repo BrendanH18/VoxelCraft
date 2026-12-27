@@ -213,63 +213,6 @@ impl Fireball {
         self.owner.filter(|_| !self.large && !self.left_owner)
     }
 
-    /// Java 26.4.1 BlockGetter.clip with COLLIDER and no fluid. Walk the
-    /// crossed cells in order, including brief crossings at block corners.
-    fn small_block_hit<W: BlockSource + ?Sized>(&self, world: &W, delta: DVec3) -> Option<(f64, IVec3, IVec3)> {
-        if delta.length_squared() < 1e-7 {
-            return None;
-        }
-        let mut cell = (self.pos - delta * 1e-7).floor().as_ivec3();
-        let step = delta.signum().as_ivec3();
-        let interval = delta.abs().recip();
-        let mut next = DVec3::from_array(std::array::from_fn(|i| {
-            if delta[i] == 0.0 {
-                return f64::INFINITY;
-            }
-            let edge = f64::from(cell[i]) + if delta[i] > 0.0 { 1.0 } else { 0.0 };
-            (edge - self.pos[i]) / delta[i]
-        }));
-        let context = crate::physics::CollisionContext::entity(self.pos.y - self.size() * 0.5, 0.0, false);
-        let probe = self.pos + delta * 0.001;
-        for _ in 0..(delta.abs().ceil().element_sum() + 4.0) as usize {
-            let mut hit = None;
-            if world.block(cell).is_some_and(|b| b != crate::world::block::Block::AIR) {
-                crate::physics::cell_boxes_context(world, cell, Some(context), |min, max| {
-                    // VoxelShape.clip handles a shot starting inside the
-                    // shape at a point just along its motion.
-                    if probe.cmpge(min).all() && probe.cmplt(max).all() {
-                        let axis = (0..3).max_by(|&a, &b| delta[a].abs().total_cmp(&delta[b].abs())).unwrap();
-                        let mut normal = IVec3::ZERO;
-                        normal[axis] = -step[axis];
-                        hit = Some((0.001, cell, normal));
-                    } else if let Some((t, normal)) = crate::physics::ray_aabb_face(self.pos, delta, min, max)
-                        && t > 0.0
-                        && t < 1.0
-                        && hit.is_none_or(|(best, ..)| t < best)
-                    {
-                        hit = Some((t, cell, normal));
-                    }
-                });
-            }
-            if hit.is_some() {
-                return hit;
-            }
-            let axis = if next.x < next.y && next.x < next.z {
-                0
-            } else if next.y < next.z {
-                1
-            } else {
-                2
-            };
-            if next[axis] > 1.0 {
-                break;
-            }
-            cell[axis] += step[axis];
-            next[axis] += interval[axis];
-        }
-        None
-    }
-
     /// ProjectileUtil.getHitResult clips the move to the first block.
     /// All entity boxes grow by the same margin, from zero through tick
     /// two to 0.3 at tick eight. An entry exactly at the block loses.
@@ -282,8 +225,9 @@ impl Fireball {
         boss: &super::dragon::Boxes,
         delta: DVec3,
     ) -> Option<(f64, SmallHit<'a>)> {
-        let mut nearest =
-            self.small_block_hit(world, delta).map(|(t, cell, normal)| (t, SmallHit::Block { cell, normal }));
+        let feet_y = self.pos.y - self.size() * 0.5;
+        let mut nearest = super::projectile::clip_blocks(world, self.pos, delta, feet_y, crate::physics::ray_aabb_face)
+            .map(|(t, cell, normal)| (t, SmallHit::Block { cell, normal }));
         let grow = DVec3::splat(f64::from((self.age - 0.1).clamp(0.0, 0.3)));
         let mut consider = |(min, max): (DVec3, DVec3), hit| {
             if let Some(t) = crate::physics::ray_aabb(self.pos, delta, min - grow, max + grow)

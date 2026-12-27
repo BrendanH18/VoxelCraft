@@ -1,24 +1,25 @@
-//! Java 26.3 `FireworkRocketEntity` (v0.16 Track B): rockets launched from
+//! Java `FireworkRocketEntity` (v0.16 Track B): rockets launched from
 //! a block, fired from crossbows and dispensers (`shotAtAngle`), and held by
 //! a gliding player for a boost.
 //!
 //! A free rocket speeds up 1.15 times horizontally and 0.04 upward each
 //! tick unless it was shot at an angle (then it flies straight, without
 //! gravity); it lives `10 * (1 + flight) + rand(6) + rand(7)` ticks, then
-//! bursts. Hitting a mob or player bursts it at once; hitting a block does
+//! bursts. Hitting an entity bursts it at once; hitting a block does
 //! only when it carries stars. A burst with stars hurts the holder by
 //! `5 + 2 * stars` and every other living thing within five blocks it can
 //! see by that times `sqrt((5 - distance) / 5)` (`fireworks`, an explosion
 //! type). A saved rocket keeps its owner and remaining flight.
 
-use glam::{DVec3, Vec3};
+use glam::{DVec3, IVec3, Vec3};
 
-use super::projectile::{OwnerGroup, ProjectileVehicles};
+use super::projectile::{OwnerGroup, ProjectileVehicles, clip_blocks};
 use super::{Entities, EntityEvent, MobSound, PlayerId, Rng, trident::Owner};
 use crate::content::fireworks::{self as fw, Cue};
 use crate::inventory::Stack;
 use crate::inventory::components::{Payload, StackPayload};
 use crate::physics::{BlockSource, Shape};
+use crate::world::{BlockHit, vibration::GameEvent};
 
 /// `EntityTypes.FIREWORK_ROCKET`'s 0.25-block box.
 pub const SHAPE: Shape = Shape::new(0.125, 0.25);
@@ -70,6 +71,9 @@ pub struct Rocket {
     pub vel: DVec3,
     pub life: u32,
     pub lifetime: u32,
+    /// Entity.tickCount for ProjectileUtil.computeMargin. Unlike the fuse,
+    /// the counter restarts when loaded and only the first eight ticks matter.
+    ticks: u8,
     /// The rocket's `fireworks` (`None`: the item default).
     pub fireworks: Option<StackPayload>,
     pub owner: Option<PlayerId>,
@@ -140,6 +144,7 @@ impl Rocket {
             vel: s::read_v3(&v["motion"]).unwrap_or(DVec3::ZERO),
             life: small("life").unwrap_or(0),
             lifetime: small("lifetime").unwrap_or(0),
+            ticks: 0,
             fireworks,
             owner: s::player_of(owner),
             attached: None,
@@ -171,6 +176,7 @@ impl Rocket {
             vel,
             life: 0,
             lifetime,
+            ticks: 0,
             fireworks,
             owner,
             attached: None,
@@ -218,6 +224,7 @@ impl Rocket {
             vel: DVec3::ZERO,
             life: 1,
             lifetime: u32::MAX,
+            ticks: 0,
             fireworks: None,
             owner: None,
             attached: None,
@@ -244,40 +251,102 @@ impl Rocket {
     pub fn heading(&self) -> Vec3 {
         self.vel.as_vec3().normalize_or(Vec3::Y)
     }
+
+    /// Java 26.4.1 ProjectileUtil.getHitResultOnMoveVector. The ray starts
+    /// at the rocket's feet. AABB.clip needs an entry strictly between there
+    /// and the first block, even for a box that encloses the launch point.
+    fn first_hit<W: super::MobWorld + ?Sized>(
+        &self,
+        world: &W,
+        movement: DVec3,
+        mobs: &[super::Mob],
+        players: &[super::Target],
+        group: &OwnerGroup<'_>,
+        boss: &super::dragon::Boxes,
+    ) -> Option<Hit> {
+        let from = self.pos;
+        let end = from + movement;
+        if from == end {
+            return None;
+        }
+        let movement = end - from;
+        let mut block = clip_blocks(world, from, movement, from.y, clip_box).map(|(t, cell, normal)| BlockHit {
+            cell,
+            normal,
+            point: from + movement * t,
+        });
+        let mut to = block.map_or(end, |hit| hit.point);
+        // CollisionGetter.clipIncludingBorder clamps the end before testing entities.
+        if let Some(level) = world.loot_world()
+            && level.border.within(from.x, from.z, 0.0)
+            && !level.border.within(to.x, to.z, 0.0)
+        {
+            let normal = -crate::physics::inside_hit_face(to - from);
+            to = level.border.clamp(to);
+            block = Some(BlockHit { cell: to.floor().as_ivec3(), normal, point: to });
+        }
+        let delta = to - from;
+        let margin = f32::from(self.ticks.saturating_sub(2).min(6)) / 20.0;
+        let grow = DVec3::splat(f64::from(margin));
+        let mut nearest = 1.0;
+        let mut hit = block.map(Hit::Block);
+        let mut consider = |(min, max): (DVec3, DVec3), on| {
+            if let Some((t, _)) = clip_box(from, delta, min - grow, max + grow)
+                && t < nearest
+            {
+                nearest = t;
+                hit = Some(Hit::Entity { pos: from + delta * t, on });
+            }
+        };
+        for m in mobs.iter().filter(|m| m.alive() && !group.contains(Owner::Mob(m.uid))) {
+            consider(m.aabb(), Some(Owner::Mob(m.uid)));
+        }
+        for p in players.iter().filter(|p| p.alive && !p.spectator && !group.contains(Owner::Player(p.id))) {
+            consider(p.aabb(), Some(Owner::Player(p.id)));
+        }
+        for (_, min, max) in group.hittable_carts() {
+            consider((min, max), None);
+        }
+        for &(part, min, max) in &boss.list {
+            let dragon = matches!(part, super::dragon::Hit::Dragon(_)).then_some(super::dragon::DRAGON_OWNER);
+            consider((min, max), dragon);
+        }
+        hit
+    }
 }
 
-/// The first entity box the segment `from..to` passes through. A cart or
-/// boat stops a rocket too, without a living target for the hit event.
-fn first_hit(
-    from: DVec3,
-    to: DVec3,
-    mobs: &[super::Mob],
-    players: &[super::Target],
-    skip: &OwnerGroup<'_>,
-) -> Option<(f64, Option<Owner>)> {
-    let dir = to - from;
-    let grow = DVec3::splat(SHAPE.half_width);
-    let mut best = None;
-    let mut consider = |min: DVec3, max: DVec3, who| {
-        if let Some(t) = crate::physics::ray_aabb(from, dir, min - grow, max + grow)
-            && t <= 1.0
-            && best.is_none_or(|(b, _)| t < b)
-        {
-            best = Some((t, who));
+/// Java 26.4.1 AABB.clip. Test entry faces only, excluding both endpoints.
+/// The tolerance is transverse to the ray's entry axis. Inflating the whole
+/// box instead would move the face and turn a tie with a block into a hit.
+fn clip_box(from: DVec3, delta: DVec3, min: DVec3, max: DVec3) -> Option<(f64, IVec3)> {
+    use crate::physics::JAVA_EPSILON;
+    let mut nearest = 1.0;
+    let mut normal = IVec3::ZERO;
+    for axis in 0..3 {
+        let d = delta[axis];
+        if d.abs() <= JAVA_EPSILON {
+            continue;
         }
-    };
-    for m in mobs.iter().filter(|m| m.alive() && !skip.contains(Owner::Mob(m.uid))) {
-        let (min, max) = m.aabb();
-        consider(min, max, Some(Owner::Mob(m.uid)));
+        let face = if d > 0.0 { min[axis] } else { max[axis] };
+        let t = (face - from[axis]) / d;
+        let within = |i: usize| {
+            let p = from[i] + t * delta[i];
+            min[i] - JAVA_EPSILON < p && p < max[i] + JAVA_EPSILON
+        };
+        if t > 0.0 && t < nearest && within((axis + 1) % 3) && within((axis + 2) % 3) {
+            nearest = t;
+            normal = IVec3::ZERO;
+            normal[axis] = if d > 0.0 { -1 } else { 1 };
+        }
     }
-    for p in players.iter().filter(|p| p.alive && !p.spectator && !skip.contains(Owner::Player(p.id))) {
-        let (min, max) = p.shape.aabb(p.pos);
-        consider(min, max, Some(Owner::Player(p.id)));
-    }
-    for (_, min, max) in skip.hittable_carts() {
-        consider(min, max, None);
-    }
-    best
+    (nearest < 1.0).then_some((nearest, normal))
+}
+
+/// A cart, boat, crystal or wild dragon can be struck without a player or mob ID.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hit {
+    Block(BlockHit),
+    Entity { pos: DVec3, on: Option<Owner> },
 }
 
 impl Entities {
@@ -355,12 +424,15 @@ impl Entities {
             if !r.left_owner {
                 r.left_owner = group.check_left_owner(SHAPE.aabb(r.pos), r.vel, &self.mobs, &ctx.players);
             }
-            let mut burst = false;
+            r.ticks = r.ticks.saturating_add(1);
+            let mut movement = DVec3::ZERO;
             if let Some(holder) = r.attached {
-                // `isAttachedToEntity`: follow the holder and push it along
-                // while it glides.
+                // Trace from the holder along their current, boosted motion.
+                // The displacement used to follow them can include a teleport.
                 if let Some(t) = ctx.players.iter().find(|t| t.id == holder && t.alive) {
+                    movement = t.vel / 20.0;
                     if t.fall_flying {
+                        movement = crate::content::elytra::rocket_boost(movement, t.look);
                         events.push(EntityEvent::RocketBoost { player: holder });
                     }
                     r.vel = t.pos - r.pos;
@@ -371,57 +443,56 @@ impl Entities {
                     let h = if r.horizontal_collision { 1.0 } else { HORIZONTAL_ACCELERATION };
                     r.vel = DVec3::new(r.vel.x * h, r.vel.y + VERTICAL_ACCELERATION, r.vel.z * h);
                 }
-                let movement = r.vel;
-                // v1.0 gap Track 4c: an End crystal or a dragon part stops it
-                // too (`onHitEntity` explodes; its blast reaches only the
-                // living, so a crystal stands).
-                let entity_hit = first_hit(r.pos, r.pos + movement, &self.mobs, &ctx.players, &group)
-                    .map(|(_, who)| who)
-                    .or_else(|| boss.raycast(r.pos, movement, 1.0, true).map(|_| None));
-                let (mut pos, mut vel) = (r.pos, movement);
-                let hit = crate::physics::move_box(world, &mut pos, &mut vel, movement, SHAPE);
-                let block_hit = hit.on_ground || hit.ceiling || hit.horizontal;
-                r.horizontal_collision = hit.horizontal;
-                // v1.0 gap Track 8d: `applyEffectsFromBlocks` along the
-                // move, then `baseTick`'s burn.
-                super::projectile::tick_fire(&mut r.fire, world, r.pos, pos, SHAPE.half_width, SHAPE.height);
-                // A burning rocket's `onHitBlock` lights a candle or
-                // campfire or primes TNT (`onProjectileHit`); v1.0 R2: any
-                // rocket, an impact projectile, breaks a chorus flower or a
-                // decorated pot.
-                let mut block_cell = None;
-                if block_hit {
-                    let toward = if hit.on_ground {
-                        -DVec3::Y * 0.05
-                    } else if hit.ceiling {
-                        DVec3::Y * (SHAPE.height + 0.05)
-                    } else {
-                        movement.with_y(0.0).normalize_or_zero() * (SHAPE.half_width + 0.05)
-                    };
-                    let cell = (pos + toward).floor().as_ivec3();
-                    block_cell = Some(cell);
-                    if r.burning() || world.block(cell).is_some_and(super::projectile::breaks_on_impact) {
-                        events.push(super::projectile::block_hit(
-                            cell,
-                            pos,
-                            r.burning(),
-                            r.shooter.is_some(),
-                            owner,
-                            crate::datapack::game_tags::impact_projectile("firework_rocket", true),
-                        ));
+                movement = r.vel;
+            }
+            // FireworkRocketEntity.tick traces before moving, then applies
+            // the winning hit at the end of the move. A grazing box can
+            // restrict the move without a hit on the ray, and vice versa.
+            let hit = r.first_hit(world, movement, &self.mobs, &ctx.players, &group, boss);
+            if r.attached.is_none() {
+                let mut vel = r.vel;
+                let moved = crate::physics::move_box(world, &mut r.pos, &mut vel, r.vel, SHAPE);
+                r.horizontal_collision = moved.horizontal;
+                super::projectile::tick_fire(&mut r.fire, world, r.previous_pos, r.pos, SHAPE.half_width, SHAPE.height);
+            }
+            let burst = match hit {
+                Some(Hit::Entity { .. }) => true,
+                Some(Hit::Block(_)) => !r.explosions().is_empty(),
+                None => false,
+            };
+            if burst {
+                self.burst_firework(r, world, ctx, boss, events);
+            }
+            if let Some(hit) = hit {
+                // Projectile.onHit posts projectile_land for both kinds,
+                // including a starless rocket that survives a block hit.
+                let source = super::sculk_events::Sculk::projectile_source(r.owner, r.shooter);
+                let (pos, block, on) = match hit {
+                    Hit::Entity { pos, on } => {
+                        self.sculk.post(pos, GameEvent::ProjectileLand, source, None);
+                        (pos, None, on)
                     }
-                }
-                r.pos = pos;
-                // `setDeltaMovement(movement)`: the move doesn't slow it.
-                r.vel = movement;
-                if entity_hit.is_some() || (block_hit && !r.explosions().is_empty()) {
-                    burst = true;
-                    // v1.13 Track 5: `projectile.hit`, for a hit that ends it.
+                    Hit::Block(BlockHit { cell, normal, point }) => {
+                        events.push(EntityEvent::ProjectileBlockHit {
+                            cell,
+                            pos: point,
+                            normal,
+                            arrow: false,
+                            burning: r.burning(),
+                            mob_owned: r.shooter.is_some(),
+                            by: owner,
+                            impact: crate::datapack::game_tags::impact_projectile("firework_rocket", true),
+                        });
+                        let block = world.block(cell);
+                        let center = cell.as_dvec3() + DVec3::splat(0.5);
+                        self.sculk.post(center, GameEvent::ProjectileLand, source, block);
+                        (point, block.map(|b| (cell, b)), None)
+                    }
+                };
+                // The mod event is for hits that end the rocket.
+                if burst {
                     self.sculk.flies("firework_rocket", Default::default());
-                    let cell = block_cell.filter(|_| entity_hit.is_none());
-                    let block = cell.and_then(|c| Some((c, world.block(c)?)));
-                    let source = super::sculk_events::Sculk::projectile_source(r.owner, r.shooter);
-                    self.sculk.tell_hit(r.pos, block, entity_hit.flatten(), source);
+                    self.sculk.tell_hit(pos, block, on, source);
                 }
             }
             if r.life == 0 && !r.identity.silent() {
@@ -435,11 +506,10 @@ impl Entities {
                 b.velocity_spread = DVec3::new(0.05, 0.0, 0.05);
                 self.particles.push(crate::particles::Request::Burst(b));
             }
-            if burst || r.life > r.lifetime {
+            if !burst && r.life > r.lifetime {
                 self.burst_firework(r, world, ctx, boss, events);
-                return false;
             }
-            true
+            !burst && r.life <= r.lifetime
         });
         // Rockets added during the tick (none today) go after the old ones.
         rockets.append(&mut self.fireworks);
@@ -461,7 +531,7 @@ impl Entities {
         let source = r.owner.map_or(crate::world::vibration::EventSource::NONE, |p| {
             crate::world::vibration::EventSource::player(p, false)
         });
-        self.sculk.post(r.pos, crate::world::vibration::GameEvent::Explode, source, None);
+        self.sculk.post(r.pos, GameEvent::Explode, source, None);
         let explosions = r.explosions();
         let stars = explosions.len();
         if stars == 0 {
@@ -489,7 +559,9 @@ impl Entities {
         }
         // Line of sight to the feet or the middle of the body (`getY(0.5 * step)`).
         let sees = |pos: DVec3, height: f64| {
-            (0..2).any(|step| super::clear_line(world, r.pos, pos + DVec3::Y * (height * 0.5 * f64::from(step))))
+            [pos, pos + DVec3::Y * (height * 0.5)]
+                .into_iter()
+                .any(|to| clip_blocks(world, r.pos, to - r.pos, r.pos.y, clip_box).is_none())
         };
         for p in ctx.players.iter().filter(|p| p.alive && !p.spectator && Some(p.id) != r.attached) {
             let d = p.pos.distance(r.pos);
@@ -594,6 +666,319 @@ mod tests {
     use super::*;
     use crate::entity::{Ctx, MobKind, Target, minecart::CartKind, mounts::MOB_VEHICLE};
     use crate::physics::test_util::Grid;
+    use crate::world::block::Block;
+
+    fn shot(from: DVec3, movement: DVec3, stars: bool) -> Rocket {
+        let explosions = if stars { vec![fw::Explosion::default_small_ball()] } else { vec![] };
+        let stack = fw::rocket(fw::Fireworks { flight: 3, explosions }, 1);
+        Rocket::shot(from, &stack, None, movement, movement.length(), 0.0, &mut Rng::new(42))
+    }
+
+    fn landing(e: &Entities) -> (DVec3, Option<Block>) {
+        let mut lands = e.sculk.events.iter().filter(|ev| ev.1 == GameEvent::ProjectileLand);
+        let &(pos, _, _, block) = lands.next().expect("one projectile_land");
+        assert!(lands.next().is_none(), "only the nearest hit posts a landing");
+        (pos, block)
+    }
+
+    #[test]
+    fn a_near_miss_beside_a_boat_depends_on_ticks_since_launch_or_reload() {
+        let world = Grid::flat(0);
+        let ctx = Ctx::overworld(vec![], 1.0);
+        let from = DVec3::new(0.0, 10.25, 0.0);
+        // ProjectileUtil.computeMargin grows by 0.05 a tick from tick three.
+        for (tick, gap, reload, hits) in [
+            (1, 0.02, false, false),
+            (2, 0.02, false, false),
+            (3, 0.02, false, true),
+            (3, 0.06, false, false),
+            (7, 0.28, false, false),
+            (8, 0.28, false, true),
+            (9, 0.31, false, false),
+            (9, 0.02, true, false),
+        ] {
+            let mut e = Entities::new(1);
+            e.fireworks.push(shot(from, DVec3::X * 2.0, false));
+            let tick_rocket = |e: &mut Entities| e.update_fireworks(&world, &ctx, &Default::default(), &mut vec![]);
+            for _ in 1..tick {
+                tick_rocket(&mut e);
+            }
+            if reload {
+                e.fireworks[0] = Rocket::load(&e.fireworks[0].save().unwrap()).unwrap();
+                assert_eq!(e.fireworks[0].life, tick - 1, "the fuse survives the reload");
+            }
+            let at = e.fireworks[0].pos + DVec3::new(1.0, -0.25, 0.6875 + gap);
+            e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, at);
+            tick_rocket(&mut e);
+            assert_eq!(e.fireworks.is_empty(), hits, "tick {tick}, gap {gap}, reload {reload}");
+            if hits {
+                let margin = if tick == 3 { 0.05f32 } else { 0.3 };
+                assert!((landing(&e).0.x - (at.x - 0.6875 - f64::from(margin))).abs() < 1e-10);
+            }
+        }
+    }
+
+    #[test]
+    fn a_rocket_must_enter_an_entity_in_the_open_segment() {
+        let world = Grid::flat(0);
+        let feet = DVec3::new(0.0, 10.0, 0.5);
+        let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, feet, true)], 1.0);
+        // Inside the box, starting flush, and ending flush all lack an entry.
+        for (from, delta) in [(feet + DVec3::Y, DVec3::X), (feet, DVec3::Y), (feet - DVec3::Y, DVec3::Y)] {
+            let mut e = Entities::new(1);
+            e.fireworks.push(shot(from, delta, false));
+            e.update_fireworks(&world, &ctx, &Default::default(), &mut vec![]);
+            assert_eq!(e.fireworks.len(), 1, "from {from} along {delta}");
+        }
+    }
+
+    #[test]
+    fn a_rocket_hits_only_the_nearest_target_even_when_its_body_reaches_tnt() {
+        use crate::mods::tests::{Folder, heard, support::recorder};
+        use crate::world::terrain::Dimension;
+        let folder = Folder::new("rocket-hit");
+        folder.code("recorder", &recorder(serde_json::json!({"events": ["projectile.hit"]}), ""));
+        let mut world = Grid::flat(0);
+        let cell = IVec3::new(2, 10, 0);
+        world.set(cell, Block::TNT);
+        let from = DVec3::new(0.5, 10.25, 0.5);
+        let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, from + DVec3::X, true)], 1.0);
+        let mut e = Entities::new(1);
+        e.mods = folder.start();
+        e.mods.set_players(std::iter::once((PlayerId::HOST, "Ann", Dimension::Overworld)));
+        e.tell_mods(false);
+        let mut rocket = shot(from, DVec3::X * 1.75, false);
+        rocket.fire = 20;
+        e.fireworks.push(rocket);
+        let mut events = vec![];
+        e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+        assert!(e.fireworks.is_empty());
+        assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::ProjectileBlockHit { .. })));
+        assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::PlayerFirework { .. })));
+        let bursts: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                EntityEvent::FireworkBurst { pos, vel, .. } => Some((*pos, *vel)),
+                _ => None,
+            })
+            .collect();
+        let [(pos, vel)] = bursts[..] else { panic!("{events:?}") };
+        assert_eq!(pos.x, 2.0 - SHAPE.half_width - crate::physics::EPS);
+        assert_eq!(vel, rocket.vel, "the move preserves the launch velocity");
+        let (contact, block) = landing(&e);
+        assert!((contact.x - ctx.players[0].aabb().0.x).abs() < 1e-9);
+        assert_eq!(block, None);
+        e.mods.deliver(None);
+        let hits = heard(&e.mods, "recorder");
+        let [hit] = hits.as_slice() else { panic!("{hits:?}") };
+        assert_eq!(hit["entity"], e.mods.player_json(PlayerId::HOST));
+        assert_eq!(hit["pos"], serde_json::json!(contact.to_array()));
+        assert!(hit["block"].is_null() && hit["block_pos"].is_null());
+
+        // Remove the nearer player. Only the starred rocket ends at the
+        // TNT, so only that block hit reaches the mod.
+        let ctx = Ctx::overworld(vec![], 1.0);
+        for stars in [false, true] {
+            e.fireworks.clear();
+            e.fireworks.push(shot(from, DVec3::X * 1.75, stars));
+            e.update_fireworks(&world, &ctx, &Default::default(), &mut vec![]);
+            e.mods.deliver(None);
+            let hits = heard(&e.mods, "recorder");
+            assert_eq!(hits.len(), 1 + usize::from(stars));
+            if stars {
+                assert_eq!(hits[1]["block_pos"], serde_json::json!(cell.to_array()));
+                assert_eq!(hits[1]["pos"], serde_json::json!([2.0, 10.25, 0.5]));
+                assert!(hits[1]["entity"].is_null());
+            }
+        }
+    }
+
+    #[test]
+    fn rockets_clip_to_the_slab_and_only_stars_burst_on_a_block() {
+        let mut world = Grid::flat(0);
+        let cell = IVec3::new(2, 10, 0);
+        world.set(cell - IVec3::X, Block::WATER);
+        world.set(cell, Block::STONE_SLAB);
+        let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 10.0, 0.5), true)], 1.0);
+        for (y, stars, blocked) in [(10.25, false, true), (10.25, true, true), (10.75, false, false)] {
+            let mut e = Entities::new(1);
+            let from = DVec3::new(0.5, y, 0.5);
+            e.fireworks.push(shot(from, DVec3::X * 3.0, stars));
+            let mut events = vec![];
+            e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+            assert_eq!(e.fireworks.is_empty(), stars || !blocked);
+            let blocks: Vec<_> = events
+                .iter()
+                .filter_map(|ev| match ev {
+                    EntityEvent::ProjectileBlockHit { cell, pos, normal, .. } => Some((*cell, *pos, *normal)),
+                    _ => None,
+                })
+                .collect();
+            if blocked {
+                assert_eq!(blocks, [(cell, DVec3::new(2.0, y, 0.5), IVec3::NEG_X)]);
+            } else {
+                assert!(blocks.is_empty());
+            }
+            assert_eq!(landing(&e).1, blocked.then_some(Block::STONE_SLAB));
+        }
+    }
+
+    #[test]
+    fn a_solid_wall_hides_both_the_target_and_the_blast() {
+        let mut world = Grid::flat(0);
+        let cell = IVec3::new(2, 10, 0);
+        world.set(cell, Block::STONE);
+        let from = DVec3::new(0.5, 10.25, 0.5);
+        let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 10.0, 0.5), true)], 1.0);
+        let mut e = Entities::new(1);
+        e.fireworks.push(shot(from, DVec3::X * 1.75, true));
+        let mut events = vec![];
+        e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+        assert_eq!(landing(&e), (cell.as_dvec3() + DVec3::splat(0.5), Some(Block::STONE)));
+        assert!(events.iter().any(|ev| matches!(ev, EntityEvent::FireworkBurst { .. })));
+        assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::PlayerFirework { .. })));
+    }
+
+    #[test]
+    fn the_block_wins_a_tie_and_an_inside_block_hit_uses_the_probe() {
+        let mut world = Grid::flat(0);
+        let cell = IVec3::new(2, 10, 0);
+        world.set(cell, Block::STONE);
+        let feet = DVec3::new(2.5, 10.0, 0.5);
+        let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, feet, true)], 1.0);
+        // AABB.clip excludes the endpoint at the player's feet. Starting
+        // inside the block, VoxelShape.clip uses 0.001 of the move.
+        for (start_y, contact_y) in [(8.0, 10.0), (10.25, 10.253)] {
+            let mut e = Entities::new(1);
+            let mut r = shot(feet.with_y(start_y), DVec3::Y * 3.0, false);
+            r.fire = 20;
+            e.fireworks.push(r);
+            let mut events = vec![];
+            e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+            assert_eq!(e.fireworks.len(), 1);
+            let EntityEvent::ProjectileBlockHit { cell: at, pos, normal, burning, .. } = events[0] else {
+                panic!("{events:?}")
+            };
+            assert_eq!((at, normal, burning), (cell, IVec3::NEG_Y, true));
+            assert!((pos.y - contact_y).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn diagonal_rockets_use_the_cell_order_and_face_tolerance_at_a_floor_corner() {
+        // Java 26.4.1 BlockGetter.traverseBlocks with Shapes.block().clip.
+        // The exact tie visits the lower cell first. Just above that line
+        // the west face still counts within AABB.clip's transverse epsilon.
+        let world = Grid::flat(10);
+        let vehicles = ProjectileVehicles::default();
+        let group = vehicles.group(None, &[]);
+        for (dy, x, face) in [(0.0, 2, IVec3::Y), (1e-8, 3, IVec3::NEG_X), (1e-6, 3, IVec3::Y)] {
+            let from = DVec3::new(2.5, 10.5 + dy, 0.5);
+            let movement = DVec3::new(1.0, -1.0, 0.0);
+            let r = shot(from, movement, false);
+            let hit = r.first_hit(&world, movement, &[], &[], &group, &Default::default());
+            let Some(Hit::Block(block)) = hit else { panic!("{hit:?}") };
+            assert_eq!((block.cell, block.normal), (IVec3::new(x, 9, 0), face), "dy = {dy}");
+        }
+    }
+
+    #[test]
+    fn movement_collision_alone_does_not_trigger_a_block_hit() {
+        let mut world = Grid::flat(0);
+        world.set(IVec3::new(2, 10, 0), Block::STONE);
+        let mut e = Entities::new(1);
+        let ctx = Ctx::overworld(vec![], 1.0);
+        let from = DVec3::new(0.5, 10.25, 0.5);
+        let mut r = shot(from, DVec3::X * 1.45, true);
+        r.lifetime = 1; // The fuse will also expire on the impact tick.
+        e.fireworks.push(r);
+        let mut events = vec![];
+        e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+        assert_eq!(e.fireworks.len(), 1, "the ray only reaches x=1.95");
+        assert!(e.fireworks[0].horizontal_collision);
+        assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::ProjectileBlockHit { .. })));
+        e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+        assert!(e.fireworks.is_empty(), "the ray crosses the face on the next tick");
+        assert_eq!(events.iter().filter(|ev| matches!(ev, EntityEvent::ProjectileBlockHit { .. })).count(), 1);
+        assert_eq!(events.iter().filter(|ev| matches!(ev, EntityEvent::FireworkBurst { .. })).count(), 1);
+    }
+
+    #[test]
+    fn the_level_border_clips_the_ray_before_an_outside_target() {
+        use crate::world::{World, terrain::Generator};
+        let mut world = World::new_headless(std::sync::Arc::new(Generator::new(7)), Default::default(), 2);
+        world.load_test_column(glam::IVec2::ZERO, 0);
+        world.border.set_size(4.0);
+        let from = DVec3::new(0.5, 10.25, 0.5);
+        let r = shot(from, DVec3::X * 4.0, false);
+        let outside = Target::new(PlayerId::HOST, from + DVec3::X * 3.0, true);
+        let vehicles = ProjectileVehicles::default();
+        let group = vehicles.group(None, &[outside]);
+        let hit = r.first_hit(&world, r.vel, &[], &[outside], &group, &Default::default());
+        let Some(Hit::Block(block)) = hit else { panic!("{hit:?}") };
+        assert_eq!(block.normal, IVec3::X);
+        assert_eq!(block.point, world.border.clamp(from + r.vel));
+    }
+
+    #[test]
+    fn an_attached_rocket_traces_the_boost_from_its_holder_without_moving_twice() {
+        let world = Grid::flat(0);
+        let feet = DVec3::new(0.5, 10.25, 0.5);
+        let holder = Target { fall_flying: true, look: DVec3::X, ..Target::new(PlayerId::HOST, feet, true) };
+        // At rest the boost gives 0.85 blocks of motion, regardless of
+        // where the player was last tick.
+        for (last, distance, hits) in [(feet, 1.0, true), (feet - DVec3::X * 10.0, 2.0, false)] {
+            let mut e = Entities::new(1);
+            let other = Target::new(PlayerId(1), feet + DVec3::X * distance, true);
+            let ctx = Ctx::overworld(vec![holder, other], 1.0);
+            e.boost_firework(&Stack::new(fw::FIREWORK_ROCKET, 1), holder.id, last);
+            let mut events = vec![];
+            e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+            assert!(events.contains(&EntityEvent::RocketBoost { player: holder.id }));
+            assert_eq!(e.fireworks.is_empty(), hits);
+            if hits {
+                assert!(events.iter().any(|ev| matches!(ev, EntityEvent::FireworkBurst { pos, .. } if *pos == feet)));
+                assert!((landing(&e).0.x - other.aabb().0.x).abs() < 1e-9);
+            } else {
+                assert_eq!(e.fireworks[0].pos, feet);
+            }
+        }
+    }
+
+    #[test]
+    fn crystals_and_dragon_parts_compete_with_the_other_expanded_boxes() {
+        use crate::entity::dragon::{self, Part};
+        let mut e = Entities::new(2);
+        let mut world = Grid::flat(0);
+        let from = DVec3::new(0.0, 10.25, 0.5);
+        let mut rocket = shot(from, DVec3::X * 6.0, false);
+        rocket.ticks = 8;
+        let feet = from.with_y(10.0);
+        let player = Target::new(PlayerId::HOST, feet + DVec3::X * 4.5, true);
+        e.spawn(MobKind::Cow, feet + DVec3::X * 4.5);
+        e.ensure_mob_ids();
+        e.spawn_cart(CartKind::Rideable, feet + DVec3::X * 4.5);
+        let vehicles = ProjectileVehicles::new(&e.mobs, &e.minecarts, false);
+        let group = vehicles.group(None, &[player]);
+        let mut boss = dragon::Boxes::default();
+        // The first box encloses the origin. The next two are slightly
+        // off the centre line and only in range with the late-flight margin.
+        let mut add = |part, min| boss.list.push((part, min, min + DVec3::ONE));
+        add(dragon::Hit::Dragon(Part::Body), from - DVec3::splat(0.5));
+        add(dragon::Hit::Dragon(Part::Head), DVec3::new(3.5, 10.0, 0.75));
+        add(dragon::Hit::Crystal(4), DVec3::new(3.0, 10.0, 0.75));
+        let hit = |world: &Grid, boss: &dragon::Boxes| {
+            rocket.first_hit(world, rocket.vel, &e.mobs, &[player], &group, boss).unwrap()
+        };
+        let Hit::Entity { pos, on: None } = hit(&world, &boss) else { panic!("expected crystal") };
+        assert!((pos.x - 2.7).abs() < 1e-6);
+        boss.list.pop();
+        let Hit::Entity { pos, on } = hit(&world, &boss) else { panic!("expected dragon") };
+        assert_eq!(on, Some(dragon::DRAGON_OWNER));
+        assert!((pos.x - 3.2).abs() < 1e-6);
+        world.set(IVec3::new(2, 10, 0), Block::STONE);
+        assert!(matches!(hit(&world, &boss), Hit::Block(_)));
+    }
 
     fn boarded_ghast() -> (Entities, u32, Ctx) {
         use crate::{color::DyeColor, content::harness::harness};
@@ -615,6 +1000,7 @@ mod tests {
     #[test]
     fn clearance_includes_riders_and_mounts_that_cannot_be_hit() {
         let (mut e, _, mut ctx) = boarded_ghast();
+        let world = Grid::flat(0);
         // While these links still exist, Projectile.isOutsideOwnerCollisionRange
         // checks every box. Only canHitEntity asks whether it is pickable and alive.
         e.mobs[0].health = 0.0;
@@ -629,7 +1015,8 @@ mod tests {
             ctx.players[1].targetable = false;
             let mut group = vehicles.group(Some(Owner::Player(PlayerId::HOST)), &ctx.players);
             let hit = |at: DVec3, group: &OwnerGroup<'_>| {
-                first_hit(at - DVec3::X * 2.5, at + DVec3::X * 2.5, &e.mobs, &ctx.players, group)
+                let r = shot(at - DVec3::X * 2.5, DVec3::X * 5.0, false);
+                r.first_hit(&world, r.vel, &e.mobs, &ctx.players, group, &Default::default())
             };
             // At each of these points only that member intersects the expanded box.
             for at in [mount, side, rear] {
@@ -639,7 +1026,7 @@ mod tests {
             assert!(group.check_left_owner(SHAPE.aabb(rear + DVec3::Y * 4.0), DVec3::ZERO, &e.mobs, &ctx.players));
             assert!(hit(mount, &group).is_none());
             assert!(hit(side, &group).is_none());
-            assert!(matches!(hit(rear, &group), Some((_, Some(Owner::Player(PlayerId(2)))))));
+            assert!(matches!(hit(rear, &group), Some(Hit::Entity { on: Some(Owner::Player(PlayerId(2))), .. })));
         }
     }
 
