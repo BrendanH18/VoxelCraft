@@ -997,6 +997,22 @@ pub fn ray_aabb(origin: DVec3, dir: DVec3, min: DVec3, max: DVec3) -> Option<f64
     ray_aabb_face(origin, dir, min, max).map(|(t, _)| t)
 }
 
+/// `VoxelShape.clip` reports the face opposite the dominant look
+/// direction for an inside hit. Ties go to Y, then Z, then X.
+pub(crate) fn inside_hit_face(dir: DVec3) -> IVec3 {
+    let a = dir.abs();
+    let axis = if a.x > a.y && a.x > a.z {
+        0
+    } else if a.y >= a.z {
+        1
+    } else {
+        2
+    };
+    let mut face = IVec3::ZERO;
+    face[axis] = if dir[axis] > 0.0 { -1 } else { 1 };
+    face
+}
+
 /// Like [`ray_aabb`], plus the outward normal of the face the ray enters
 /// through (zero if it starts inside).
 pub fn ray_aabb_face(origin: DVec3, dir: DVec3, min: DVec3, max: DVec3) -> Option<(f64, IVec3)> {

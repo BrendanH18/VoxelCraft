@@ -399,6 +399,27 @@ fn targeting_feeding_and_melee_agree_at_the_block_outline() {
 }
 
 #[test]
+fn an_entity_enclosing_the_eye_is_nearer_than_an_inside_block_hit() {
+    use voxelcraft::entity::MobKind;
+    use voxelcraft::session::combat::{Outcome, Target};
+
+    let (mut w, mut s, mut e) = scene(Some(Item::WHEAT));
+    let eye = s.player.eye();
+    w.set_block(eye.floor().as_ivec3(), Block::COBWEB);
+    e.spawn(MobKind::Cow, eye - DVec3::Y * 0.6);
+    let hit = s.block_hit_with(&w, 0).unwrap();
+    assert_eq!(hit.normal, IVec3::NEG_X);
+    assert!((hit.point.distance(eye) - 0.001 * s.mode.block_reach()).abs() < 1e-9);
+    assert_eq!(s.mob_target_with(&w, &e, 0), Some(0));
+    assert!(s.targets_mob_or_end_fight(&w, &e, 0));
+    assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+    assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Hit { target: Target::Mob(0), .. })));
+
+    e.mobs[0].pos.x += 1.5;
+    assert_eq!(s.mob_target_with(&w, &e, 0), None, "a mob beyond the web remains blocked");
+}
+
+#[test]
 fn cli_milks_a_cow_between_the_cell_centre_and_a_far_side_door() {
     use voxelcraft::entity::MobKind;
     use voxelcraft::world::block::Facing;

@@ -3470,11 +3470,29 @@ impl World {
                 && hits(b)
                 && cell.y >= self.min_y()
             {
-                let mut intersection = if full_outline.is_some_and(|held| b.base() == held) {
-                    crate::physics::ray_aabb_face(origin, dir, cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE)
-                } else {
-                    crate::physics::ray_shape(self, cell, origin, dir)
+                let clip = |from| {
+                    if full_outline.is_some_and(|held| b.base() == held) {
+                        crate::physics::ray_aabb_face(from, dir, cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE)
+                    } else {
+                        crate::physics::ray_shape(self, cell, from, dir)
+                    }
                 };
+                let mut intersection = clip(origin);
+                // VoxelShape.clip tests a point 0.001 along the segment.
+                // An entity enclosing the eye wins over this inside hit.
+                // A ray leaving the shape before the probe can hit a later
+                // part of the same outline, or pass through to the next cell.
+                let probe = max_dist * 0.001;
+                if !sources
+                    && let Some((hit, _)) = intersection
+                    && hit <= probe
+                {
+                    match clip(origin + dir * probe) {
+                        Some((0.0, _)) => intersection = Some((probe, crate::physics::inside_hit_face(dir))),
+                        later if hit == 0.0 => intersection = later.map(|(t, face)| (probe + t, face)),
+                        _ => {}
+                    }
+                }
                 if sources && b.is_waterlogged() {
                     let full = self.get_block(cell + IVec3::Y).is_some_and(Block::holds_water);
                     let top = if full { 1.0 } else { 1.0 - Block::WATER.fluid_drop() as f64 / 16.0 };

@@ -219,18 +219,8 @@ impl PlayerSession {
         let mut ctx = self.place_context(target, clicked, held.item, at);
         if held.item == Item::SCAFFOLDING {
             let inside = self.player.eye().floor().as_ivec3() == hit;
-            // A ray beginning inside returns the face opposite its dominant look
-            // axis (`Direction.getApproximateNearest`: ties go to Y, then Z).
             if ctx.face == IVec3::ZERO {
-                let look = self.player.forward();
-                let axis = if look.x.abs() > look.y.abs() && look.x.abs() > look.z.abs() {
-                    0
-                } else if look.y.abs() >= look.z.abs() {
-                    1
-                } else {
-                    2
-                };
-                ctx.face[axis] = if look[axis] > 0.0 { -1 } else { 1 };
+                ctx.face = crate::physics::inside_hit_face(self.player.forward().as_dvec3());
             }
             ctx.at = crate::world::scaffolding::placement_target(
                 |p| world.support_block(p),
