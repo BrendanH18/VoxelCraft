@@ -512,6 +512,11 @@ fields unless the table says otherwise. A field is always there, except in
   spear or a riptide trident. It comes for things that have no health too, such as
   a minecart or an item frame. `entity` is `null` when that has no UUID. The other
   mobs a sweep hits only have `entity.hurt`.
+- A spear charge asks about the dragon once per contact even when it
+  intersects several parts. Cancelling `before.player.attack` or
+  `before.entity.hurt` lets a charge try again on the next tick.
+  A hit made with a spear reports `minecraft:spear`. If the weapon
+  breaks, later empty-hand hits in that attack report `minecraft:player_attack`.
 
 ### Projectiles and explosions
 

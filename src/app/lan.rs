@@ -27,7 +27,7 @@ use voxelcraft::entity::{MobKind, motion};
 use voxelcraft::interned;
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
 use voxelcraft::session::stats::Custom;
-use voxelcraft::simulation::damage::{Cause, DamageTag, DamageType};
+use voxelcraft::simulation::damage::{Cause, DamageTag};
 
 #[cfg(test)]
 mod appearance_tests;
@@ -4929,7 +4929,7 @@ impl Game {
             // target broke this spear, the empty hand uses player_attack.
             let cause =
                 if self.player(attacker)?.inventory.get(slot).is_some_and(|s| voxelcraft::weapons::is_spear(s.item)) {
-                    Cause::new(DamageType::Spear, "was speared by a player")
+                    Cause::PLAYER_SPEAR
                 } else {
                     Cause::PLAYER_ATTACK
                 };
