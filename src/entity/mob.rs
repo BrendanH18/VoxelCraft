@@ -2355,32 +2355,31 @@ impl Mob {
         self.take_damage(amount, knockback.is_some(), bypass_wolf_armor, rng)
     }
 
-    /// Explosion damage, which carries no hit knockback (`#no_knockback`),
-    /// then `Entity.pushFromExplosion` adds `push` (blocks per tick) to the
-    /// motion. Returns `true` if this killed the mob.
-    pub fn blast(&mut self, amount: f32, push: DVec3, rng: &mut Rng) -> bool {
-        // `Warden.ignoreExplosion` while digging or emerging, and
-        // `WitherBoss.hurtServer` refusing everything while it charges.
-        if !self.alive()
-            || self.exhibit
-            || self.flags.has(super::flags::Flag::Invulnerable)
-            || self.warden.as_ref().is_some_and(|s| s.digging_or_emerging())
+    /// These mobs refuse the damage but still take the explosion's push.
+    pub(super) fn immune_to_blast_damage(&self) -> bool {
+        self.flags.has(super::flags::Flag::Invulnerable)
             || self.wither.as_ref().is_some_and(|s| s.invul > 0)
+            || self.sulfur_shrugs_off(crate::simulation::damage::DamageType::Explosion)
+    }
+
+    /// Explosion damage carries no hit knockback (`#no_knockback`).
+    /// `ServerExplosion.hurtEntities` then applies resistance to the blast's
+    /// own `push` (blocks per tick), even when the damage was refused.
+    pub fn blast(&mut self, amount: f32, push: DVec3, rng: &mut Rng) -> bool {
+        if self.ignores_explosion() {
+            return false;
+        }
+        let killed = if self.immune_to_blast_damage()
+            || self.gate.is_some() && !self.refuses_hit_itself(amount) && self.turns_hit_away(amount, true)
         {
-            return false;
+            false
+        } else {
+            self.hit_cause = Some(Cause::TNT);
+            self.take_damage(amount, true, false, rng)
+        };
+        if let Some(resistance) = self.explosion_push_resistance() {
+            self.vel += push * (1.0 - resistance) * crate::knockback::TICK_RATE;
         }
-        if self.sulfur_shrugs_off(crate::simulation::damage::DamageType::Explosion) {
-            self.vel += push * crate::knockback::TICK_RATE;
-            return false;
-        }
-        // v1.13 Track 5: a mod refuses the hurt, not the push.
-        if self.gate.is_some() && !self.refuses_hit_itself(amount) && self.turns_hit_away(amount, true) {
-            self.vel += push * crate::knockback::TICK_RATE;
-            return false;
-        }
-        self.hit_cause = Some(Cause::TNT);
-        let killed = self.take_damage(amount, true, false, rng);
-        self.vel += push * crate::knockback::TICK_RATE;
         killed
     }
 

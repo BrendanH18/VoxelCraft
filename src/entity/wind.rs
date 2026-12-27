@@ -92,13 +92,12 @@ impl Entities {
     pub fn wind_blast<W: BlockSource + ?Sized>(&mut self, world: &W, burst: &WindBurst) {
         let reach = f64::from(burst.radius) * 2.0;
         for m in &mut self.mobs {
-            if !m.alive() || m.pos.distance(burst.center) > reach {
+            if m.ignores_explosion() || m.pos.distance(burst.center) > reach {
                 continue;
             }
-            let eye = m.look_eye().y;
-            if let Some(push) = burst.push(world, m.pos, eye, m.aabb(), 0.0) {
+            let Some(resistance) = m.explosion_push_resistance() else { continue };
+            if let Some(push) = burst.push(world, m.pos, m.look_eye().y, m.aabb(), resistance) {
                 m.vel += push;
-                m.on_ground = false;
             }
         }
         // v1.0 gap Track 4c: the dragons too (their parts' pushes are lost
@@ -214,7 +213,7 @@ pub fn player_push<W: BlockSource + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::{Mob, MobKind};
+    use crate::entity::{Mob, MobKind, attributes, equipment::Slot, flags::Flag, nether, warden};
     use crate::physics::test_util::Grid;
     use crate::world::redstone_blocks as r;
 
@@ -237,6 +236,135 @@ mod tests {
         let b = WindBurst::breeze(DVec3::ZERO);
         assert_eq!((b.radius, b.knockback, b.resets_fall), (3.0, 1.0, false));
         assert_eq!(WindBurst::charge(DVec3::ZERO, None).knockback, 1.22);
+    }
+
+    #[test]
+    fn charges_and_damaging_blasts_use_the_same_mob_attribute_after_reload() {
+        let world = Grid::flat(0);
+        let center = DVec3::Y;
+        let mut m = Mob::new(MobKind::Nautilus, center + DVec3::X, 0.0);
+        let mut armor = crate::inventory::Stack::new(crate::equipment::NETHERITE_NAUTILUS_ARMOR, 1);
+        armor.enchants = armor.enchants.with(crate::enchant::Enchantment::BlastProtection, 2);
+        m.set_worn(Slot::Body, Some(armor));
+        let held = crate::agent::item_argument::parse(
+            r#"stick[attribute_modifiers=[{type:"explosion_knockback_resistance",amount:0.125,operation:"add_value",id:"test:shield",slot:"mainhand"}]]"#,
+        )
+        .unwrap();
+        m.set_worn(Slot::MainHand, Some(held));
+        let d = attributes::by_id("explosion_knockback_resistance").unwrap();
+        let changes = m.attributes.get_or_insert_with(Default::default);
+        changes.set_base(d, 0.125);
+        assert!(changes.add_modifier(
+            d,
+            attributes::Modifier {
+                id: "test:boost".into(),
+                amount: 0.25,
+                operation: attributes::Operation::AddMultipliedBase,
+            }
+        ));
+        // Base, Blast Protection and the stick add before the multiplier.
+        // Neither the nautilus's 0.3 nor netherite's 0.1 resists a blast.
+        let resistance = (0.125 + f64::from(0.3_f32) + 0.125) * 1.25;
+        m.sync_gear();
+        assert_eq!(m.attribute_value(d.id), resistance);
+        let mut e = Entities::new(3);
+        e.mobs.push(nether::load_mob(&nether::save_mob(&m)).unwrap());
+        e.mobs[0].sync_gear();
+        assert_eq!(e.mobs[0].attribute_value(d.id), resistance);
+        let dir = (e.mobs[0].look_eye() - center).normalize();
+        let expected = |power: f64| dir * power * (1.0 - resistance) * crate::knockback::TICK_RATE;
+        let health = e.mobs[0].health;
+        for burst in [WindBurst::charge(center, None), WindBurst::breeze(center)] {
+            let old = e.mobs[0].vel;
+            e.wind_blast(&world, &burst);
+            let power = (1.0 - 1.0 / f64::from(2.0 * burst.radius)) * f64::from(burst.knockback);
+            assert!((e.mobs[0].vel - old - expected(power)).length() < 1e-9);
+            assert_eq!(e.mobs[0].health, health);
+        }
+        let old = e.mobs[0].vel;
+        e.explode(&world, center, 1.0);
+        assert!((e.mobs[0].vel - old - expected(0.5)).length() < 1e-9);
+        assert!(e.mobs[0].health < health);
+        // A second blast during the damage cooldown still adds its impulse.
+        let (old, health) = (e.mobs[0].vel, e.mobs[0].health);
+        e.wither_blast_mobs(&world, center, 1.0, true, &mut Vec::new());
+        assert!((e.mobs[0].vel - old - expected(0.5)).length() < 1e-9);
+        assert_eq!(e.mobs[0].health, health);
+    }
+
+    #[test]
+    fn wolf_body_armor_modifiers_apply_until_the_armor_is_removed() {
+        use crate::entity::wolf_armor::Use;
+        use crate::inventory::Stack;
+        use crate::item::Item;
+
+        let world = Grid::flat(0);
+        let center = DVec3::Y;
+        let mut e = Entities::new(4);
+        let mut wolf = Mob::new(MobKind::Wolf, center + DVec3::X * 3.0, 0.0);
+        wolf.animal.as_mut().unwrap().owner = Some(PlayerId::HOST);
+        e.mobs.push(wolf);
+        let armor = crate::agent::item_argument::parse(
+            r#"wolf_armor[attribute_modifiers=[{type:"explosion_knockback_resistance",amount:0.5,operation:"add_value",id:"test:coat",slot:"body"}]]"#,
+        )
+        .unwrap();
+        for (item, action, impulse) in [(armor, Use::Equip, 0.25), (Stack::new(Item::SHEARS, 1), Use::Remove, 0.5)] {
+            assert_eq!(e.use_wolf_armor(0, Some(item), PlayerId::HOST, false), Some(action));
+            e.mobs[0].sync_gear();
+            let before = e.mobs[0].vel;
+            e.wind_blast(&world, &WindBurst::breeze(center));
+            let change = (e.mobs[0].vel - before).length();
+            assert!((change - impulse * crate::knockback::TICK_RATE).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn explosions_check_damage_and_push_exemptions_separately() {
+        let world = Grid::flat(0);
+        let center = DVec3::Y;
+        let pos = center + DVec3::X;
+        let check = |mut m: Mob, hurt: bool, pushed: bool| {
+            let mut e = Entities::new(4);
+            let old = DVec3::new(1.0, 0.0, -2.0);
+            let health = m.health;
+            m.vel = old;
+            m.on_ground = true;
+            e.mobs.push(m);
+            e.wind_blast(&world, &WindBurst::breeze(center));
+            let after_wind = e.mobs[0].vel;
+            assert_eq!(after_wind != old, pushed);
+            assert!(e.mobs[0].on_ground);
+            assert_eq!(e.mobs[0].health, health);
+            let by = crate::entity::trident::Owner::Player(PlayerId::HOST);
+            e.explode_by(&world, center, 1.0, (true, true), Some(by));
+            let m = &e.mobs[0];
+            let impulse = if pushed { 0.5 * crate::knockback::TICK_RATE } else { 0.0 };
+            assert!(((m.vel - after_wind).length() - impulse).abs() < 1e-9, "{:?}", m.kind);
+            assert_eq!(m.health < health, hurt, "{:?}", m.kind);
+            assert_eq!(m.player_hit_left > 0.0, hurt, "{:?}", m.kind);
+        };
+        // Full resistance and passengers still take damage.
+        let mut resistant = Mob::new(MobKind::Cow, pos, 0.0);
+        let d = attributes::by_id("explosion_knockback_resistance").unwrap();
+        resistant.attributes.get_or_insert_with(Default::default).set_base(d, 1.0);
+        check(resistant, true, false);
+        let mut passenger = Mob::new(MobKind::Cow, pos, 0.0);
+        passenger.riding = Some(1);
+        check(passenger, true, false);
+        // Invulnerability and a charging Wither refuse only the damage.
+        let mut invulnerable = Mob::new(MobKind::Cow, pos, 0.0);
+        invulnerable.flags.set(Flag::Invulnerable, true);
+        check(invulnerable, false, true);
+        let mut wither = Mob::new(MobKind::Wither, pos, 0.0);
+        wither.wither.as_mut().unwrap().invul = 1;
+        check(wither, false, true);
+        // A standing warden's ordinary knockback resistance is irrelevant.
+        check(Mob::new(MobKind::Warden, pos, 0.0), true, true);
+        for pose in [warden::DIGGING, warden::EMERGING] {
+            let mut m = Mob::new(MobKind::Warden, pos, 0.0);
+            m.warden.as_mut().unwrap().pose = pose;
+            check(m, false, false);
+        }
     }
 
     #[test]

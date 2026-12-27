@@ -974,7 +974,7 @@ impl Entities {
             if flat.length() >= PUSH_DISTANCE || feet > m.pos.y + shape.height || top <= m.pos.y {
                 continue;
             }
-            let knockback = (1.0 - p.knockback_resistance).max(0.0);
+            let knockback = (1.0 - m.knockback_resistance()).max(0.0);
             let dir = crate::knockback::java_normalize(flat) * knockback;
             let scale = if t.passenger { VEHICLE_PUSH_SCALE } else { PLAYER_PUSH_SCALE };
             let speed = speeds.iter().find(|(id, _)| *id == t.id).map_or(0.0, |(_, v)| v.length());

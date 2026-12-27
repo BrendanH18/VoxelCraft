@@ -233,14 +233,10 @@ impl Entities {
         use crate::weapons::mace;
         let reach = f64::from(mace::WIND_BURST_RADIUS) * 2.0;
         for m in &mut self.mobs {
-            if !m.alive()
-                || m.pos.distance_squared(center) > reach * reach
-                || m.riding.is_some()
-                || m.warden.as_ref().is_some_and(|w| w.digging_or_emerging())
-            {
+            if m.ignores_explosion() || m.pos.distance_squared(center) > reach * reach {
                 continue;
             }
-            let resistance = m.explosion_knockback_resistance();
+            let Some(resistance) = m.explosion_push_resistance() else { continue };
             let (min, max) = m.aabb();
             if let Some(push) =
                 mace::wind_burst_push(center, m.pos, m.look_eye(), exposure(min, max), multiplier, resistance)

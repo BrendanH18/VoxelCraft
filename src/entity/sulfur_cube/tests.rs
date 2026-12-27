@@ -317,6 +317,81 @@ fn a_players_hit_sends_a_cube_with_a_block_flying_along_the_aim() {
 }
 
 #[test]
+fn hits_smashes_and_player_contact_use_the_signed_resistance_with_gear_and_commands() {
+    let mut e = Entities::new(3);
+    let pos = DVec3::new(1.0, 1.0, 0.0);
+    let i = cube(&mut e, pos);
+    assert!(e.sulfur_swallow(i, Stack::new(Block::DIRT, 1)));
+    let feet = pos - DVec3::X;
+    let eye = feet + DVec3::Y * (e.mobs[i].shape().height * 0.5);
+    let hit = |m: &mut Mob| m.sulfur_knockback(eye, DVec3::X, feet, 1.0, -1.0, 0.0);
+    hit(&mut e.mobs[i]);
+    let ordinary = e.mobs[i].vel;
+    assert!(ordinary.x > 0.0 && ordinary.y > 0.0);
+
+    let d = crate::entity::attributes::by_id("knockback_resistance").unwrap();
+    let m = &mut e.mobs[i];
+    m.attributes.get_or_insert_with(Default::default).set_base(d, 0.5);
+    let helmet = crate::agent::item_argument::parse(
+        r#"netherite_helmet[attribute_modifiers=[{type:"knockback_resistance",amount:0.25,operation:"add_value",id:"test:hat",slot:"head"}]]"#,
+    )
+    .unwrap();
+    m.set_worn(Slot::Head, Some(helmet));
+    m.sync_gear();
+    // Dirt adds -1. The helmet's own modifier replaces netherite's 0.1.
+    assert_eq!(m.attribute_value(d.id), -0.25);
+    m.vel = DVec3::ZERO;
+    hit(m);
+    assert!((m.vel - ordinary * (1.25 / 2.0)).length() < 1e-6);
+
+    m.vel = DVec3::ZERO;
+    e.smash_knockback_at(feet, None, PlayerId::HOST, false);
+    let power = f64::from(0.7_f32);
+    let smash = DVec3::new(2.5 * power * 1.25, power, 0.0);
+    assert!((e.mobs[i].vel * TICK - smash).length() < 1e-9);
+    let player = Target::new(PlayerId::HOST, feet, true);
+    let walk = |e: &mut Entities| {
+        e.sulfur_player_push(i, &ctx(vec![player]), &[(PlayerId::HOST, DVec3::X)], &mut Vec::new());
+    };
+    e.mobs[i].vel = DVec3::ZERO;
+    walk(&mut e);
+    let touch = DVec3::new(1.0, f64::from(0.3_f32), 0.0) * 1.25 * 0.5;
+    assert!((e.mobs[i].vel * TICK - touch).length() < 1e-9);
+
+    // Iron adds +0.5 instead. A resisted push preserves existing motion.
+    assert!(e.sulfur_swallow(i, Stack::new(Block::IRON_BLOCK, 1)));
+    assert_eq!(e.mobs[i].attribute_value(d.id), 1.0);
+    let old = DVec3::new(3.7, 0.8, -1.0);
+    e.mobs[i].vel = old;
+    hit(&mut e.mobs[i]);
+    walk(&mut e);
+    assert_eq!(e.mobs[i].vel, old);
+}
+
+#[test]
+fn a_blast_applies_the_block_modifier_once_and_still_primes_an_explosive_cube() {
+    let world = Grid::flat(0);
+    let center = DVec3::Y;
+    let d = crate::entity::attributes::by_id("explosion_knockback_resistance").unwrap();
+    // The fuse is independent of both the damage and the push.
+    let cases = [(Block::IRON_BLOCK, 0.25, 0.75), (Block::DIRT, 0.25, 0.0), (Block::TNT, 2.0, 1.0)];
+    for (block, base, resistance) in cases {
+        let mut e = Entities::new(3);
+        let i = cube(&mut e, center + DVec3::X);
+        assert!(e.sulfur_swallow(i, Stack::new(block, 1)));
+        e.mobs[i].attributes.get_or_insert_with(Default::default).set_base(d, base);
+        assert_eq!(e.mobs[i].attribute_value(d.id), resistance);
+        let before = e.mobs[i].health;
+        e.explode(&world, center, 1.0);
+        let m = &e.mobs[i];
+        assert_eq!(m.health, before);
+        assert!((m.vel.length() * TICK - 0.5 * (1.0 - resistance)).abs() < 1e-9, "{block:?}");
+        let fuse = m.sulfur_cube.as_ref().unwrap().fuse;
+        assert_eq!((15..45).contains(&fuse), block == Block::TNT);
+    }
+}
+
+#[test]
 fn ball_physics_bounces_slides_and_sticks_by_archetype() {
     // Dropped from 4 blocks: bouncy planks come back up, honeycomb sticks.
     let drop = |name: &str| {

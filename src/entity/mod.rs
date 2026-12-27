@@ -2749,7 +2749,7 @@ impl Entities {
         let mut killed = Vec::new();
         let mut hurt = Vec::new();
         for (i, m) in self.mobs.iter_mut().enumerate() {
-            if !m.alive() || m.flags.has(flags::Flag::Invulnerable) || m.pos.distance(center) > f64::from(power) * 2.0 {
+            if m.ignores_explosion() || m.pos.distance(center) > f64::from(power) * 2.0 {
                 continue;
             }
             let (min, max) = m.aabb();
@@ -2759,44 +2759,36 @@ impl Entities {
             };
             let eye = m.look_eye();
             let push = (eye - center).normalize_or_zero() * knockback;
-            if credit_player {
-                m.player_hit();
+            // `SulfurCube.hurtServer` primes a short fuse even when the
+            // block makes the cube immune to the damage.
+            if m.prime_sulfur_cube(true, self.tnt_explodes, &mut self.rng) && !m.silent() {
+                self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: m.pos });
             }
-            // v0.16 Track D: a blast lights an explosive sulfur cube on a
-            // short fuse (`primeTime(true)`); its archetype's explosion
-            // knockback resistance scales the push.
-            let push = match m.sulfur_physics() {
-                Some(p) => {
-                    if p.explosion.is_some()
-                        && m.prime_sulfur_cube(true, self.tnt_explodes, &mut self.rng)
-                        && !m.silent()
-                    {
-                        self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: m.pos });
-                    }
-                    push * (1.0 - p.explosion_knockback_resistance)
+            if !m.immune_to_blast_damage() {
+                if credit_player {
+                    m.player_hit();
                 }
-                None => push,
-            };
-            // R13b: the player behind the blast (`DamageSource.getEntity`).
-            if let Some(trident::Owner::Player(p)) = by {
-                m.hit_player = Some(p);
+                // R13b: the player behind the blast (`DamageSource.getEntity`).
+                if let Some(trident::Owner::Player(p)) = by {
+                    m.hit_player = Some(p);
+                }
+                // v1.8 Track 1: `DamageSources.explosion(direct, cause)`: a
+                // blast with an entity behind it is `player_explosion`, its
+                // direct entity the creeper itself, or the TNT a player lit.
+                m.striker = Some(loot_context::Striker {
+                    attacker: by,
+                    direct: by.map(|b| match b {
+                        trident::Owner::Mob(_) => loot_context::Direct::Attacker,
+                        trident::Owner::Player(_) => {
+                            loot_context::Direct::Projectile("tnt", Some(loot_context::Shot::at(center)))
+                        }
+                    }),
+                    damage: if by.is_some() { "player_explosion" } else { "explosion" },
+                    weapon: None,
+                });
+                m.expect_hit(if by.is_some() { "player_explosion" } else { "explosion" }, by);
             }
-            // v1.8 Track 1: `DamageSources.explosion(direct, cause)`: a
-            // blast with an entity behind it is `player_explosion`, its
-            // direct entity the creeper itself, or the TNT a player lit.
-            m.striker = Some(loot_context::Striker {
-                attacker: by,
-                direct: by.map(|b| match b {
-                    trident::Owner::Mob(_) => loot_context::Direct::Attacker,
-                    trident::Owner::Player(_) => {
-                        loot_context::Direct::Projectile("tnt", Some(loot_context::Shot::at(center)))
-                    }
-                }),
-                damage: if by.is_some() { "player_explosion" } else { "explosion" },
-                weapon: None,
-            });
             let before = m.health;
-            m.expect_hit(if by.is_some() { "player_explosion" } else { "explosion" }, by);
             let dead = m.blast(damage, push, &mut self.rng);
             if dead {
                 killed.push((i, m.kind, m.pos, m.burning, m.player_hit_left > 0.0));

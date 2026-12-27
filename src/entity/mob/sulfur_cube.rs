@@ -219,12 +219,10 @@ impl Mob {
         if most > 1.0 {
             power = (power.0 / most, power.1 / most);
         }
-        let resist = (1.0 - p.knockback_resistance) as f32;
+        let resist = (1.0 - self.knockback_resistance()) as f32;
         let horizontal = (power.0 * multiplier * resist * 0.4).clamp(-128.0, 128.0);
         let vertical = (power.1 * multiplier * resist).clamp(-128.0, 128.0);
         let push = DVec3::new(f64::from(angle.0), 0.0, f64::from(angle.1)).normalize_or_zero() * f64::from(horizontal);
-        let dm = self.vel / crate::knockback::TICK_RATE;
-        let dm = DVec3::new(dm.x - push.x, dm.y + f64::from(vertical) * 1.2, dm.z - push.z);
-        self.vel = dm * crate::knockback::TICK_RATE;
+        self.vel += DVec3::new(-push.x, f64::from(vertical) * 1.2, -push.z) * crate::knockback::TICK_RATE;
     }
 }

@@ -98,23 +98,20 @@ impl Mob {
     /// with `attribute_modifiers` of their own. Nothing is looked at in a
     /// mob that wears and holds nothing.
     pub(super) fn sync_gear(&mut self) {
-        let animal = self.mount.as_ref().map_or([None; 2], |s| [s.slots[0], s.slots[1]]);
-        if self.equipment.is_empty() && animal == [None; 2] && self.attributes.is_none() {
+        if self.attributes.is_none()
+            && self.equipment.is_empty()
+            && self.worn(Slot::Body).is_none()
+            && self.worn(Slot::Saddle).is_none()
+        {
             return;
         }
-        let worn = Slot::ALL.map(|slot| {
-            let own = match slot {
-                Slot::Saddle => animal[0].as_ref(),
-                Slot::Body => animal[1].as_ref(),
-                _ => None,
-            };
-            own.or_else(|| self.equipment.get(slot))
-        });
-        let has = |s: &Option<&Stack>| s.is_some_and(|s| s.own_modifiers().is_some());
-        if self.attributes.is_none() && !worn.iter().any(has) {
+        // Wolves and mounts keep their body armor outside `equipment`.
+        let previous = self.attributes.take();
+        let worn = Slot::ALL.map(|slot| self.worn(slot));
+        if previous.is_none() && !worn.iter().flatten().any(|s| s.own_modifiers().is_some()) {
             return;
         }
-        let mut attributes = self.attributes.take().unwrap_or_default();
+        let mut attributes = previous.unwrap_or_default();
         let changed = attributes.wear(worn);
         self.attributes = (!attributes.is_empty()).then_some(attributes);
         if changed {
@@ -127,6 +124,22 @@ impl Mob {
         [Slot::Head, Slot::Chest, Slot::Legs, Slot::Feet].map(|slot| {
             self.equipment.get(slot).copied().filter(|s| s.as_armor().is_some_and(|(p, _)| Slot::of_piece(p) == slot))
         })
+    }
+
+    /// `Warden.ignoreExplosion` skips both the hurt and the push. Debug
+    /// exhibits stay fixed on their grid.
+    pub(super) fn ignores_explosion(&self) -> bool {
+        !self.alive() || self.exhibit || self.warden.as_ref().is_some_and(|w| w.digging_or_emerging())
+    }
+
+    /// `Entity.isPushedByExplosions` exempts passengers from the impulse
+    /// alone. Full resistance also leaves the current motion untouched.
+    pub(super) fn explosion_push_resistance(&self) -> Option<f64> {
+        if self.riding.is_some() {
+            return None;
+        }
+        let resistance = self.explosion_knockback_resistance();
+        (resistance < 1.0).then_some(resistance)
     }
 
     /// `ServerExplosion.hurtEntities` reads a separate attribute. Blast

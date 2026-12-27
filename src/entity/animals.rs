@@ -1345,6 +1345,13 @@ impl Mob {
     /// An attribute the mob lacks reads as its registry default.
     pub fn attribute_value(&self, id: &str) -> f64 {
         let d = super::attributes::by_id(id).expect("an attribute");
+        // `/attribute get` sees the same armor, spawn and sulfur block
+        // modifiers as the knockback that uses these attributes.
+        match d.id {
+            "knockback_resistance" => return self.knockback_resistance(),
+            "explosion_knockback_resistance" => return self.explosion_knockback_resistance(),
+            _ => {}
+        }
         let default = self.attribute_holder().default_base(d).unwrap_or(d.default);
         self.attribute_with_base(d, default)
     }
