@@ -800,6 +800,13 @@ impl Game {
         }
         game.sync_listeners();
         game.restore_dimension(&dimension_props, args.server.is_none() && args.join.is_none());
+        if saved_player.is_some()
+            && args.join.is_none()
+            && args.pose.is_none()
+            && root_props.get("dimension").is_some_and(|name| name == dimension.name())
+        {
+            game.restore_host_gateway(root_props.get(super::portal_travel::HOST_GATEWAY_KEY).map(String::as_str));
+        }
         game.load_owned_pearls(&root_props);
         // v1.0 final F11: the other dimensions whose tickets are still
         // running, or that something waits for, run in the background.

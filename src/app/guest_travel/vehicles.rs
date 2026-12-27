@@ -92,7 +92,7 @@ impl Game {
                 if self.gateway_destination(entry).is_none() {
                     return;
                 }
-                (self.dimension, Route::At { pos: vehicle.pos, vel: vehicle.vel, linked_gateway: false })
+                (self.dimension, Route::exact(vehicle.pos, vehicle.vel))
             }
         };
         // Leave-level cleanup releases the player's handle, but cannot

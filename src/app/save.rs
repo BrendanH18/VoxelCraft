@@ -156,6 +156,9 @@ impl Game {
                 super::portal_travel::arrivals_text(&arrivals),
             );
         }
+        if let Some(gateway) = self.saved_host_gateway() {
+            props.insert(super::portal_travel::HOST_GATEWAY_KEY.into(), gateway);
+        }
         if let Some(b) = self.session.spawn_bed {
             props.insert("bed".to_string(), format!("{},{},{}", b.x, b.y, b.z));
         }
@@ -304,6 +307,7 @@ pub(super) const HOST_KEYS: &[&str] = &[
     "health",
     "air",
     "portal_cooldown",
+    super::portal_travel::HOST_GATEWAY_KEY,
     "xp",
     "effects",
     "attributes",

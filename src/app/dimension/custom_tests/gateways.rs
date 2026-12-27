@@ -1,5 +1,7 @@
 use super::*;
 
+mod first_trip;
+
 // A generated return gateway of seed 42 from the End decoration fixture.
 const GATEWAY: IVec3 = IVec3::new(-1557, 64, -1538);
 const EXIT: IVec3 = IVec3::new(100, 50, 0);
