@@ -328,8 +328,14 @@ fn chat_nbt_preserves_pretty_syntax_with_or_without_highlighting() {
     assert!(matches!(&g.outputs[..], [Output::Chat(PlayerId::HOST, line)] if line == expected));
     g.ok(r#"tellraw @s {nbt:"line.s",storage:"demo:story",plain:true,color:"red"}"#);
     assert_eq!(g.told(PlayerId::HOST), [Text::colored(r#""hi""#, RED)]);
-    g.ok(r#"tellraw @s {nbt:"line.s",storage:"demo:story",plain:0.25d}"#);
-    assert!(matches!(&g.outputs[..], [Output::Chat(PlayerId::HOST, line)] if line == r#""hi""#));
+    // NbtOps.getBooleanValue tests doubleValue(), including fractions and
+    // integers whose low byte is zero. In plain mode every glyph inherits red.
+    for flag in ["0.25d", "256"] {
+        g.ok(&format!(r#"tellraw @s {{nbt:"line.s",storage:"demo:story",plain:{flag},color:"red"}}"#));
+        assert_eq!(g.told(PlayerId::HOST), [Text::colored(r#""hi""#, RED)], "{flag}");
+    }
+    g.ok(r#"tellraw @s {nbt:"line.s",storage:"demo:story",plain:0d,color:"red"}"#);
+    assert_eq!(style_exact(&g.told(PlayerId::HOST)[0], "hi").color, Some(GREEN));
     g.ok(r#"tellraw @s {nbt:"line.s",storage:"demo:story",interpret:true}"#);
     assert!(matches!(&g.outputs[..], [Output::Chat(PlayerId::HOST, line)] if line == "hi"));
     g.ok(r#"tellraw @s {nbt:"line.s",storage:"demo:story",plain:"invalid"}"#);
