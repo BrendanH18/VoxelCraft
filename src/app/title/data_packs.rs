@@ -848,6 +848,11 @@ mod tests {
             assert_eq!(screen.model.borrow().config(), config);
         }
         // A coarse filesystem can give two writes the same timestamp.
+        edit("b", "Amber", 1_600_000_010);
+        screen.watcher.elapse_interval();
+        screen.tick(&mut host);
+        assert_eq!(screen.shown(false)[0].description, "Amber");
+        assert_eq!(screen.model.borrow().config(), config);
         edit("b", "dark amber", 1_600_000_010);
         screen.watcher.elapse_interval();
         screen.tick(&mut host);

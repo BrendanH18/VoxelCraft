@@ -136,10 +136,39 @@ pub(in crate::app) fn rect_part(r: ui::ImageRect) -> [f32; 4] {
 /// `PackSelectionScreen.Watcher`). Poll the files shown in the lists once a
 /// second. An in-place edit leaves the folder's timestamp alone, and even
 /// the newer of the file and folder timestamps can hide a change.
-/// Edits preserving both timestamp and length can escape this polling.
 pub(in crate::app) struct PackWatcher {
-    listing: Vec<(PathBuf, Option<SystemTime>, u64)>,
+    listing: Vec<PackFile>,
     checked: Instant,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct PackFile {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    len: u64,
+    description: Option<u64>,
+}
+
+impl PackFile {
+    fn new(path: PathBuf, meta: &std::fs::Metadata) -> Self {
+        // Short edits on coarse filesystems can preserve both timestamp
+        // and length. Sample only regular metadata files, bounding the
+        // work per folder even when a pack has an enormous filter list.
+        let description = if meta.is_file() && path.ends_with("pack.mcmeta") {
+            use std::hash::{DefaultHasher, Hasher};
+            use std::io::Read;
+            std::fs::File::open(&path).ok().and_then(|file| {
+                let mut bytes = Vec::new();
+                file.take(64 * 1024).read_to_end(&mut bytes).ok()?;
+                let mut hash = DefaultHasher::new();
+                hash.write(&bytes);
+                Some(hash.finish())
+            })
+        } else {
+            None
+        };
+        Self { path, modified: meta.modified().ok(), len: meta.len(), description }
+    }
 }
 
 impl PackWatcher {
@@ -153,11 +182,11 @@ impl PackWatcher {
                 for file in ["pack.mcmeta", "pack.png"] {
                     let child = path.join(file);
                     if let Ok(info) = std::fs::symlink_metadata(&child) {
-                        watcher.listing.push((child, info.modified().ok(), info.len()));
+                        watcher.listing.push(PackFile::new(child, &info));
                     }
                 }
             }
-            watcher.listing.push((path, meta.modified().ok(), meta.len()));
+            watcher.listing.push(PackFile::new(path, &meta));
         }
         watcher.listing.sort_unstable();
         watcher
