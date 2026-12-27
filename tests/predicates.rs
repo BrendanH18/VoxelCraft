@@ -575,6 +575,47 @@ fn execute_if_predicate() {
 }
 
 #[test]
+fn movement_tests_read_blocks_per_second_once() {
+    let mut g = Game::new();
+    g.players[0].1.player.vel = DVec3::new(3.0, -12.0, 4.0);
+    let check = |motion| {
+        format!(r#"execute if predicate {{type:entity_properties,entity:this,predicate:{{movement:{{{motion}}}}}}}"#)
+    };
+    assert_eq!(g.ok(&check("x:3,y:-12,z:4,horizontal_speed:5,vertical_speed:12,speed:13")), "Test passed");
+    assert_eq!(g.err(&check("speed:{min:14}")), "Test failed");
+}
+
+#[test]
+fn fluid_predicates_distinguish_sources_flow_empty_and_unloaded_cells() {
+    use voxelcraft::datapack::game_loot::WorldEnv;
+    let mut g = Game::new();
+    let check = |state| format!("execute if predicate {{type:location_check,predicate:{{fluid:{{{state}}}}}}}");
+    let dry = check("fluids:empty");
+    assert_eq!(g.ok(&dry), "Test passed");
+    assert_eq!(g.err(&format!("execute positioned 8000 150 8000 run {dry}")), "Test failed");
+
+    let at = FEET.floor().as_ivec3();
+    for (block, id, source, level) in [
+        (Block::WATER, "water", true, 8),
+        (Block::flowing_water(3), "water", false, 5),
+        (Block::FALLING_WATER, "water", false, 8),
+        (Block::STONE_SLAB.with_water(true), "water", true, 8),
+        (Block::LAVA, "lava", true, 8),
+        (Block::flowing_lava(7), "lava", false, 1),
+        (Block::FALLING_LAVA, "lava", false, 8),
+    ] {
+        assert!(g.world.set_block(at, block));
+        let view = WorldEnv(&g.world).fluid(at).unwrap();
+        assert_eq!(view.id, format!("minecraft:{id}"));
+        assert_eq!(view.property("source"), Some(source.to_string().as_str()));
+        assert_eq!(view.property("level"), Some(level.to_string().as_str()));
+        let state = format!("fluids:{id},state:{{source:\"{source}\",level:\"{level}\"}}");
+        assert_eq!(g.ok(&check(&state)), "Test passed");
+        assert_eq!(g.err(&dry), "Test failed");
+    }
+}
+
+#[test]
 fn item_replace_fill_override_and_modify() {
     let mut g = Game::new();
     assert_eq!(g.ok("item replace entity @s hotbar.0 with stick 5"), "Replaced 1 slot(s) on Ada with [Stick]");

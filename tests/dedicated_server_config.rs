@@ -8,6 +8,8 @@
 //! `docs/verification/2026-12-11-v1.11-track-1-config-lifecycle.md`.
 #![cfg(feature = "client")]
 
+mod common;
+
 use std::io::{BufRead, BufReader, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -182,6 +184,11 @@ fn a_server_runs_from_its_properties_and_logs_as_java_does() {
     )
     .unwrap();
 
+    common::pack(
+        &dir.join("custom_world"),
+        "studio",
+        &[("data/demo/dimension/rooms/studio.json", r#"{"type":"overworld","generator":{"type":"debug"}}"#)],
+    );
     let mut server = Server::start(&dir);
     let file = properties(&dir);
     // Java's header (lines end in `\r\n` on Windows, as `Properties.store` ends them).
@@ -237,6 +244,7 @@ fn a_server_runs_from_its_properties_and_logs_as_java_does() {
         "Saving players",
         "Saving worlds",
         "Saving chunks for level 'ServerLevel[custom_world]'/minecraft:overworld",
+        "Saving chunks for level 'ServerLevel[custom_world]'/demo:rooms/studio",
     ] {
         assert!(printed.iter().any(|l| l.ends_with(line)), "{line}:\n{}", printed.join("\n"));
     }

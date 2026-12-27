@@ -280,14 +280,21 @@ impl Env for WorldEnv<'_> {
 
     fn fluid(&self, p: IVec3) -> Option<BlockView> {
         let b = self.0.get_block(p)?;
-        let id = if b.is_water() || b.is_waterlogged() {
+        let id = if b.holds_water() {
             "minecraft:water"
         } else if b.is_lava() {
             "minecraft:lava"
         } else {
-            return None;
+            return Some(BlockView { id: "minecraft:empty".into(), properties: Vec::new() });
         };
-        Some(BlockView { id: id.into(), properties: Vec::new() })
+        // LiquidBlock's level counts down from a full cell. The fluid's
+        // level counts eighths present. Falling fluid has eight but isn't a source.
+        let source = crate::world::waterlog::holds_source(b) || b == crate::world::block::Block::LAVA;
+        let amount = 8 - b.fluid_level().unwrap_or(0);
+        Some(BlockView {
+            id: id.into(),
+            properties: vec![("source".into(), source.to_string()), ("level".into(), amount.to_string())],
+        })
     }
 
     fn biome(&self, p: IVec3) -> Option<String> {

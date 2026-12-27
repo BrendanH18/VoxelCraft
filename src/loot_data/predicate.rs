@@ -122,7 +122,7 @@ impl FluidPred {
     }
 
     pub fn matches(&self, ctx: &Ctx, p: IVec3) -> bool {
-        let fluid = ctx.env.fluid(p).unwrap_or(BlockView { id: "minecraft:empty".into(), properties: Vec::new() });
+        let Some(fluid) = ctx.env.fluid(p) else { return false };
         self.fluids.as_ref().is_none_or(|f| f.has("fluid", &fluid.id))
             && self.state.as_ref().is_none_or(|s| s.matches(&fluid))
     }
@@ -665,7 +665,7 @@ impl Sub {
             Sub::MovementAffectedBy(l) => l.matches(ctx, (e.pos - DVec3::new(0.0, 0.5, 0.0)).floor() + 0.5),
             Sub::Distance(d) => position.is_some_and(|p| d.matches(p, e.pos)),
             Sub::Movement(m) => {
-                let v = e.velocity * 20.0;
+                let v = e.velocity;
                 let (h2, s2) = (v.x * v.x + v.z * v.z, v.length_squared());
                 let ok = |b: Option<Bounds>, x: f64| b.is_none_or(|b| b.matches(x));
                 let sqr = |b: Option<Bounds>, x: f64| b.is_none_or(|b| b.matches_sqr(x));

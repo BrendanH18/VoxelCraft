@@ -762,15 +762,15 @@ impl HeadlessHost {
         Ok(())
     }
 
-    /// Text interactions see the clicking player's dimension, the other
-    /// levels, and the command data of the same pack install.
-    fn with_text_server<T>(
+    /// Signs, books and advancement rewards share one view of the players,
+    /// their levels and the pack generation that supplied the command data.
+    fn with_command_server<T>(
         &mut self,
         dimension: Dimension,
-        f: impl FnOnce(&mut crate::commands::Server<'_>) -> T,
+        f: impl FnOnce(&mut crate::commands::Server<'_>, Option<&active::Active>) -> T,
     ) -> T {
         use crate::commands::{LevelRef, PlayerRef, Server};
-        let _packs = self.prepare_command_packs();
+        let packs = self.prepare_command_packs();
         let places = self.players.keys().map(|n| (self.dimension_of(n), !self.arriving.contains_key(n))).collect();
         let players = self
             .players
@@ -796,7 +796,7 @@ impl HeadlessHost {
             server.functions = Some(functions);
             server.loot.registries = Some(registries);
         }
-        f(&mut server)
+        f(&mut server, packs.as_deref())
     }
 
     /// This harness has no desktop console. A sign reached by a normal
@@ -804,7 +804,7 @@ impl HeadlessHost {
     fn run_sign_click(&mut self, name: &str, connection: &mut Connection) {
         use crate::commands::Output;
         let Some(index) = self.players.keys().position(|n| n == name) else { return };
-        let (id, outputs) = self.with_text_server(self.dimension_of(name), |server| {
+        let (id, outputs) = self.with_command_server(self.dimension_of(name), |server, _| {
             server.run_sign_click(index);
             (server.players[index].session.id, std::mem::take(&mut server.outputs))
         });
@@ -835,7 +835,7 @@ impl HeadlessHost {
             return;
         }
         let dimension = action.map_or(Dimension::Overworld, |(_, d, _)| d);
-        self.with_text_server(dimension, |server| {
+        self.with_command_server(dimension, |server, _| {
             for (level, pos) in loaded {
                 server.resolve_lectern_book(level, pos);
             }
@@ -869,30 +869,12 @@ impl HeadlessHost {
             }
             return;
         }
-        let packs = self.prepare_command_packs();
-        let Some((_, functions, registries)) = self.pack_data.as_mut() else { return };
-        let players = self
-            .players
-            .iter_mut()
-            .map(|(name, a)| crate::commands::PlayerRef {
-                name: name.clone(),
-                selected: a.selected,
-                session: &mut a.session,
-            })
-            .collect();
-        let level = crate::commands::LevelRef {
-            dimension: crate::world::terrain::Dimension::Overworld,
-            world: &mut self.world,
-            entities: &mut self.entities,
-        };
-        let rules = GameRules::default();
-        let mut server = crate::commands::Server::new(players, level.dimension, vec![level], &rules, self.tick);
-        server.functions = Some(functions);
-        server.loot.registries = Some(registries);
-        let tree = crate::advancement::tree_in(packs.as_deref());
-        for (i, id) in due {
-            server.advancement_rewards(i, &tree[id.0 as usize].rewards);
-        }
+        self.with_command_server(Dimension::Overworld, |server, packs| {
+            let tree = crate::advancement::tree_in(packs);
+            for (i, id) in due {
+                server.advancement_rewards(i, &tree[id.0 as usize].rewards);
+            }
+        });
         // The harness plays no sounds and shows no chat: the outputs go.
     }
 

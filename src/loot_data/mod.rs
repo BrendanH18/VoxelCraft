@@ -215,6 +215,7 @@ pub struct EntityView {
     pub rotation: [f64; 2],
     pub bounds: Option<(DVec3, DVec3)>,
     pub pos: DVec3,
+    /// Blocks per second, as measured by movement predicates.
     pub velocity: DVec3,
     pub fall_distance: f64,
     /// Java's dimension id, namespaced.
@@ -277,7 +278,8 @@ pub trait Env {
     fn block(&self, _p: IVec3) -> Option<BlockView> {
         None
     }
-    /// The fluid there: Java's id and properties.
+    /// The fluid there, including `minecraft:empty` in a dry cell.
+    /// `None` means the cell is unavailable.
     fn fluid(&self, _p: IVec3) -> Option<BlockView> {
         None
     }

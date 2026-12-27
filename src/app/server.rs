@@ -836,8 +836,9 @@ impl Game {
     /// `saveAllChunks`'s "Saving chunks for level" lines, one for each of
     /// the world's levels.
     fn log_level_saves(&self) {
-        for level in ["overworld", "the_nether", "the_end"] {
-            log::info!("Saving chunks for level 'ServerLevel[{}]'/minecraft:{level}", self.world_name);
+        let builtins = crate::world::terrain::Dimension::BUILTINS;
+        for level in builtins.iter().chain(self.data_packs.dimensions.custom()) {
+            log::info!("Saving chunks for level 'ServerLevel[{}]'/{}", self.world_name, level.id());
         }
     }
 

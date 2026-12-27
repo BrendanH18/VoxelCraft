@@ -286,7 +286,7 @@ impl Server<'_> {
                 // player with infinite materials (creative), who loses the
                 // rest.
                 if over == 0 || session.mode.is_creative() {
-                    self.reward_pickup_sound(player);
+                    self.reward_pickup_sound(player, source.dimension);
                     continue;
                 }
                 let (id, eye, dir) = (session.id, session.player.eye(), session.player.forward().as_dvec3());
@@ -304,12 +304,12 @@ impl Server<'_> {
     /// player (`level.playSound(null, ..)`: players source, volume 0.2,
     /// pitch `((r - r) * 0.7 + 1) * 2`), for every player in the 16 blocks
     /// such a quiet sound reaches.
-    fn reward_pickup_sound(&mut self, player: usize) {
+    fn reward_pickup_sound(&mut self, player: usize, dimension: crate::world::terrain::Dimension) {
         let pos = self.players[player].session.player.pos;
         let pitch = ((self.rng.next_f32() - self.rng.next_f32()) * 0.7 + 1.0) * 2.0;
         let played = super::PlayedSound { sound: "entity.item.pickup".into(), source: 7, pos, volume: 0.2, pitch };
-        for p in &self.players {
-            if p.session.player.pos.distance_squared(pos) < 16.0 * 16.0 {
+        for (i, p) in self.players.iter().enumerate() {
+            if self.in_level(Target::Player(i), dimension) && p.session.player.pos.distance_squared(pos) < 16.0 * 16.0 {
                 self.outputs.push(super::Output::Sound(p.session.id, played.clone()));
             }
         }

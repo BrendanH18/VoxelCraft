@@ -410,13 +410,14 @@ fn advancement_rewards_reach_their_player_and_only_that_player() {
     let mut ada = PlayerSession::new(PlayerId::HOST, feet);
     let mut bea = PlayerSession::new(PlayerId(2), feet + DVec3::X);
     let rules = GameRules::default();
-    let mut grant = |ada: &mut PlayerSession, bea: &mut PlayerSession, w: &mut World, e: &mut Entities| {
+    let mut grant = |ada: &mut PlayerSession, bea: &mut PlayerSession, w: &mut World, e: &mut Entities, listener| {
         let players = vec![
             PlayerRef { name: "Ada".into(), selected: 0, session: ada },
             PlayerRef { name: "Bea".into(), selected: 0, session: bea },
         ];
         let levels = vec![LevelRef { dimension: Dimension::Overworld, world: w, entities: e }];
         let mut server = Server::new(players, Dimension::Overworld, levels, &rules, 7);
+        server.player_levels = vec![listener, (Dimension::Overworld, true)];
         server.functions = Some(&mut functions);
         server.loot.registries = Some(&registries);
         server.advancement_rewards(1, &prize);
@@ -425,7 +426,7 @@ fn advancement_rewards_reach_their_player_and_only_that_player() {
     let count = |inv: &Inventory, it: Item| -> u32 {
         inv.slots.iter().flatten().filter(|s| s.item == it).map(|s| u32::from(s.count)).sum()
     };
-    let outputs = grant(&mut ada, &mut bea, &mut w, &mut e);
+    let outputs = grant(&mut ada, &mut bea, &mut w, &mut e, (Dimension::Overworld, true));
     assert_eq!(count(&bea.inventory, Item::DIAMOND), 3);
     assert_eq!(count(&bea.inventory, Item::EMERALD), 2, "the function ran as Bea");
     assert_eq!(count(&ada.inventory, Item::DIAMOND), 0);
@@ -442,12 +443,24 @@ fn advancement_rewards_reach_their_player_and_only_that_player() {
         })
         .collect();
     assert_eq!(heard, [PlayerId::HOST, PlayerId(2)]);
+    // The same coordinates in another level or during travel are out of earshot.
+    for listener in [(Dimension::Nether, true), (Dimension::Overworld, false)] {
+        let outputs = grant(&mut ada, &mut bea, &mut w, &mut e, listener);
+        let heard: Vec<_> = outputs
+            .iter()
+            .filter_map(|o| match o {
+                Output::Sound(p, s) if s.sound == "entity.item.pickup" => Some(*p),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heard, [PlayerId(2)]);
+    }
 
     // A full inventory: dropped for Bea alone, from her eyes, at once.
     for s in &mut bea.inventory.slots {
         *s = Some(Stack::new(Item::from(Block::DIRT), 64));
     }
-    grant(&mut ada, &mut bea, &mut w, &mut e);
+    grant(&mut ada, &mut bea, &mut w, &mut e, (Dimension::Overworld, true));
     let reward = e.items.iter().find(|i| i.stack.item == Item::DIAMOND).expect("dropped");
     let reward = *reward;
     assert_eq!(reward.stack.count, 3);
@@ -478,29 +491,37 @@ fn advancement_rewards_reach_their_player_and_only_that_player() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The harness LAN host gives its guests their advancement rewards (it
-/// left them waiting before): a guest who earns a pack's advancement gets
-/// its loot and its function's items.
+/// A returning guest earns loot and runs a reward function in their saved
+/// level, even when its terrain has the same shape as the Overworld.
 #[test]
 fn a_lan_guest_on_the_harness_host_gets_its_rewards() {
     let _held = lock();
     let dir = world_dir("pack-context", "lan");
+    let in_room = r#"{"type":"minecraft:location_check","predicate":{"dimension":"demo:rooms/studio"}}"#;
+    let in_overworld = r#"{"type":"minecraft:location_check","predicate":{"dimension":"overworld"}}"#;
+    let prize = table(&[pool(Item::DIAMOND, in_room), pool(Item::GOLD_INGOT, in_overworld)]);
     pack(
         &dir,
         "rewards",
         &[
+            ("data/demo/dimension/rooms/studio.json", r#"{"type":"overworld","generator":{"type":"debug"}}"#),
             (
                 "data/demo/advancement/prize.json",
                 r#"{"criteria":{"x":{"trigger":"minecraft:location"}},"rewards":{"loot":["demo:prize"],"function":"demo:thanks"}}"#,
             ),
-            (
-                "data/demo/loot_table/prize.json",
-                r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","modifier":{"type":"minecraft:set_count","count":3}}]}]}"#,
-            ),
-            ("data/demo/function/thanks.mcfunction", "give @s minecraft:emerald 2\n"),
+            ("data/demo/loot_table/prize.json", &prize),
+            ("data/demo/predicate/in_room.json", in_room),
+            ("data/demo/function/thanks.mcfunction", "execute if predicate demo:in_room run give @s emerald 2\n"),
         ],
     );
-    install(&dir);
+    let (manager, ..) = voxelcraft::datapack::PackManager::open_world(&dir, &Default::default(), &[]).unwrap();
+    manager.install();
+    manager.dimensions.install();
+    std::fs::write(
+        dir.join(voxelcraft::lan::headless::PLAYERS_FILE),
+        r#"[{"name":"Guest","dimension":"demo:rooms/studio"}]"#,
+    )
+    .unwrap();
     let mut chunk = ChunkData::Uniform(Block::AIR);
     for z in 0..32 {
         for x in 0..32 {
@@ -511,8 +532,13 @@ fn a_lan_guest_on_the_harness_host_gets_its_rewards() {
     saved.insert(IVec3::new(0, 4, 0), Arc::new(chunk));
     let world = World::new_headless(Arc::new(Generator::new(12345)), saved, 2);
     let spawn = DVec3::new(0.5, 151.0, 0.5);
-    let mut host = HeadlessHost::new("127.0.0.1:0".parse().unwrap(), world, spawn, GameMode::Survival).unwrap();
+    let mut host = HeadlessHost::new("127.0.0.1:0".parse().unwrap(), world, spawn, GameMode::Survival)
+        .unwrap()
+        .with_saves(dir.clone())
+        .unwrap();
+    voxelcraft::world::custom_dimension::Registry::default().install();
     let mut client = Connection::connect(host.address(), "Guest").unwrap();
+    let mut local = Connection::connect(host.address(), "Local").unwrap();
     let id = advancement::by_key("demo:prize").unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     let count = |inv: &Inventory, it: Item| -> u32 {
@@ -521,16 +547,26 @@ fn a_lan_guest_on_the_harness_host_gets_its_rewards() {
     loop {
         host.step().unwrap();
         let _ = client.poll().unwrap();
+        let _ = local.poll().unwrap();
         if let Some(guest) = host.players.get("Guest")
+            && let Some(local) = host.players.get("Local")
             && guest.session.advancements.is_done(id)
-            && count(&guest.session.inventory, Item::DIAMOND) == 3
+            && local.session.advancements.is_done(id)
         {
+            assert_eq!(host.dimension_of("Guest").id(), "demo:rooms/studio");
+            assert_eq!(count(&guest.session.inventory, Item::DIAMOND), 1);
             assert_eq!(count(&guest.session.inventory, Item::EMERALD), 2);
+            assert_eq!(count(&guest.session.inventory, Item::GOLD_INGOT), 0);
+            assert_eq!(count(&local.session.inventory, Item::GOLD_INGOT), 1);
+            assert_eq!(count(&local.session.inventory, Item::DIAMOND), 0);
+            assert_eq!(count(&local.session.inventory, Item::EMERALD), 0);
             break;
         }
         assert!(Instant::now() < deadline, "the guest never got its reward");
         std::thread::sleep(Duration::from_millis(1));
     }
     client.close("Player left");
+    local.close("Player left");
+    drop(host);
     let _ = std::fs::remove_dir_all(&dir);
 }
