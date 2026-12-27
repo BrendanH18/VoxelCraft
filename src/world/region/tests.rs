@@ -12,6 +12,17 @@ fn props(pairs: &[(&str, &str)]) -> Props {
     pairs.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
+impl RegionStore {
+    /// Change read access on this store's handle without changing the
+    /// file or its permissions. The writer can still replace a whole slot.
+    pub(in crate::world) fn set_region_readable(&self, pos: IVec3, readable: bool) {
+        let region = region_of(pos);
+        let file = lock(&self.shared.files).get(&self.shared.dir, region, false).unwrap().unwrap();
+        let path = self.shared.dir.join(file_name(region));
+        lock(&file).file = OpenOptions::new().read(readable).write(true).open(path).unwrap();
+    }
+}
+
 fn chunk(fill: Block, marks: &[(usize, Block)]) -> Arc<ChunkData> {
     let mut data = ChunkData::Uniform(fill);
     for &(i, b) in marks {

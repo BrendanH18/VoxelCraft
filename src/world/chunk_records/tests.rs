@@ -183,6 +183,46 @@ fn interrupted_fire_save(level_owns: bool) {
 }
 
 #[test]
+fn evicting_regenerated_fire_after_a_read_error_keeps_saved_edits_and_timers() {
+    let dir = temp("fire-read-error");
+    let level = Storage::new(&dir);
+    let c = IVec3::new(-3, 1, -3);
+    let fire = IVec3::new(-87, 58, -77);
+    let relit = IVec3::new(-90, 59, -78);
+    let edit = c * 32 + IVec3::splat(4);
+    let mut w = nether(&dir, None);
+    assert!(w.load_chunk_now(c));
+    assert!(w.set_block(edit, Block::GLASS));
+    w.schedule_fire_in(relit, 13);
+    save_nether(&mut w, &level);
+    drop(w);
+
+    // A write-only file handle forces an I/O error on the first read.
+    // The regenerated row still has fire at exactly the marked cell.
+    let mut w = nether(&dir, Some(level.load_level().unwrap()));
+    w.regions().unwrap().set_region_readable(c, false);
+    assert!(w.load_chunk_now(c));
+    assert_eq!(w.regions().unwrap().take_notices().len(), 1);
+    assert!(!w.chunks[&c].has_record && !w.chunks[&c].modified);
+    assert_ne!(w.get_block(edit), Some(Block::GLASS));
+    assert_eq!(w.get_block(fire), Some(Block::FIRE));
+    assert!(w.tick_intentionally_idle(fire, Block::FIRE));
+    w.regions().unwrap().set_region_readable(c, true);
+    w.unload_test_column(IVec2::new(c.x, c.z));
+    save_nether(&mut w, &level);
+    drop(w);
+
+    let mut w = nether(&dir, Some(level.load_level().unwrap()));
+    assert!(w.load_chunk_now(c));
+    assert_eq!(w.get_block(edit), Some(Block::GLASS));
+    assert!(w.tick_intentionally_idle(fire, Block::FIRE));
+    assert_eq!(w.fire.pending[&relit].due, 13);
+    assert_eq!(w.fire.pending.len(), 1);
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_newer_fire_record_survives_a_save_before_the_chunk_is_revisited() {
     use crate::world::composter;
     let dir = temp("fire-recovery");
