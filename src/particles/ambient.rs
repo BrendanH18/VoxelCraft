@@ -859,17 +859,14 @@ impl System {
         for _ in 0..count {
             let x = center.x + (self.rng.next_f32() * 21.0) as i32 - 10;
             let z = center.z + (self.rng.next_f32() * 21.0) as i32 - 10;
-            let Some(y) = world.surface_height(x, z) else { continue };
+            let Some(y) = world.weather_surface(x, z) else { continue };
             if (y + 1 - center.y).abs() > 10 || precipitation(world, x, z, y) != Precipitation::Rain {
                 continue;
             }
-            let Some(block) = world.get_block(IVec3::new(x, y, z)) else { continue };
-            let top = if block.is_fluid() { 1.0 - block.fluid_drop() as f64 / 16.0 } else { block.height() };
-            let pos = DVec3::new(
-                x as f64 + self.rng.next_f32() as f64,
-                y as f64 + top + 0.001,
-                z as f64 + self.rng.next_f32() as f64,
-            );
+            let cell = IVec3::new(x, y, z);
+            let Some(block) = world.get_block(cell) else { continue };
+            let (px, pz) = (f64::from(x) + self.unit(), f64::from(z) + self.unit());
+            let pos = DVec3::new(px, rain_impact_y(world, cell, block, px, pz) + 0.001, pz);
             let kind = if block.is_lava()
                 || block.is_fire()
                 || world.get_block(IVec3::new(x, y + 1, z)).is_some_and(Block::is_fire)
@@ -1084,6 +1081,21 @@ impl System {
             }
         }
     }
+}
+
+/// `ClientLevel.tickWeatherEffects`: the heightmap selects the cell.
+/// Within it a splash hits the higher of the fluid and the collision
+/// shape at its sampled point, e.g. the water above a bottom slab.
+fn rain_impact_y(world: &World, cell: IVec3, block: Block, x: f64, z: f64) -> f64 {
+    use crate::player::fluid;
+    let fluid = fluid::fluid_at(block).map_or(0.0, |f| fluid::height(world, cell, f));
+    let mut top = f64::from(cell.y) + f64::from(fluid);
+    crate::physics::cell_boxes(world, cell, |lo, hi| {
+        if lo.x <= x && x < hi.x && lo.z <= z && z < hi.z {
+            top = top.max(hi.y);
+        }
+    });
+    top
 }
 
 /// v1.9 Track 2: `AmbientIceBlockSoundsPlayer.shouldPlayAmbientIceSound`:
@@ -1510,6 +1522,29 @@ mod tests {
             system.animate_block(&w, cell, Setting::Minimal);
         }
         assert_eq!(system.pool.iter().count(), 0);
+    }
+
+    #[test]
+    fn rain_impacts_the_water_over_a_slab_and_the_leaves_over_water() {
+        use crate::world::redstone_order::flags::STRICT;
+        let mut w = crate::world::lighting::flat_test_world([IVec2::ZERO], 63);
+        let cell = IVec3::new(8, 64, 8);
+        let water = f64::from(8.0_f32 / 9.0);
+        for (block, top) in [
+            (Block::STONE_SLAB, 0.5),
+            (Block::STONE_SLAB.with_water(true), water),
+            (Block::LEAVES.with_water(true), 1.0),
+            (Block::LIGHT.with_water(true), water),
+            (Block::flowing_water(2), f64::from(6.0_f32 / 9.0)),
+        ] {
+            assert!(w.edit_exact_flags(cell, block, STRICT));
+            assert_eq!(w.weather_surface(8, 8), Some(64), "{block:?}");
+            assert_eq!(rain_impact_y(&w, cell, block, 8.5, 8.5), 64.0 + top, "{block:?}");
+        }
+        let honey = Block::HONEY_BLOCK;
+        assert!(w.edit_exact_flags(cell, honey, STRICT));
+        assert_eq!(rain_impact_y(&w, cell, honey, 8.5, 8.5), 64.0 + 15.0 / 16.0);
+        assert_eq!(rain_impact_y(&w, cell, honey, 8.01, 8.5), 64.0, "beside the inset shape");
     }
 
     #[test]

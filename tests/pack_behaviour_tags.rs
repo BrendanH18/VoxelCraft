@@ -122,6 +122,8 @@ fn heightmap_pack(dir: &std::path::Path) {
 #[test]
 fn the_two_heightmap_tags_can_be_replaced_independently_and_neither_removes_fluids() {
     use voxelcraft::world::heightmap::Heightmap::*;
+    use voxelcraft::world::terrain::Generation;
+    use voxelcraft::world::world_type::{WorldKind, WorldOptions};
     let _held = lock();
     let dir = world_dir("pack-behaviour", "heightmaps");
     heightmap_pack(&dir);
@@ -129,13 +131,45 @@ fn the_two_heightmap_tags_can_be_replaced_independently_and_neither_removes_flui
     blocks.set(0, 1, 0, Block::DIRT);
     blocks.set(0, 2, 0, Block::STONE);
     blocks.set(0, 3, 0, Block::TORCH);
-    let mut world = World::new_remote(Arc::new(Generator::new(1)), 2);
-    world.receive_chunk(IVec3::ZERO, Arc::new(blocks));
+    let mut column = World::new_remote(Arc::new(Generator::new(1)), 2);
+    column.receive_chunk(IVec3::ZERO, Arc::new(blocks));
     let heights =
-        || [WorldSurface, OceanFloor, MotionBlocking, MotionBlockingNoLeaves].map(|m| world.heightmap(m, 0, 0));
+        || [WorldSurface, OceanFloor, MotionBlocking, MotionBlockingNoLeaves].map(|m| column.heightmap(m, 0, 0));
     assert_eq!(heights(), [4, 3, 3, 3]);
+
+    // Prime the weather heights before installing the pack. No block
+    // changes between the three sets of queries.
+    let plains = Arc::new(WorldOptions::new(WorldKind::Flat(Default::default())));
+    let generator = Generator::with_options(7, Dimension::Overworld, Generation::LATEST, plains);
+    let mut world = World::new_remote(Arc::new(generator), 2);
+    world.load_test_column(glam::IVec2::ZERO, 64);
+    let p = IVec3::new(8, 65, 8);
+    assert!(world.set_block(p + 3 * IVec3::Y, Block::GLASS));
+    assert!(world.set_block(p + 3 * IVec3::Y + IVec3::X, Block::STONE));
+    assert!(world.set_block(p + IVec3::Z, Block::TORCH));
+    assert!(world.set_block(p - IVec3::Z, Block::LIGHT.with_water(true)));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while world.snow_line_at(p.x, p.z).is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        world.update_background();
+        std::thread::yield_now();
+    }
+    world.raining = true;
+    let check_builtin = || {
+        assert_eq!(world.weather_surface(8, 8), Some(68));
+        assert!(!world.rains_on(p));
+        assert!(world.rains_on(p + IVec3::Z));
+        assert_eq!(world.weather_surface(8, 7), Some(65));
+    };
+    check_builtin();
     let mut manager = common::install(&dir);
     assert_eq!(heights(), [4, 4, 4, 2]);
+    assert_eq!(world.weather_surface(8, 8), None);
+    assert!(world.rains_on(p), "the pack removed glass");
+    assert_eq!(world.weather_surface(9, 8), None);
+    assert!(!world.rains_on(p + IVec3::X), "the untagged stone still blocks sky");
+    assert!(!world.rains_on(p + IVec3::Z), "the pack added torches");
+    assert_eq!(world.weather_surface(8, 7), Some(65), "fluids always count");
     assert!(OceanFloor.includes(Block::TORCH));
     assert!(MotionBlocking.includes(Block::TORCH));
     assert!(!MotionBlockingNoLeaves.includes(Block::TORCH));
@@ -148,6 +182,7 @@ fn the_two_heightmap_tags_can_be_replaced_independently_and_neither_removes_flui
     }
     manager.reload_with(&["vanilla"]).unwrap();
     assert_eq!(heights(), [4, 3, 3, 3]);
+    check_builtin();
     assert!(!MotionBlocking.includes(Block::TORCH));
     assert!(OceanFloor.includes(Block::DIRT));
     let _ = std::fs::remove_dir_all(&dir);

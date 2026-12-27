@@ -404,11 +404,11 @@ impl GeneratedChunk {
     }
 }
 
-/// Per chunk-column state: skylight heightmap and how many of its chunks
-/// are loaded.
+/// Per chunk-column state, including separate skylight and weather heights.
 struct Column {
     /// Shared copy-on-write, so mesh jobs can snapshot it by reference.
     heights: Arc<[i16; CHUNK_SIZE * CHUNK_SIZE]>,
+    weather: precipitation::WeatherHeights,
     loaded: i32,
     /// v1.2 Track 9: each column's biome colour id
     /// ([`biome_tint`]), once a worker has worked them out.
@@ -1293,6 +1293,7 @@ impl World {
             self.workers.submit(Job::Foliage(key));
             Column {
                 heights: Arc::new([NO_HEIGHT; CHUNK_SIZE * CHUNK_SIZE]),
+                weather: Default::default(),
                 loaded: 0,
                 tints: None,
                 snow: None,
@@ -1300,7 +1301,9 @@ impl World {
                 sky_lit: false,
             }
         });
-        if !existed {
+        if existed {
+            col.weather = Default::default();
+        } else {
             col.loaded += 1;
             self.columns_changed = next_revision();
         }
@@ -2056,16 +2059,17 @@ impl World {
 
     /// Whether rain (not snow) is falling on cell `p` right now.
     pub fn rains_on(&self, p: IVec3) -> bool {
-        // Match the weather renderer: dry biomes stay clear, and cold
-        // biomes and high ground get snow.
-        self.raining
-            && self.generator.dimension.can_have_weather()
-            && self.sky_exposed(p)
+        // Java 26.4.1 Level.precipitationAt checks both canSeeSky and
+        // MOTION_BLOCKING. Glass passes skylight but stops precipitation.
+        if !self.raining || !self.generator.dimension.can_have_weather() || !self.sky_exposed(p) {
+            return false;
+        }
+        let ground = self.weather_surface(p.x, p.z);
+        p.y >= ground.map_or(self.min_y(), |h| h + 1)
             && self.snow_line_at(p.x, p.z).is_some_and(|line| {
-                // Like the weather sheets: snow or rain by the column's ground.
-                // Unknown ground (a partly loaded column): judge by the cell.
-                let ground = self.surface_height(p.x, p.z).unwrap_or(p.y);
-                line != i16::MAX && ground < line as i32
+                // Match the sheets' ground temperature. With no known
+                // ground (empty or partly loaded column), use the cell.
+                line != i16::MAX && ground.unwrap_or(p.y) < i32::from(line)
             })
     }
 
@@ -2474,13 +2478,14 @@ impl World {
 
     /// Updates the heightmap for an edited block; returns (old, new) heights.
     fn update_height(&mut self, p: IVec3, block: Block) -> (i32, i32) {
-        if !self.generator.dimension.has_skylight() {
-            return (p.y, p.y);
-        }
         let key = column_of(chunk_of(p));
         let l = local_of(p);
         let i = (l.x + l.z * CHUNK_SIZE_I) as usize;
-        let Some(col) = self.columns.get(&key) else { return (p.y, p.y) };
+        let Some(col) = self.columns.get_mut(&key) else { return (p.y, p.y) };
+        col.weather.update(i, p.y, block);
+        if !self.generator.dimension.has_skylight() {
+            return (p.y, p.y);
+        }
         let old = col.heights[i] as i32;
         let stop = block.sky_stop_height(p.y).unwrap_or(NO_HEIGHT as i32);
         let new = if stop > old {
@@ -2945,6 +2950,7 @@ impl World {
             workers.submit(Job::Foliage(column_of(pos)));
             Column {
                 heights: Arc::new([NO_HEIGHT; CHUNK_SIZE * CHUNK_SIZE]),
+                weather: Default::default(),
                 loaded: 0,
                 tints: None,
                 snow: None,
@@ -3080,6 +3086,7 @@ impl World {
         }
         if let Some(col) = self.columns.get_mut(&column_of(pos)) {
             col.loaded -= 1;
+            col.weather = Default::default();
             if col.loaded <= 0 {
                 self.columns.remove(&column_of(pos));
             }

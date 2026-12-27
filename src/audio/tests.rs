@@ -759,6 +759,18 @@ fn a_silent_category_takes_no_voice() {
 }
 
 #[test]
+fn glass_shelters_the_listener_from_rain_without_changing_wind_or_caves() {
+    let mut world = World::new_headless(Arc::new(crate::world::terrain::Generator::new(7)), Default::default(), 2);
+    world.load_test_column(glam::IVec2::ZERO, 64);
+    let eye = DVec3::new(8.5, 66.5, 8.5);
+    let (wind, cave, covered) = ambience(eye, &world);
+    assert!(!covered);
+    assert!(world.set_block(IVec3::new(8, 69, 8), Block::GLASS));
+    assert_eq!(ambience(eye, &world), (wind, cave, true));
+    assert!(!ambience(eye + DVec3::Y * 4.0, &world).2);
+}
+
+#[test]
 fn ambience_loops_follow_their_own_categories() {
     let energy = |volumes: &[(SoundSource, f32)], wind: f32, rain: f32| {
         let (tx, rx) = crossbeam_channel::bounded(64);

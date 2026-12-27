@@ -609,10 +609,36 @@ fn riptide_keeps_the_main_hand_in_rain_but_passes_under_a_roof() {
     s.inventory.offhand = Some(Stack::new(Item::SPYGLASS, 1));
     assert!(s.in_water_or_rain(&w));
     assert!(!s.start_scoping(0, &w));
-    w.set_block(P + 3 * IVec3::Y, Block::STONE);
-    assert!(!s.in_water_or_rain(&w));
-    assert!(s.start_scoping(0, &w));
-    assert!(s.using(0).unwrap().off);
+    let mut entities = Entities::new(7);
+    let charge = |s: &mut PlayerSession, w: &World, entities: &mut Entities| {
+        s.start_draw(0, w, entities).unwrap();
+        for _ in 0..10 {
+            s.tick_draw(0, true, w, entities);
+        }
+    };
+    charge(&mut s, &w, &mut entities);
+    let roof = P + 3 * IVec3::Y;
+    w.set_block(roof, Block::GLASS);
+    assert!(w.sky_exposed(P));
+    assert!(s.release_draw(0, &w, &mut entities).is_none(), "sheltered since starting the charge");
+    assert!(!s.spinning());
+    assert_eq!(s.inventory.get(0).unwrap().damage, 0);
+    s.player.in_water = true;
+    assert!(s.start_draw(0, &w, &mut entities).is_some(), "water still permits Riptide under glass");
+    s.cancel_draw();
+    s.player.in_water = false;
+    for block in [Block::GLASS, Block::LEAVES, Block::STONE] {
+        w.set_block(roof, block);
+        assert!(!s.in_water_or_rain(&w), "{block:?}");
+        assert!(s.start_draw(0, &w, &mut entities).is_none());
+        assert!(s.start_scoping(0, &w));
+        assert!(s.using(0).unwrap().off);
+        s.stop_scoping();
+    }
+    w.set_block(roof, Block::AIR);
+    charge(&mut s, &w, &mut entities);
+    assert!(s.release_draw(0, &w, &mut entities).is_some());
+    assert!(s.spinning(), "removing the roof restores Riptide");
 }
 
 #[test]

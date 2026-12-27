@@ -1233,7 +1233,7 @@ fn ground_block(player: &Player, world: &World) -> Option<Block> {
 }
 
 /// Wind and cave ambience levels (0..1) at the listener, and whether
-/// something overhead shelters it.
+/// rain falls on a roof above it.
 fn ambience(eye: DVec3, world: &World) -> (f32, f32, bool) {
     // Inline types choose their ambient sounds explicitly, including
     // silence. Shelter still changes the sound of the rain.
@@ -1245,19 +1245,22 @@ fn ambience(eye: DVec3, world: &World) -> (f32, f32, bool) {
         return (0.0, 1.0, true);
     }
     let p = eye.floor().as_ivec3();
-    let covered = (1..=32).any(|dy| world.get_block(p + IVec3::Y * dy).is_some_and(|b| b.is_opaque()));
+    // ClientLevel.tickWeatherEffects uses MOTION_BLOCKING for rain above
+    // the camera. A glass roof leaves the wind and cave mix alone.
+    let rain_above = world.weather_surface(p.x, p.z).is_some_and(|h| h >= p.y);
     // Named Nether levels already have their biome loops. A named End
     // type can still have weather outside the End, so keep its shelter.
     if d.visuals().inline || d.skybox() != crate::world::terrain::Dimension::Overworld {
-        return (0.0, 0.0, covered);
+        return (0.0, 0.0, rain_above);
     }
+    let covered = (1..=32).any(|dy| world.get_block(p + IVec3::Y * dy).is_some_and(|b| b.is_opaque()));
     let surface = world.generator.column(p.x, p.z).height;
     let depth = (surface - p.y) as f32;
     let cave = if covered { ((depth - 4.0) / 12.0).clamp(0.0, 1.0) } else { 0.0 };
     let altitude = ((eye.y as f32 - world.generator.sea_level() as f32) / 80.0).clamp(0.0, 1.0);
     let shelter = if covered { 0.5 } else { 1.0 };
     let wind = (1.0 - cave) * (0.35 + 0.65 * altitude) * shelter;
-    (wind, cave, covered)
+    (wind, cave, rain_above)
 }
 
 /// v1.0 R17b: the sound Device option's requests to the audio thread.
