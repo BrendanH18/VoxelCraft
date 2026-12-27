@@ -395,34 +395,11 @@ enum Outcome {
     Drop,
 }
 
-/// An overlay with a carved pumpkin at `head`, for `canSpawnGolem`.
-struct WithPumpkin<'a> {
-    world: &'a World,
-    head: IVec3,
-}
-
-impl crate::physics::BlockSource for WithPumpkin<'_> {
-    fn block(&self, p: IVec3) -> Option<Block> {
-        if p == self.head { Some(Block::CARVED_PUMPKIN) } else { self.world.get_block(p) }
-    }
-}
-
 impl World {
-    /// `CarvedPumpkinBlock.canSpawnGolem`: a snow, iron or copper golem
-    /// base waits under `head`.
-    fn golem_base_at(&self, head: IVec3) -> bool {
-        let overlay = WithPumpkin { world: self, head };
-        if crate::entity::golem::pattern_at(&overlay, head).is_some() {
-            return true;
-        }
-        let below = self.get_block(head - IVec3::Y).and_then(super::copper::state);
-        below.is_some_and(|c| c.family == super::copper::Family::Block)
-    }
-
-    /// The carved pumpkin behaviour's block half: into an empty cell that
-    /// completes a golem (which `entity::golem::finish_golems` then builds).
+    /// A nearby base permits placement. Only a complete pattern can then
+    /// summon a golem in `entity::golem::finish_golems`.
     pub(super) fn place_dispensed_pumpkin(&mut self, front: IVec3) -> bool {
-        if self.get_block(front) != Some(Block::AIR) || !self.golem_base_at(front) {
+        if self.get_block(front) != Some(Block::AIR) || !crate::entity::golem::can_spawn_golem(self, front) {
             return false;
         }
         self.set_block(front, Block::CARVED_PUMPKIN);
