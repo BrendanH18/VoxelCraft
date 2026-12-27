@@ -97,6 +97,10 @@ cover input, travel, rendering and saves. [Checks during review](verification/20
 also cover silent goat jumps, the view through barriers and personal respawns.
 This build is unreleased. Owner play remains open.
 
+**A code audit on 2026-12-26** fixed eleven bugs and removed about 50,000
+lines of unused data and code. The [record](verification/2026-12-26-code-audit.md)
+lists 182 more suspected bugs that are still open.
+
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`
 bundles [1.13's mods](#v113-plan-2026-12-22) with
