@@ -581,6 +581,7 @@ impl Game {
             self.gamerules.int("random_tick_speed") as u32,
             running,
         );
+        self.resolve_shrieks();
         let block_pushes = self.world.take_block_pushes();
         self.mobs.entities.apply_block_pushes(&block_pushes);
         self.mobs.entities.stalactite_hits(self.world.stalactite_hits());

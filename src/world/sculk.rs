@@ -702,6 +702,11 @@ impl World {
         self.emit_game_event(center(p), GameEvent::Shriek, source, None);
     }
 
+    /// Whether a summoning shrieker needs the level's player trackers.
+    pub fn has_shriek_triggers(&self) -> bool {
+        !self.sculk.shriek_triggers.is_empty()
+    }
+
     /// Settles the queued shrieker triggers of summoning shriekers with the
     /// players' warning levels (`WardenSpawnTracker.tryWarn`): no warning
     /// with a warden within the 48-block box around the shrieker or any

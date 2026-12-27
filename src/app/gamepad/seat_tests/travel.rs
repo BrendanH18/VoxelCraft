@@ -12,6 +12,7 @@ use crate::app::server::tests::{cli_request, start_cli_request, start_test_serve
 use crate::world::end;
 
 mod references;
+mod shriekers;
 mod vehicles;
 
 const FEET: DVec3 = DVec3::new(4.5, 64.0, 6.5);

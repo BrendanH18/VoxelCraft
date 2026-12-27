@@ -122,6 +122,31 @@ impl Game {
             crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
     }
 
+    /// Resolve queued triggers with the players and wardens in the
+    /// current level. A player may leave while a vibration travels.
+    pub(super) fn resolve_shrieks(&mut self) {
+        if !self.world.has_shriek_triggers() {
+            return;
+        }
+        let host = self.host_present().then_some(&mut self.session);
+        let others =
+            self.agents.players.values_mut().filter(|b| b.active && !b.follows_host).map(|b| &mut b.agent.session);
+        let mut players: Vec<_> = host
+            .into_iter()
+            .chain(others)
+            .map(|s| crate::world::sculk::ShriekPlayer {
+                id: s.id,
+                pos: s.player.pos,
+                alive: !s.vitals.is_dead(),
+                spectator: s.mode == GameMode::Spectator,
+                untargetable: s.mode.is_creative(),
+                tracker: &mut s.vitals.warden,
+            })
+            .collect();
+        let entities = &self.mobs.entities;
+        self.world.resolve_shrieks(&mut players, |at| entities.warden_near(at));
+    }
+
     /// The host's level's tick, with the host's own.
     fn tick_attended(&mut self, arriving: bool) {
         // v1.0 final F11: its tickets (portals, pearls far away) load and
@@ -270,34 +295,7 @@ impl Game {
         // command block minecarts set off last tick) run their commands.
         self.sync_operators();
         self.run_command_blocks();
-        // Shriekers that heard a player check everyone's warning levels.
-        {
-            let mut players = Vec::new();
-            if host {
-                let host = &mut self.session;
-                players.push(crate::world::sculk::ShriekPlayer {
-                    id: host.id,
-                    pos: host.player.pos,
-                    alive: !host.vitals.is_dead(),
-                    spectator: host.mode == GameMode::Spectator,
-                    untargetable: host.mode.is_creative(),
-                    tracker: &mut host.vitals.warden,
-                });
-            }
-            for bot in self.agents.players.values_mut().filter(|b| b.active) {
-                let s = &mut bot.agent.session;
-                players.push(crate::world::sculk::ShriekPlayer {
-                    id: s.id,
-                    pos: s.player.pos,
-                    alive: !s.vitals.is_dead(),
-                    spectator: s.mode == GameMode::Spectator,
-                    untargetable: s.mode.is_creative(),
-                    tracker: &mut s.vitals.warden,
-                });
-            }
-            let entities = &self.mobs.entities;
-            self.world.resolve_shrieks(&mut players, |at| entities.warden_near(at));
-        }
+        self.resolve_shrieks();
         // `Block.pushEntitiesUp` for snow layers and farmland turned to dirt.
         let block_pushes = self.world.take_block_pushes();
         for &(cell, bottom, top) in &block_pushes {
