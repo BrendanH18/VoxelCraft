@@ -377,12 +377,9 @@ impl PlayerSession {
         self.weapons.stabbed.push((key, clock));
         let contact = kinetic.contact(reach.used, reach.along, reach.look.dot(motion), 1.0, true)?;
         let magic = crate::enchant::damage_bonus(reach.held.active_enchants(), crate::enchant::Creature::Other);
-        let (knockback_level, fire) = crate::mining::weapon_extras(Some(reach.held));
+        let fire = crate::mining::weapon_extras(Some(reach.held)).1;
         let pushes = if contact.knockback {
-            [
-                crate::knockback::DEFAULT_STRENGTH as f32,
-                crate::knockback::attack_strength(self.attack_knockback(), u32::from(knockback_level), false),
-            ]
+            [crate::knockback::DEFAULT_STRENGTH as f32, self.melee_knockback(Some(reach.held), false)]
         } else {
             [0.0; 2]
         };
@@ -394,16 +391,32 @@ impl PlayerSession {
         })
     }
 
+    /// LAN contacts are resolved after the session has applied Lunge. Only
+    /// the motion *before* that impulse slows down for each additional player.
+    pub fn jab_landed(&mut self, reach: &super::combat::JabReach) {
+        self.player.vel -= reach.lunge_impulse;
+        self.after_player_stab(reach.slot, reach.pushes);
+        self.player.vel += reach.lunge_impulse;
+    }
+
     /// v1.1 Track 3: a charge contact with another player hurt, knocked
     /// back or dismounted it: the wear, exhaustion and slowing of every
     /// landed stab, and `onKineticHit`'s hit cue at most every 10 ticks.
-    pub fn charge_landed(&mut self, reach: &super::combat::ChargeReach, knocked: bool) -> Option<Cue> {
-        self.after_stab(reach.slot, knocked);
+    pub fn charge_landed(&mut self, reach: &super::combat::ChargeReach, pushes: [f32; 2]) -> Option<Cue> {
+        self.after_player_stab(reach.slot, pushes);
         let clock = self.weapons.clock;
         (clock.saturating_sub(self.weapons.last_feedback) > 10).then(|| {
             self.weapons.last_feedback = clock;
             Cue::spear(reach.held.item, false, true)
         })
+    }
+
+    /// One contact costs one use, but each positive facing push slows us.
+    fn after_player_stab(&mut self, slot: usize, pushes: [f32; 2]) {
+        self.after_stab(slot, pushes[0] > 0.0);
+        if pushes[1] > 0.0 {
+            self.slow_after_knockback();
+        }
     }
 
     /// What every landed stab costs: wear and exhaustion, and the slowed,
@@ -607,8 +620,8 @@ impl PlayerSession {
         self.attack_strength(slot, 0.5)
     }
 
-    /// Lunge after a jab (`post_piercing_attack`): when allowed, wear and
-    /// exhaustion and an impulse along the horizontal look. Returns the level.
+    /// Lunge after a jab (`post_piercing_attack`): pay wear and exhaustion
+    /// when allowed and return the level for the jab's horizontal impulse.
     pub(super) fn lunge(&mut self, slot: usize) -> Option<u8> {
         let stack = self.inventory.get(slot)?;
         let level = stack.active_enchants().level(crate::enchant::Enchantment::Lunge);
@@ -624,8 +637,6 @@ impl PlayerSession {
             let _ = self.inventory.wear(slot, 1);
             self.vitals.hunger.exhaust(spear::lunge_exhaustion(level));
         }
-        let look = self.player.forward().as_dvec3();
-        self.player.vel += spear::lunge_impulse(level, look) * TICK_RATE;
         Some(level)
     }
 }
@@ -848,7 +859,7 @@ mod tests {
         assert!((reach.from - (eye + DVec3::X * range.min)).length() < 1e-6, "{reach:?}");
         assert!((reach.span.length() - (range.max - range.min)).abs() < 1e-6);
         assert_eq!(reach.damage, 3.0, "the iron spear's charged attack, as on a zombie");
-        assert!((reach.extra - 0.4).abs() < 1e-6);
+        assert_eq!(reach.pushes, [0.4, 0.0]);
     }
 
     #[test]
@@ -915,9 +926,9 @@ mod tests {
             s.tick_weapons(&mut e);
         }
         let before = s.inventory.get(0).unwrap().damage;
-        assert_eq!(s.charge_landed(&reach, false), Some(Cue::SpearWoodHit));
+        assert_eq!(s.charge_landed(&reach, stab.pushes), Some(Cue::SpearWoodHit));
         assert_eq!(s.inventory.get(0).unwrap().damage, before + 1);
-        assert_eq!(s.charge_landed(&reach, false), None, "the hit cue at most every 10 ticks");
+        assert_eq!(s.charge_landed(&reach, stab.pushes), None, "the hit cue at most every 10 ticks");
     }
 
     /// v1.4: "Mob Kabob" takes five mobs in one charge.

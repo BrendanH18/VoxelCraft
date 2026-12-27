@@ -753,6 +753,38 @@ fn items_that_are_held_and_let_go() {
 }
 
 #[test]
+fn a_refused_spear_hit_on_a_player_neither_pushes_nor_stops_the_attacker() {
+    let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
+    for veto in ["before.player.attack", "before.entity.hurt"] {
+        let mut p = Play::new("spear-pvp", events.clone(), &[veto]);
+        p.host.lan.pvp = true;
+        let at = p.feet(Who::Host) + DVec3::X * 3.5;
+        p.session(Who::Seat).player.pos = at;
+        p.session(Who::Seat).player.vel = DVec3::ZERO;
+        p.give(Who::Host, Stack::new(voxelcraft::weapons::spear(Tier::Iron), 1));
+        let s = p.session(Who::Host);
+        s.player.yaw = 0.0;
+        s.player.pitch = 0.0;
+        s.player.vel = DVec3::X * 6.0;
+        s.player.sprinting = true;
+        for _ in 0..25 {
+            s.tick_attack_strength(0);
+        }
+        p.button(Who::Host, true, true);
+        let heard = p.heard();
+        let asked = ["before.player.attack", "before.entity.hurt"];
+        assert_eq!(names(&heard), &asked[..if veto == asked[0] { 1 } else { 2 }]);
+        assert_eq!(heard[0]["entity"], Who::Seat.uuid());
+        assert_eq!(p.session(Who::Seat).vitals.health, 20.0);
+        assert_eq!(p.session(Who::Seat).player.vel, DVec3::ZERO);
+        let s = p.session(Who::Host);
+        assert!(s.player.sprinting);
+        assert_eq!(s.player.vel, DVec3::X * 6.0);
+        assert_eq!(s.inventory.get(0).unwrap().damage, 0);
+    }
+}
+
+#[test]
 fn a_spear_is_an_attack_on_each_mob_it_reaches() {
     let events = json!({"events": ["before.player.attack", "player.attack", "entity.hurt"]});
     for refused in [false, true] {

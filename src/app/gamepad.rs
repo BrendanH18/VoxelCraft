@@ -1362,11 +1362,7 @@ impl Game {
                     self.smash_players(id, &smash);
                 }
             }
-            Request::Stab(reach) => {
-                if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
-                    self.stab_players(id, &reach);
-                }
-            }
+            Request::Stab(reach) => self.stab_players(&super::lan::PlayerRef::Agent(name), &reach),
             Request::Charge(reach) => self.charge_players(&super::lan::PlayerRef::Agent(name), &reach),
             Request::Sweep { target_box, strength, held } => {
                 self.sweep_lan_players(&super::lan::PlayerRef::Agent(name), target_box, strength, held);

@@ -1003,6 +1003,31 @@ fn a_hit_with_extra_knockback_stops_an_agent_sprinting() {
 }
 
 #[test]
+fn a_cli_spear_jab_clears_held_sprint_only_when_it_pushes() {
+    use voxelcraft::player::MoveInput;
+    // Even full resistance leaves the attacker's causeExtraKnockback in effect.
+    for (distance, hit) in [(1.0, false), (3.0, true)] {
+        let (mut w, s, mut e) = scene();
+        let mut a = Agent::new(s.player.pos);
+        a.player.yaw = 0.0;
+        a.player.pitch = 0.0;
+        a.inventory.slots[0] = Some(Stack::new(weapons::spear(Tier::Wood), 1));
+        let i = spawn(&mut e, MobKind::IronGolem, s.player.pos.x + distance, s.player.pos.z);
+        charge(&mut a.session, 20);
+        a.hold(MoveInput { forward: 1.0, sprint: true, ..Default::default() }, false, false);
+        a.player.sprinting = true;
+        a.player.vel = DVec3::X * 5.0;
+        a.execute(Command::Attack, &mut w, &mut e, &[]).unwrap();
+        assert_eq!(lost_kind(&e, i) > 0.0, hit);
+        assert_eq!(e.mobs[i].vel, DVec3::ZERO);
+        assert_eq!(a.player.vel.x, if hit { 3.0 } else { 5.0 });
+        assert_eq!(a.player.sprinting, !hit);
+        assert_eq!(a.movement_input().sprint, !hit);
+        assert_eq!(a.movement_input().forward, 1.0);
+    }
+}
+
+#[test]
 fn a_critical_hit_never_sweeps() {
     let (w, mut s, mut e) = scene();
     let c = crowd(&mut e);

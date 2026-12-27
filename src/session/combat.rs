@@ -114,11 +114,13 @@ pub struct JabReach {
     pub span: DVec3,
     pub margin: f64,
     pub damage: f32,
-    /// The attacker's feet and Java yaw, for the hurt push and the 0.4
-    /// stab push plus Knockback's (`extra`).
+    /// The attacker's feet and Java yaw, for the hurt and facing pushes.
     pub origin: DVec3,
     pub yaw: f32,
-    pub extra: f32,
+    /// The fixed push and `getKnockback`, in order, as on a charge.
+    pub pushes: [f32; 2],
+    /// `postPiercingAttack` adds this after all the stab slowdowns.
+    pub lunge_impulse: DVec3,
     /// Fire Aspect's seconds of fire.
     pub fire: f32,
     /// The spear's slot.
@@ -159,7 +161,7 @@ pub struct ChargeStab {
     /// enchantments' bonus, when the contact deals damage.
     pub damage: Option<f32>,
     /// `causeExtraKnockback`'s two pushes along the attacker's yaw, 0.4 and
-    /// the Knockback level's (zero when the contact doesn't knock back).
+    /// `getKnockback` (both zero when the contact doesn't knock back).
     pub pushes: [f32; 2],
     pub dismount: bool,
     /// Fire Aspect's seconds of fire, for a hurt.
@@ -206,6 +208,16 @@ pub struct Smash {
 }
 
 impl Outcome {
+    /// Adapters must release held sprint when `causeExtraKnockback` ran.
+    /// Every affected jab target gets the fixed push, even at full resistance.
+    pub fn sprint_cancelled(&self) -> bool {
+        match *self {
+            Self::Hit { sprint_cancelled, .. } => sprint_cancelled,
+            Self::Jab { hits, .. } => hits > 0,
+            Self::Missed { .. } => false,
+        }
+    }
+
     /// The sounds Java's `Player.attack` plays for this hit, in order. A
     /// deflected fireball plays only `nodamage` (`deflectProjectile`); a
     /// fence knot, item frame or painting none (`skipAttackInteraction`).
@@ -1095,7 +1107,10 @@ impl PlayerSession {
         {
             hits = hits.saturating_add(self.stab_interactions(world, entities, slot, segment, range.margin, None));
         }
-        let lunge = if self.inventory.get(slot).is_some() { self.lunge(slot) } else { None };
+        let lunge = self.lunge(slot);
+        let lunge_impulse =
+            lunge.map_or(DVec3::ZERO, |level| crate::weapons::spear::lunge_impulse(level, look) * knockback::TICK_RATE);
+        self.player.vel += lunge_impulse;
         if lunge.is_some() && self.inventory.get(slot).is_none() {
             tool_broken = Some(stack.item);
         }
@@ -1108,7 +1123,8 @@ impl PlayerSession {
             damage: base + sharpness,
             origin: self.player.pos,
             yaw,
-            extra: knockback::DEFAULT_STRENGTH as f32 + extra,
+            pushes: [knockback::DEFAULT_STRENGTH as f32, extra],
+            lunge_impulse,
             fire,
             slot,
         });

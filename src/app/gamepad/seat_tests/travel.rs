@@ -267,11 +267,12 @@ fn melee_attacks_cannot_hit_a_host_at_the_same_position_in_another_level() {
             damage: 4.0,
             origin: FEET,
             yaw: -90.0,
-            extra: 0.0,
+            pushes: [0.4, 0.0],
+            lunge_impulse: DVec3::ZERO,
             fire: 0.0,
             slot: 0,
         };
-        g.stab_players(id, &jab);
+        g.stab_players(&crate::app::lan::PlayerRef::Agent(SEAT.to_owned()), &jab);
         assert!(g.agents.players[CLI].agent.session.vitals.health < before);
     })
     .unwrap();

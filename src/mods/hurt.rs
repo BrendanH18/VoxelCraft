@@ -185,6 +185,14 @@ impl Mods {
 
 /// The player's side, for `Vitals::hurt` and the shield.
 impl crate::simulation::survival::Vitals {
+    /// A spear still pushes after a shield or the hurt cooldown stops its
+    /// damage. Distinguish a mod's veto without asking about the hit again.
+    pub fn mod_refused_player_hit(&self, amount: f32, by: crate::entity::PlayerId) -> bool {
+        let Some(g) = &self.gate else { return false };
+        let told = Told { amount: Some(amount), ..Told::new("player_attack", Some(Owner::Player(by))) };
+        g.asked().is_some_and(|a| a.refused && a.told == told && a.tick == g.mods.tick())
+    }
+
     /// Whether a mod refuses this hit of `amount`.
     pub(crate) fn mods_refuse(&self, amount: f32, told: impl Into<Told>) -> bool {
         self.gate.as_ref().is_some_and(|g| g.refuses(amount, told.into(), || g.player()))

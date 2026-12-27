@@ -3271,7 +3271,7 @@ impl Game {
                 // The host's sprint follows the held key, which Java's client also re-engages.
                 hands::Request::StopSprint => {}
                 hands::Request::Smash(smash) => self.smash_players(crate::entity::PlayerId::HOST, &smash),
-                hands::Request::Stab(reach) => self.stab_players(crate::entity::PlayerId::HOST, &reach),
+                hands::Request::Stab(reach) => self.stab_players(&lan::PlayerRef::Host, &reach),
                 hands::Request::Charge(reach) => self.charge_players(&lan::PlayerRef::Host, &reach),
                 hands::Request::Popup(text) | hands::Request::Overlay(text) => self.show_popup(&text),
                 hands::Request::ActionBar(text) => self.view.bar.show(voxelcraft::text::Text::plain(text)),

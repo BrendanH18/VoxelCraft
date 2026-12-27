@@ -351,6 +351,60 @@ fn alex(host: &mut Game) -> &mut voxelcraft::session::PlayerSession {
 }
 
 #[test]
+fn a_guests_spear_still_pushes_a_blocking_host_and_stops_the_guest_sprinting() {
+    use crate::app::keys::Action;
+    use voxelcraft::session::hands::SHIELD_DELAY;
+
+    let (dir, mut host, mut guest) = desktop("spear-shield");
+    host.world.load_test_column(glam::IVec2::ZERO, 199);
+    host.lan.pvp = true;
+    host.session.set_mode(GameMode::Survival);
+    host.session.player.pos = AT + DVec3::X * 3.5;
+    host.session.player.vel = DVec3::ZERO;
+    host.session.player.yaw = std::f32::consts::PI;
+    host.body.actions.selected = 0;
+    host.session.inventory.slots[0] = Some(Stack::new(Item::SHIELD, 1));
+    assert!(host.session.start_blocking(0));
+    for _ in 0..SHIELD_DELAY {
+        host.session.tick_blocking(0, true);
+    }
+    let s = alex(&mut host);
+    s.set_mode(GameMode::Survival);
+    s.player.pos = AT;
+    s.player.vel = DVec3::X * 5.0;
+    s.player.sprinting = true;
+    s.inventory.slots[0] = Some(Stack::new(voxelcraft::weapons::spear(Tier::Iron), 1));
+    for _ in 0..25 {
+        s.tick_attack_strength(0);
+    }
+    send(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.body.actions.selected = 0;
+    guest.settings.toggle_sprint = false;
+    for key in [Action::Forward, Action::Sprint] {
+        guest.keys.insert(guest.settings.keys.get(key));
+    }
+    (guest.session.player.yaw, guest.session.player.pitch) = (0.0, 0.0);
+    guest.attack_button(true);
+    settle(&mut host, &mut guest);
+    let peer = &mut host.lan.peers[0];
+    assert!(peer.input.movement().sprint);
+    peer.last_input = Instant::now();
+    host.drive_lan(0.05);
+    assert_eq!(host.session.vitals.health, 20.0);
+    assert_eq!(host.session.stats.get(Custom::DamageBlockedByShield), 30);
+    assert!((host.session.player.vel.x - 8.0).abs() < 1e-6, "only the fixed facing push");
+    let a = &host.agents.players[GUEST].agent;
+    assert_eq!(a.player.vel, DVec3::X * 3.0);
+    assert!(!a.player.sprinting && !a.movement_input().sprint);
+    assert_eq!(a.movement_input().forward, 1.0);
+    send(&mut host, &mut guest);
+    assert!(!guest.session.player.sprinting);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_blast_checks_the_host_and_guest_shields_from_each_players_side() {
     use voxelcraft::combat_cues::Cue;
     use voxelcraft::entity::trident::Owner;

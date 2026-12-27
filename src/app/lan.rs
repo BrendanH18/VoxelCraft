@@ -2688,12 +2688,8 @@ impl Game {
                                 self.smash_players(id, &smash);
                             }
                         }
-                        Request::Stab(reach) => {
-                            if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
-                                self.stab_players(id, &reach);
-                            }
-                        }
-                        Request::Charge(reach) => self.charge_players(&PlayerRef::Agent(name.clone()), &reach),
+                        Request::Stab(reach) => self.stab_players(&fighter, &reach),
+                        Request::Charge(reach) => self.charge_players(&fighter, &reach),
                         Request::Sweep { target_box, strength, held } => {
                             self.sweep_lan_players(&PlayerRef::Agent(name.clone()), target_box, strength, held);
                         }
@@ -4776,34 +4772,95 @@ impl Game {
         }
     }
 
-    /// v1.0 round 2 R1: a spear jab's stab on the players along its reach
-    /// (`PiercingWeapon.attack` takes every entity it crosses), when the
-    /// host allows PvP: hurt as a player attack and pushed.
-    pub(super) fn stab_players(
-        &mut self,
-        attacker: crate::entity::PlayerId,
-        reach: &voxelcraft::session::combat::JabReach,
-    ) {
+    /// Hands requests can wait until other input has been processed. Both
+    /// the attacker and the targets must still be in combat in this level.
+    fn spear_attacker(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
         if self.lan.host.is_none() || !self.lan.pvp {
-            return;
+            return None;
         }
-        let struck: Vec<PlayerRef> = self
-            .combat_players()
-            .filter(|(_, s)| s.id != attacker && s.mode != GameMode::Spectator)
-            .filter(|(_, s)| {
-                let (min, max) = s.player.collision_shape().aabb(s.player.pos);
-                voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
-            })
-            .map(|(who, _)| who)
-            // v1.6 Track 5: `PiercingWeapon.canHitEntity` passes over a
-            // player the attacker can't harm (`canHarmPlayer`).
-            .filter(|who| self.teams_allow_hit(who, attacker))
-            .collect();
+        let s = match who {
+            PlayerRef::Host => self.host_present().then_some(&self.session)?,
+            PlayerRef::Agent(name) => &self.agents.players.get(name).filter(|b| b.active)?.agent.session,
+        };
+        (s.mode.can_interact() && !s.vitals.is_dead() && s.sleeping.is_none()).then_some(s)
+    }
+
+    /// Both kinds of spear attack use `PiercingWeapon.canHitEntity`. Exclude
+    /// allies with friendly fire off and fellow riders before contact cooldowns.
+    fn spear_targets(
+        &self,
+        attacker: &voxelcraft::session::PlayerSession,
+        from: DVec3,
+        span: DVec3,
+        margin: f64,
+    ) -> impl Iterator<Item = (PlayerRef, &voxelcraft::session::PlayerSession)> {
+        let (id, vehicle) = (attacker.id, attacker.player.vehicle);
+        self.combat_players().filter(move |(who, s)| {
+            let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+            s.id != id
+                && s.mode != GameMode::Spectator
+                && (vehicle.is_none() || vehicle != s.player.vehicle)
+                && voxelcraft::weapons::spear::stab_hits(&self.world, from, span, min, max, margin)
+                && self.teams_allow_hit(who, id)
+        })
+    }
+
+    /// Whether the stab hurt the player. A mod refusing either the attack
+    /// or its damage cancels the whole contact, including its pushes.
+    fn spear_hit(
+        &mut self,
+        by: crate::entity::PlayerId,
+        target: &PlayerRef,
+        slot: usize,
+        damage: Option<f32>,
+        (origin, yaw): (DVec3, f32),
+        fire: f32,
+    ) -> Option<bool> {
+        if self.mods_refuse_attack(by, target, slot) {
+            return None;
+        }
+        let Some(amount) = damage else { return Some(false) };
+        let (_, _, hurt) = self.hurt_player_ref(target, amount, (origin, yaw, 0.0), fire, by)?;
+        if !hurt && self.player(target)?.vitals.mod_refused_player_hit(amount, by) {
+            return None;
+        }
+        Some(hurt)
+    }
+
+    /// Java 26.4.1 `Player.stabAttack` calls `causeExtraKnockback` even
+    /// when damage was blocked or on cooldown. Each facing push acts on
+    /// the motion left by the last one, with the target's own resistance.
+    fn spear_pushes(&mut self, attacker: &PlayerRef, target: &PlayerRef, yaw: f32, strengths: [f32; 2]) {
+        let pushes = strengths.map(|k| (k > 0.0).then(|| knockback::Push::facing(f64::from(k), yaw)));
+        let entities = &mut self.mobs.entities;
+        let jitter = &mut || f64::from(entities.roll_range(0.0, 1.0));
+        match target {
+            PlayerRef::Host => self.session.shoved(pushes, jitter),
+            PlayerRef::Agent(name) => {
+                if let Some(b) = self.agents.players.get_mut(name) {
+                    b.agent.session.shoved(pushes, jitter);
+                }
+            }
+        }
+        if let PlayerRef::Agent(name) = attacker {
+            self.stop_sprint(name);
+        }
+    }
+
+    /// A jab reaches every eligible player along its segment.
+    pub(super) fn stab_players(&mut self, attacker: &PlayerRef, reach: &voxelcraft::session::combat::JabReach) {
+        let Some(me) = self.spear_attacker(attacker) else { return };
+        let attacker_id = me.id;
+        let struck: Vec<_> = self.spear_targets(me, reach.from, reach.span, reach.margin).map(|(who, _)| who).collect();
         for who in struck {
-            if self.mods_refuse_attack(attacker, &who, reach.slot) {
+            let from = (reach.origin, reach.yaw);
+            if self.spear_hit(attacker_id, &who, reach.slot, Some(reach.damage), from, reach.fire).is_none() {
                 continue;
             }
-            self.hurt_player_ref(&who, reach.damage, (reach.origin, reach.yaw, reach.extra), reach.fire, attacker);
+            self.spear_pushes(attacker, &who, reach.yaw, reach.pushes);
+            if let Some(me) = self.player_mut(attacker) {
+                me.jab_landed(reach);
+            }
         }
     }
 
@@ -4816,53 +4873,27 @@ impl Game {
     /// not it hurt, the dismount, Fire Aspect after a hurt, and the
     /// attacker's wear, exhaustion and hit cue.
     pub(super) fn charge_players(&mut self, attacker: &PlayerRef, reach: &voxelcraft::session::combat::ChargeReach) {
-        if self.lan.host.is_none() || !self.lan.pvp {
-            return;
-        }
-        let Some(attacker_id) = self.player(attacker).map(|s| s.id) else { return };
+        let Some(me) = self.spear_attacker(attacker) else { return };
+        let attacker_id = me.id;
         let mut struck: Vec<(PlayerRef, crate::entity::PlayerId, DVec3, f64)> = self
-            .combat_players()
-            .filter(|(_, s)| s.id != attacker_id && s.mode != GameMode::Spectator)
-            .filter(|(_, s)| {
-                let (min, max) = s.player.collision_shape().aabb(s.player.pos);
-                voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
-            })
+            .spear_targets(me, reach.from, reach.span, reach.margin)
             .map(|(who, s)| {
                 let motion = s.motion(&self.mobs.entities);
                 (who, s.id, motion, s.player.pos.distance_squared(reach.from))
             })
-            // v1.6 Track 5: `KineticWeapon.damageEntities` finds its targets
-            // with `PiercingWeapon.canHitEntity`, which passes over a
-            // player the attacker can't harm: a teammate with friendly fire
-            // off is neither hurt nor pushed nor dismounted.
-            .filter(|(who, ..)| self.teams_allow_hit(who, attacker_id))
             .collect();
         struck.sort_by(|a, b| a.3.total_cmp(&b.3));
         for (who, id, motion, _) in struck {
             let Some(stab) = self.player_mut(attacker).and_then(|s| s.charge_contact(reach, id, motion)) else {
                 continue;
             };
-            if self.mods_refuse_attack(attacker_id, &who, reach.slot) {
+            let from = (reach.origin, reach.yaw);
+            let Some(hurt) = self.spear_hit(attacker_id, &who, reach.slot, stab.damage, from, stab.fire) else {
                 continue;
-            }
-            let hurt = stab.damage.is_some_and(|damage| {
-                self.hurt_player_ref(&who, damage, (reach.origin, reach.yaw, 0.0), stab.fire, attacker_id)
-                    .is_some_and(|(_, _, landed)| landed)
-            });
+            };
             let knocked = stab.pushes[0] > 0.0;
             if knocked {
-                let pushes =
-                    stab.pushes.map(|k| (k > 0.0).then(|| crate::knockback::Push::facing(f64::from(k), reach.yaw)));
-                let entities = &mut self.mobs.entities;
-                let jitter = &mut || f64::from(entities.roll_range(0.0, 1.0));
-                match &who {
-                    PlayerRef::Host => self.session.shoved(pushes, jitter),
-                    PlayerRef::Agent(name) => {
-                        if let Some(b) = self.agents.players.get_mut(name) {
-                            b.agent.session.shoved(pushes, jitter);
-                        }
-                    }
-                }
+                self.spear_pushes(attacker, &who, reach.yaw, stab.pushes);
             }
             let dismounted = stab.dismount && self.dismount_player_ref(&who);
             if hurt {
@@ -4872,7 +4903,7 @@ impl Game {
                 && let Some(me) = self.player_mut(attacker)
             {
                 let eye = me.player.eye();
-                if let Some(cue) = me.charge_landed(reach, knocked) {
+                if let Some(cue) = me.charge_landed(reach, stab.pushes) {
                     super::items::weapon_sound(&mut self.audio, cue, eye);
                 }
             }
@@ -5103,7 +5134,11 @@ impl Game {
             return false;
         };
         let Some(me) = self.player_mut(attacker) else { return false };
-        if me.cannot_attack_with(slot, 5) {
+        // `Minecraft.startAttack` always dispatches a spear to the piercing
+        // attack, even with a player under the ordinary melee crosshair.
+        if me.inventory.get(slot).is_some_and(|s| voxelcraft::weapons::is_spear(s.item))
+            || me.cannot_attack_with(slot, 5)
+        {
             return false;
         }
         // v1.13 Track 5: a mod can refuse the attack before anything changes.

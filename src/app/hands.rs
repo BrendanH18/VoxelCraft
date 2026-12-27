@@ -178,6 +178,9 @@ impl Actor<'_> {
         if result.is_err_and(|e| e == voxelcraft::session::mod_events::REFUSED) {
             return true;
         }
+        if result.as_ref().is_ok_and(Outcome::sprint_cancelled) {
+            self.requests.push(Request::StopSprint);
+        }
         if let Ok(Outcome::Jab { tool_broken, attack, hit, lunge, from, reach, .. }) = result {
             super::items::weapon_sound(self.audio, attack, from);
             if let Some(hit) = hit {
@@ -202,7 +205,7 @@ impl Actor<'_> {
         {
             return true;
         }
-        let Ok(Outcome::Hit { tool_broken, sprint_cancelled, smash, sweep_box, strength, .. }) = result else {
+        let Ok(Outcome::Hit { tool_broken, smash, sweep_box, strength, .. }) = result else {
             return false;
         };
         if let Some(target_box) = sweep_box {
@@ -217,9 +220,6 @@ impl Actor<'_> {
                 voxelcraft::weapons::mace::wind_burst_blocks(self.world, center);
             }
             self.requests.push(Request::Smash(smash));
-        }
-        if sprint_cancelled {
-            self.requests.push(Request::StopSprint);
         }
         if let Some(item) = tool_broken {
             self.tool_broke(item);
@@ -378,8 +378,13 @@ impl Actor<'_> {
         self.session.tick_scoping(self.body.actions.selected, acting && self.body.right_held);
         self.session.tick_tooting(self.body.actions.selected, acting && self.body.right_held);
         self.eat(acting);
+        let sprinting = self.session.player.sprinting;
         if let Some(shot) = self.session.tick_draw(self.body.actions.selected, acting, self.world, self.entities) {
             self.present_shot(shot);
+        }
+        // A charge can hurt without pushing. Only a knockback stops sprint.
+        if sprinting && !self.session.player.sprinting {
+            self.requests.push(Request::StopSprint);
         }
         if let Some(reach) = self.session.take_charge_reach() {
             self.requests.push(Request::Charge(reach));

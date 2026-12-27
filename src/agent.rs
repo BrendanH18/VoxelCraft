@@ -709,7 +709,7 @@ impl Agent {
                         return Err("nothing to attack within reach".into());
                     }
                     // Java's `causeExtraKnockback` stops the sprint until it is asked for again.
-                    crate::session::combat::Outcome::Hit { sprint_cancelled: true, .. } => self.stop_sprint(),
+                    _ if outcome.sprint_cancelled() => self.stop_sprint(),
                     _ => {}
                 }
             }

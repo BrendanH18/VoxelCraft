@@ -17,6 +17,7 @@ use crate::world::block::Block;
 use crate::world::terrain::{Dimension, Generator};
 
 mod operator;
+mod spears;
 mod travel;
 
 /// A desktop world with one controller player.
