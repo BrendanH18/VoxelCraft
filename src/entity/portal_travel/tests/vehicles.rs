@@ -123,6 +123,56 @@ fn parked_riders_keep_their_stack_and_villager_data_on_gateways_and_level_change
 }
 
 #[test]
+fn a_parked_passenger_keeps_its_cure_or_trader_deadline_across_levels_and_reload() {
+    use crate::entity::wandering_trader::HOME_RADIUS;
+    let rider = PlayerId(7);
+    let origin = DVec3::new(1., 70., 1.);
+    let home = IVec3::new(5, 70, 8);
+    for kind in [MobKind::ZombieVillager, MobKind::WanderingTrader] {
+        let mut from = Entities::new(11);
+        let boat = from.spawn_cart(CartKind::Boat { wood: 0, chest: false }, origin);
+        from.cart_mut(boat).unwrap().rider = Some(rider);
+        from.spawn(kind, origin);
+        let m = &mut from.mobs[0];
+        m.riding = Some(boat);
+        if kind == MobKind::ZombieVillager {
+            m.convert_left = 83.5;
+            m.convert_tick = 0.25;
+            m.convert_by = Some(rider);
+        } else {
+            let t = m.trader.as_mut().unwrap();
+            t.despawn = 345.;
+            t.home = Some(home);
+            t.destination = Some(home.as_dvec3());
+            m.restrict = Some((home, HOME_RADIUS));
+        }
+        assert!(from.park_riders(boat, &[rider]));
+        let mut to = Entities::new(12);
+        to.dimension = crate::world::terrain::Dimension::Nether;
+        let boat = to.transfer_vehicle(&mut from, rider, origin + DVec3::X * 8., DVec3::ZERO, 0.).unwrap();
+        let check = |level: &Entities| {
+            assert_eq!(level.mobs.len(), 1);
+            let m = &level.mobs[0];
+            assert_eq!((m.kind, m.riding), (kind, Some(boat)));
+            if kind == MobKind::ZombieVillager {
+                assert_eq!((m.convert_left, m.convert_tick, m.convert_by), (83.5, 0.25, Some(rider)));
+            } else {
+                let t = m.trader.as_ref().unwrap();
+                assert_eq!((t.despawn, t.home, t.destination), (345., Some(home), Some(home.as_dvec3())));
+                assert_eq!(m.restrict, Some((home, HOME_RADIUS)));
+            }
+        };
+        check(&to);
+        let mut props = std::collections::BTreeMap::new();
+        to.save_props(&mut props);
+        let mut reopened = Entities::new(13);
+        reopened.dimension = to.dimension;
+        reopened.load_props(&props);
+        check(&reopened);
+    }
+}
+
+#[test]
 fn a_boat_without_a_player_seats_even_a_deep_stack_on_the_first_ride_tick() {
     let mut from = Entities::new(1);
     let id = from.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::ZERO);
