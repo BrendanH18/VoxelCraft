@@ -2421,7 +2421,7 @@ impl Entities {
         for offset in [side, -side, DVec3::X * 1.5, DVec3::NEG_X * 1.5, DVec3::Z * 1.5, DVec3::NEG_Z * 1.5] {
             for dy in [0., 1., -1.] {
                 let mut pos = m.pos + offset + DVec3::Y * dy;
-                if !physics::overlaps_solid(world, pos, crate::player::SHAPE)
+                if crate::world::dismount::can_dismount_to(world, pos, crate::player::SHAPE)
                     && !physics::touches_block(world, pos, crate::player::SHAPE, |b| b.is_lava())
                 {
                     let mut velocity = DVec3::NEG_Y;
@@ -2872,6 +2872,31 @@ mod tests {
         let pos = restored.dismount_animal(&world(), PlayerId(4)).unwrap();
         assert!(!physics::overlaps_solid(&world(), pos, crate::player::SHAPE));
     }
+    #[test]
+    fn dismount_skips_the_side_where_the_rider_would_cross_the_border() {
+        use crate::entity::minecart::CartKind;
+
+        let mut w = world();
+        let mut e = Entities::new(3);
+        let at = DVec3::new(5.5, 140., 5.5);
+        w.border.set_center(5.5, 4.5);
+        w.border.set_size(4.4);
+        for kind in [CartKind::Rideable, CartKind::Boat { wood: 0, chest: false }] {
+            let id = e.spawn_cart(kind, at);
+            let cart = e.cart_mut(id).unwrap();
+            cart.yaw = std::f32::consts::PI;
+            cart.rider = Some(PlayerId::HOST);
+            assert_eq!(e.dismount(&w, PlayerId::HOST), Some(at - DVec3::Z));
+        }
+        e.spawn(MobKind::Horse, at);
+        e.ensure_mob_ids();
+        e.mobs[0].yaw = 0.;
+        e.mobs[0].mount.as_mut().unwrap().rider = Some(PlayerId::HOST);
+        let pos = e.dismount(&w, PlayerId::HOST).unwrap();
+        let (min, max) = crate::player::SHAPE.aabb(pos);
+        assert!(pos.z < at.z && w.border.contains_box(min, max));
+    }
+
     #[test]
     fn charged_jump_uses_mount_attribute_and_armor_reduces_damage_without_wear() {
         assert_eq!(jump_charge(10), 1.);

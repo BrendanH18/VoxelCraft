@@ -689,27 +689,36 @@ impl Entities {
             let chunk = world.entity_chunk(p);
             (!world.chunk_loaded(chunk)).then_some(chunk)
         };
+        // Java saves a root with its whole passenger tree. In particular a
+        // portal can land a seat over an unloaded edge before the next ride
+        // tick. Give every intermediate mount the root's storage decision.
+        let mut passenger_chunks = FxHashMap::default();
+        let mut passengers = super::passengers::PassengerIndex::new(&self.mobs);
+        if !passengers.is_empty() {
+            let mut place = |id, pos, pinned| {
+                let riders = passengers.take_tree(id, &self.mobs);
+                if riders.is_empty() {
+                    return;
+                }
+                let chunk = if pinned || ancestors.contains(&id) { None } else { away(pos) };
+                for parent in riders.into_iter().filter_map(|i| self.mobs[i].riding) {
+                    passenger_chunks.insert(parent, chunk);
+                }
+            };
+            for c in &self.minecarts {
+                place(c.id, c.pos, c.occupied());
+            }
+            for m in self.mobs.iter().filter(|m| m.uid != 0 && m.riding.is_none()) {
+                let perched = m.animal.as_ref().is_some_and(|a| a.perched.is_some());
+                place(super::mounts::MOB_VEHICLE | m.uid, m.pos, perched || m.player_riders().next().is_some());
+            }
+        }
         let storage = &mut self.storage;
-        // Carts and boats are root vehicles; one carrying a player stays with them.
-        let mut stored_carts: FxHashMap<u32, IVec3> = FxHashMap::default();
         unload(
             &mut self.minecarts,
             |c| if c.occupied() || ancestors.contains(&c.id) { None } else { away(c.pos) },
-            |chunk, c| {
-                stored_carts.insert(c.id, chunk);
-                storage.entry(chunk).minecarts.push(c);
-            },
+            |chunk, c| storage.entry(chunk).minecarts.push(c),
         );
-        // v1.14 Track 5: any mob that carries one, a spider or a chicken too.
-        let ridden: rustc_hash::FxHashSet<u32> = self.mobs.iter().filter_map(|m| m.riding).collect();
-        let horse_chunks: FxHashMap<_, _> = self
-            .mobs
-            .iter()
-            .filter(|m| ridden.contains(&(super::mounts::MOB_VEHICLE | m.uid)))
-            .map(|m| {
-                (super::mounts::MOB_VEHICLE | m.uid, (world.entity_chunk(m.pos), m.player_riders().next().is_some()))
-            })
-            .collect();
         // R13b: raid members leaving with their chunk, which the raid keeps
         // counting until its next `updateRaiders`.
         let mut departed: Vec<(u32, super::raid::Departed)> = Vec::new();
@@ -719,19 +728,8 @@ impl Entities {
                 if m.player_riders().next().is_some() || ancestors.contains(&(super::mounts::MOB_VEHICLE | m.uid)) {
                     return None;
                 }
-                if let Some(vehicle) = m.riding
-                    && let Some(&(chunk, ridden)) = horse_chunks.get(&vehicle)
-                {
-                    return if ridden || world.chunk_loaded(chunk) { None } else { Some(chunk) };
-                }
-                if let Some(cart) = m.riding {
-                    // Passengers go with their vehicle, wherever they stand.
-                    if let Some(&chunk) = stored_carts.get(&cart) {
-                        return Some(chunk);
-                    }
-                    if self.minecarts.iter().any(|c| c.id == cart) {
-                        return None;
-                    }
+                if let Some(&chunk) = m.riding.and_then(|id| passenger_chunks.get(&id)) {
+                    return chunk;
                 }
                 let perched = m.animal.as_ref().is_some_and(|a| a.perched.is_some());
                 if perched { None } else { away(m.pos) }
@@ -1535,16 +1533,21 @@ mod tests {
         s.rider = Some(PlayerId(2));
         e.spawn(MobKind::Parrot, at(85.5, 4.5));
         e.mobs.last_mut().unwrap().animal.as_mut().unwrap().perched = Some(0);
+        e.spawn(MobKind::Chicken, at(60.5, 4.5));
         e.ensure_mob_ids();
+        let pig_seat = super::super::mounts::MOB_VEHICLE | e.mobs[0].uid;
+        e.mobs.last_mut().unwrap().riding = Some(pig_seat);
         w.unload_test_column(IVec2::new(2, 0));
         e.sync_chunk_entities(&mut w);
-        assert_eq!(e.stored_entities(), 2, "the cart and its passenger");
+        assert_eq!(e.stored_entities(), 3, "the cart, the pig aboard it and the chicken riding the pig");
         assert_eq!(e.minecarts.iter().map(|c| c.id).collect::<Vec<_>>(), [ridden]);
         assert_eq!(e.mobs.iter().map(|m| m.kind).collect::<Vec<_>>(), [MobKind::Horse, MobKind::Parrot]);
         w.load_test_column(IVec2::new(2, 0), GROUND);
         e.sync_chunk_entities(&mut w);
         let pig = e.mobs.iter().find(|m| m.kind == MobKind::Pig).unwrap();
         assert_eq!(pig.riding, Some(cart));
+        let chicken = e.mobs.iter().find(|m| m.kind == MobKind::Chicken).unwrap();
+        assert_eq!(chicken.riding, Some(pig_seat));
         assert!(e.minecarts.iter().any(|c| c.id == cart));
     }
 

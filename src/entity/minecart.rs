@@ -292,6 +292,8 @@ pub struct Minecart {
     /// v1.0 Track 6: a boat's lead (`AbstractBoat implements Leashable`),
     /// saved after the riders.
     pub leash: Option<super::leash::Leash>,
+    /// The saved holder to look up on the first leash tick in a new level.
+    pub(super) portal_leash: Option<super::portal_travel::PortalLeash>,
     /// Ticks the lead's holder has been missing; never saved.
     pub(crate) leash_wait: u16,
     /// `LeashData.angularMomentum`; never saved.
@@ -389,6 +391,7 @@ impl Minecart {
             honey_sliding: false,
             passengers: 0,
             leash: None,
+            portal_leash: None,
             leash_wait: 0,
             leash_spin: 0.0,
             leash_pos: None,
@@ -487,6 +490,14 @@ impl Minecart {
     }
     pub fn occupied(&self) -> bool {
         self.rider.is_some() || self.second_rider.is_some()
+    }
+
+    /// Boat attachments depend on the number of direct riders, including
+    /// before the first tick after loading. Return the first mob's index.
+    pub(super) fn update_seats(&mut self, mobs: usize) -> usize {
+        let players = usize::from(self.rider.is_some()) + usize::from(self.second_rider.is_some());
+        self.passengers = (players + mobs).min(255) as u8;
+        players
     }
 
     pub fn slot_count(&self) -> usize {
@@ -853,7 +864,7 @@ impl Minecart {
                         continue;
                     }
                     let pos = DVec3::new(at.x as f64 + 0.5, at.y as f64 + floor, at.z as f64 + 0.5);
-                    if !physics::overlaps_solid(world, pos, shape) {
+                    if crate::world::dismount::can_dismount_to(world, pos, shape) {
                         return pos;
                     }
                 }
@@ -2027,10 +2038,7 @@ impl super::Entities {
                     }
                 }
             }
-            let player_passengers =
-                usize::from(self.minecarts[i].rider.is_some()) + usize::from(self.minecarts[i].second_rider.is_some());
-            let aboard = player_passengers + riders_of(&riders, id).len();
-            self.minecarts[i].passengers = aboard.min(255) as u8;
+            let player_passengers = self.minecarts[i].update_seats(riders_of(&riders, id).len());
             for (offset, &(_, j)) in riders_of(&riders, id).iter().enumerate() {
                 let mob = &mut self.mobs[j];
                 let passenger_index = player_passengers + offset;

@@ -1131,10 +1131,6 @@ pub trait MobWorld: BlockSource {
 
     /// Whether the chunk containing `p` is loaded.
     fn loaded(&self, p: IVec3) -> bool;
-    /// `WorldBorder.isWithinBounds(AABB)` for target selectors.
-    fn within_world_border(&self, _min: DVec3, _max: DVec3) -> bool {
-        true
-    }
     /// Entity-ticking ticket, distinct from terrain loaded for rendering.
     fn entity_ticking(&self, p: IVec3) -> bool {
         self.loaded(p)
@@ -1431,9 +1427,6 @@ impl MobWorld for World {
     }
     fn loaded(&self, p: IVec3) -> bool {
         self.is_loaded(p)
-    }
-    fn within_world_border(&self, min: DVec3, max: DVec3) -> bool {
-        self.border.contains_box(min, max)
     }
     fn entity_ticking(&self, p: IVec3) -> bool {
         self.is_entity_ticking(p)
@@ -3529,6 +3522,7 @@ impl Entities {
         props.insert("items".to_string(), self.items_to_string());
         props.insert("orbs".to_string(), self.orbs_to_string());
         props.insert("minecarts".to_string(), self.minecarts_to_string());
+        self.save_portal_boat_leashes(props);
         props.insert("decor".to_string(), self.decor_to_string());
         self.save_displays(props);
         props.insert("villagers".to_string(), self.villagers_to_string());
@@ -3579,12 +3573,21 @@ impl Entities {
         if let Some(carts) = props.get("minecarts") {
             let uuids = holder::read(props, holder::KEYS[3]);
             self.load_tagged_minecarts(carts, &tags::read(props, saved_motion::TAG_KEYS[3]), &uuids);
+            if let Some(text) = props.get(portal_travel::PORTAL_BOAT_LEASHES_KEY) {
+                self.load_portal_boat_leashes(text);
+            }
         }
         if let Some(v) = props.get("villagers") {
             self.load_villagers(v);
         }
         if let Some(n) = props.get("nether_mobs") {
             self.load_nether_mobs(n);
+        }
+        if !self.minecarts.is_empty() {
+            let mut riders = passengers::PassengerIndex::new(&self.mobs);
+            for cart in &mut self.minecarts {
+                cart.update_seats(riders.take_direct(cart.id).len());
+            }
         }
         if let Some(t) = props.get("tridents") {
             self.load_tridents_json(t);

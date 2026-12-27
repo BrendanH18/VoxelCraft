@@ -61,6 +61,12 @@ pub trait BlockSource {
     /// (`Entity.collectCollidersIgnoringWorldBorder`'s
     /// `isInsideCloseToBorder`). Only worlds have a border.
     fn border_boxes(&self, _min: DVec3, _max: DVec3, _f: &mut dyn FnMut(DVec3, DVec3)) {}
+
+    /// `WorldBorder.isWithinBounds(AABB)` for stand-up positions and target
+    /// selectors. A dismount can start outside the movement collision walls.
+    fn within_world_border(&self, min: DVec3, max: DVec3) -> bool {
+        crate::world::portal::BORDER.contains_box(min, max)
+    }
 }
 
 impl BlockSource for World {
@@ -105,6 +111,10 @@ impl BlockSource for World {
         if self.border.close_inside(c.x, c.z, min, max) {
             self.border.collision_boxes(min, max, f);
         }
+    }
+
+    fn within_world_border(&self, min: DVec3, max: DVec3) -> bool {
+        self.border.contains_box(min, max)
     }
 }
 

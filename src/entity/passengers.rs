@@ -17,8 +17,53 @@
 //! seats elsewhere (camels, horses, striders, nautili, hoglins and baby
 //! piglins); the cube mobs' override (`AbstractCubeMob`) is here.
 
-use super::{Mob, MobKind};
+use super::{Mob, MobKind, mounts::MOB_VEHICLE};
 use glam::DVec3;
+use rustc_hash::FxHashMap;
+
+/// Mob indices in seat order, keyed by the parent vehicle's level-local ID.
+#[derive(Default)]
+pub(super) struct PassengerIndex(FxHashMap<u32, Vec<usize>>);
+
+impl PassengerIndex {
+    pub(super) fn new(mobs: &[Mob]) -> Self {
+        let mut index = Self::default();
+        for (i, m) in mobs.iter().enumerate() {
+            if let Some(parent) = m.riding {
+                index.0.entry(parent).or_default().push(i);
+            }
+        }
+        index
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn carries(&self, parent: u32) -> bool {
+        self.0.contains_key(&parent)
+    }
+
+    pub(super) fn take_direct(&mut self, parent: u32) -> Vec<usize> {
+        self.0.remove(&parent).unwrap_or_default()
+    }
+
+    /// Take all passengers of a root, including riders on other passengers.
+    /// Consume each list once, even for a malformed cycle, without recursion.
+    pub(super) fn take_tree(&mut self, parent: u32, mobs: &[Mob]) -> Vec<usize> {
+        let mut riders = self.take_direct(parent);
+        let mut next = 0;
+        while let Some(&i) = riders.get(next) {
+            if mobs[i].uid != 0
+                && let Some(children) = self.0.remove(&(MOB_VEHICLE | mobs[i].uid))
+            {
+                riders.extend(children);
+            }
+            next += 1;
+        }
+        riders
+    }
+}
 
 /// The happy ghast's four seats (`HAPPY_GHAST.passengerAttachments`).
 const HAPPY_GHAST: [(f64, f64, f64); 4] = [(0.0, 4.0, 1.7), (-1.7, 4.0, 0.0), (0.0, 4.0, -1.7), (1.7, 4.0, 0.0)];

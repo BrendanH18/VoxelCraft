@@ -344,6 +344,9 @@ impl crate::physics::BlockSource for Edge {
     fn block(&self, p: IVec3) -> Option<Block> {
         self.grid.block(p)
     }
+    fn within_world_border(&self, _: DVec3, max: DVec3) -> bool {
+        max.x <= self.limit
+    }
 }
 
 impl MobWorld for Edge {
@@ -352,9 +355,6 @@ impl MobWorld for Edge {
     }
     fn entity_ticking(&self, p: IVec3) -> bool {
         p.x < self.active_before
-    }
-    fn within_world_border(&self, _: DVec3, max: DVec3) -> bool {
-        max.x <= self.limit
     }
     fn surface(&self, _: i32, _: i32) -> Option<i32> {
         Some(0)

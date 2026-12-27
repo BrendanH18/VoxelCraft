@@ -23,14 +23,29 @@ use glam::{DVec3, IVec3};
 use rustc_hash::FxHashMap;
 
 use super::dragon::gateway::Gateways;
+use super::passengers::PassengerIndex;
 use super::{Entities, Mob, MobKind, PlayerId, minecart::Minecart, mounts::MOB_VEHICLE};
 use crate::world::World;
 use crate::world::block::Block;
 use crate::world::portal::PortalKind;
 use crate::world::region::Props;
 
+mod boat_leads;
+pub(super) use boat_leads::PortalLeash;
+
+/// Saved holder lookups for boats travelling between levels.
+pub const PORTAL_BOAT_LEASHES_KEY: &str = "portal_boat_leashes";
+
 /// `Entity.getDimensionChangingDelay` for an entity no player rides.
 pub const ENTITY_PORTAL_COOLDOWN: u16 = 300;
+
+/// Only a change of level replaces local identities and severs leads.
+/// A gateway or a cancelled trip still belongs to the original level.
+#[derive(Clone, Copy, Debug)]
+pub enum PortalMove {
+    WithinLevel,
+    AcrossLevels { turn: f32 },
+}
 
 /// The vehicle determines the route and exit clearance, not its riders.
 #[derive(Clone, Copy, Debug)]
@@ -242,12 +257,24 @@ impl Minecart {
     pub(super) fn seat_after_portal(&mut self, mobs: &mut [Mob]) {
         self.previous_yaw = self.yaw;
         self.rail = None;
-        let players = usize::from(self.rider.is_some()) + usize::from(self.second_rider.is_some());
-        let aboard = players + mobs.iter().filter(|m| m.riding == Some(self.id)).count();
-        self.passengers = aboard.min(255) as u8;
-        for (i, m) in mobs.iter_mut().filter(|m| m.riding == Some(self.id)).enumerate() {
-            m.pos = self.mob_seat(players + i, m);
-            m.previous_pos = m.pos;
+        let mut passengers = PassengerIndex::new(mobs);
+        let direct = passengers.take_direct(self.id);
+        let players = self.update_seats(direct.len());
+        // `calculatePassengerTransition` keeps offsets until rideTick.
+        // With a player aboard we lay out the seats for the camera right
+        // away. Carry each seat's whole stack by the same displacement.
+        if players == 0 {
+            return;
+        }
+        for (i, j) in direct.into_iter().enumerate() {
+            let seat = self.mob_seat(players + i, &mobs[j]);
+            let delta = seat - mobs[j].pos;
+            mobs[j].pos = seat;
+            mobs[j].previous_pos = seat;
+            for k in passengers.take_tree(MOB_VEHICLE | mobs[j].uid, mobs) {
+                mobs[k].pos += delta;
+                mobs[k].previous_pos = mobs[k].pos;
+            }
         }
     }
 }
@@ -501,9 +528,15 @@ impl Entities {
         let mut empty = std::collections::BTreeMap::new();
         Entities::new(0).save_props(&mut empty);
         let small = |pos: DVec3, r: f64| (pos - DVec3::new(r, 0.0, r), pos + DVec3::new(r, 2.0 * r, r));
-        // What each root is, and the mobs riding it (`getPassengers`).
+        // Index the level once for all travelling vehicles. Removing a
+        // parent's list keeps each passenger in exactly one batch.
+        let mut passengers = if roots.iter().any(|(root, ..)| matches!(root, Root::Mob(_) | Root::Cart(_))) {
+            self.ensure_mob_ids();
+            PassengerIndex::new(&self.mobs)
+        } else {
+            PassengerIndex::default()
+        };
         let mut plans = Vec::with_capacity(roots.len());
-        let mut riders_taken = rustc_hash::FxHashSet::default();
         for &(root, kind, entry) in &roots {
             let (pos, vel, yaw, aabb, vehicle) = match root {
                 Root::Mob(i) => {
@@ -511,6 +544,7 @@ impl Entities {
                     (m.pos, m.vel, m.yaw, m.aabb(), (m.uid != 0).then_some(MOB_VEHICLE | m.uid))
                 }
                 Root::Cart(i) => {
+                    self.capture_boat_holder(i, None);
                     let c = &self.minecarts[i];
                     (c.pos, c.vel, c.yaw, c.aabb(), Some(c.id))
                 }
@@ -590,12 +624,8 @@ impl Entities {
                     (e.pos, e.vel, yaw_of_java(e.yaw), e.aabb(), None)
                 }
             };
-            // `teleportCrossDimension`: the passengers go with their vehicle.
-            let riders: Vec<usize> = vehicle
-                .map(|v| {
-                    (0..self.mobs.len()).filter(|&j| self.mobs[j].riding == Some(v) && riders_taken.insert(j)).collect()
-                })
-                .unwrap_or_default();
+            // Java's `teleportCrossDimension` visits every passenger.
+            let riders = vehicle.map(|id| passengers.take_tree(id, &self.mobs)).unwrap_or_default();
             let (width, height) = size(aabb);
             plans.push((root, riders, Departure { kind, entry, pos, vel, yaw, width, height, batch: Vec::new() }));
         }
@@ -646,7 +676,7 @@ impl Entities {
             for j in riders {
                 scratch.mobs.extend(mobs[j].take());
             }
-            scratch.prepare_departing_mobs(self.dimension);
+            scratch.tag_departing_memories(self.dimension);
             let mut props = std::collections::BTreeMap::new();
             scratch.save_props(&mut props);
             // R8b: a pearl is saved with its owner, not the level; in the
@@ -704,14 +734,35 @@ impl Entities {
         turn: f32,
         keep_riders: bool,
     ) -> Option<u32> {
-        let mut scratch = Entities::new(0);
-        scratch.load_props(&batch.iter().cloned().collect());
-        self.arrive_entities(&mut scratch, pos, vel, turn, keep_riders)
+        self.arrive_via(batch, pos, vel, PortalMove::AcrossLevels { turn }, keep_riders)
     }
 
-    fn prepare_departing_mobs(&mut self, from: crate::world::terrain::Dimension) {
+    /// Like [`Self::arrive`], also handling a move within this level.
+    pub fn arrive_via(
+        &mut self,
+        batch: &Props,
+        pos: DVec3,
+        vel: Option<DVec3>,
+        travel: PortalMove,
+        keep_riders: bool,
+    ) -> Option<u32> {
+        let mut scratch = Entities::new(0);
+        scratch.load_props(&batch.iter().cloned().collect());
+        self.arrive_entities(&mut scratch, pos, vel, travel, keep_riders)
+    }
+
+    fn tag_departing_memories(&mut self, from: crate::world::terrain::Dimension) {
+        // A villager's POI memories are GlobalPoses in the old level.
+        for v in self.mobs.iter_mut().filter_map(|m| m.villager.as_mut()) {
+            v.tag_memories(from);
+        }
+    }
+
+    fn clear_source_references(&mut self) {
+        // `removeAfterChangingDimensions` removes a leash without a drop.
+        // Wait until the crossing succeeds, including for a saved batch.
+        self.detach_portal_boat_leashes();
         for m in &mut self.mobs {
-            // `removeAfterChangingDimensions` removes a leash without a drop.
             m.leash = None;
             m.leash_pos = None;
             // Saved anger can refer to a level-local mob ID. Reusing it
@@ -723,10 +774,6 @@ impl Entities {
             }
             if let Some(bee) = &mut m.bee {
                 bee.angry_mob = None;
-            }
-            // A villager's POI memories are GlobalPoses in the old level.
-            if let Some(v) = &mut m.villager {
-                v.tag_memories(from);
             }
         }
     }
@@ -743,33 +790,33 @@ impl Entities {
     ) -> Option<u32> {
         let parked = from.unpark(owner)?;
         let mut scratch = Entities::new(0);
+        scratch.game_time = from.game_time;
         scratch.minecarts = parked.minecarts;
         scratch.mobs = parked.mobs;
-        scratch.game_time = from.game_time;
-        scratch.prepare_departing_mobs(from.dimension);
-        // The generic mob record omits villager data. Restore the saved
-        // memories (including each POI's dimension) through the same
-        // village records as an ordinary departure. park_riders assigned
-        // a unique uid to each passenger before parking the vehicle.
-        let mut villagers = FxHashMap::default();
-        if scratch.mobs.iter().any(|m| m.villager.is_some()) {
-            let mut restored = Self::new(0);
-            restored.load_villagers(&scratch.villagers_to_string());
-            for m in restored.mobs {
-                if let Some(v) = m.villager {
-                    villagers.insert(m.uid, v);
-                }
-            }
+        for i in 0..scratch.minecarts.len() {
+            scratch.capture_boat_holder(i, Some(from));
         }
-        // Like take_roots/arrive, carry only saved mob state across levels.
-        // In particular the old path, attack goals and recent attacker IDs
-        // belong to the source. A direct /ride seat is tracked separately.
-        for m in &mut scratch.mobs {
-            if let Some(mut fresh) = super::nether::load_mob(&super::nether::save_mob(m)) {
-                fresh.player_passenger = m.player_passenger;
-                if let Some(v) = villagers.remove(&m.uid) {
-                    fresh.villager = Some(v);
-                }
+        scratch.tag_departing_memories(from.dimension);
+        scratch.reload_parked_mobs();
+        self.arrive_entities(&mut scratch, pos, Some(vel), PortalMove::AcrossLevels { turn }, true)
+    }
+
+    /// Use both of the level's mob save paths, as for an independent
+    /// traveller. A villager going through the generic mob loader would
+    /// lose its trades and memories. Restore the original seat order by
+    /// the unique IDs assigned when the party was parked.
+    fn reload_parked_mobs(&mut self) {
+        if self.mobs.is_empty() {
+            return;
+        }
+        let villagers = self.villagers_to_string();
+        let others = self.nether_mobs_to_string();
+        let mut original = std::mem::take(&mut self.mobs);
+        self.load_villagers(&villagers);
+        self.load_nether_mobs(&others);
+        let mut loaded: FxHashMap<_, _> = self.mobs.drain(..).map(|m| (m.uid, m)).collect();
+        for m in &mut original {
+            if let Some(fresh) = loaded.remove(&m.uid) {
                 *m = fresh;
             } else {
                 // Keep a live passenger even if its saved form is invalid.
@@ -778,11 +825,7 @@ impl Entities {
                 m.hurt_by = None;
             }
         }
-        for c in &mut scratch.minecarts {
-            c.leash = None;
-            c.leash_pos = None;
-        }
-        self.arrive_entities(&mut scratch, pos, Some(vel), turn, true)
+        self.mobs = original;
     }
 
     fn arrive_entities(
@@ -790,12 +833,20 @@ impl Entities {
         scratch: &mut Self,
         pos: DVec3,
         vel: Option<DVec3>,
-        turn: f32,
+        travel: PortalMove,
         keep_riders: bool,
     ) -> Option<u32> {
-        // A legacy batch may have only a numeric owner. Never let that
-        // number identify a resident of the destination.
-        scratch.rebind_travelling_mob_ids(self);
+        let turn = match travel {
+            PortalMove::WithinLevel => 0.0,
+            PortalMove::AcrossLevels { turn } => {
+                scratch.clear_source_references();
+                // A legacy batch may have only a numeric owner. Never let
+                // that number identify a resident of the destination.
+                scratch.rebind_travelling_mob_ids(self);
+                turn
+            }
+        };
+        let local = matches!(travel, PortalMove::WithinLevel);
         let owner_arriving = scratch.mobs.iter().any(|m| m.uuid.is_some());
         let root_pos = scratch
             .minecarts
@@ -828,8 +879,12 @@ impl Entities {
         let mut uids: FxHashMap<u32, u32> = FxHashMap::default();
         let mut vehicle = None;
         for c in &mut scratch.minecarts {
-            let id = self.next_cart;
-            self.next_cart = self.next_cart.saturating_add(1);
+            // A same-level trip kept the original connection.
+            if c.leash.is_some() {
+                c.portal_leash = None;
+            }
+            let id = if local { c.id } else { self.next_cart };
+            self.next_cart = self.next_cart.max(id.saturating_add(1));
             carts.insert(c.id, id);
             c.id = id;
             c.pos += delta;
@@ -844,8 +899,8 @@ impl Entities {
             vehicle = Some(id);
         }
         for m in &mut scratch.mobs {
-            let uid = self.next_uid;
-            self.next_uid = self.next_uid.saturating_add(1);
+            let uid = if local { m.uid } else { self.next_uid };
+            self.next_uid = self.next_uid.max(uid.saturating_add(1));
             if m.uid != 0 {
                 uids.insert(m.uid, uid);
             }
@@ -859,8 +914,10 @@ impl Entities {
                 // v1.0 second gap round R13: Java keeps the memories (of the
                 // other dimension); those of this one are local again.
                 v.untag_memories(self.dimension);
-                v.id = self.next_villager_id;
-                self.next_villager_id = self.next_villager_id.saturating_add(1);
+                if !local {
+                    v.id = self.next_villager_id;
+                }
+                self.next_villager_id = self.next_villager_id.max(v.id.saturating_add(1));
             }
             if !keep_riders {
                 m.player_passenger = None;
@@ -884,7 +941,7 @@ impl Entities {
                 }
             }
         }
-        for c in scratch.minecarts.iter_mut().filter(|c| c.occupied()) {
+        for c in &mut scratch.minecarts {
             c.seat_after_portal(&mut scratch.mobs);
         }
         for e in &mut scratch.items {
@@ -1043,6 +1100,8 @@ mod tests {
     use super::*;
     use crate::inventory::Stack;
     use crate::item::Item;
+
+    mod vehicles;
 
     #[test]
     fn a_departure_arrives_with_new_ids_and_its_cooldown() {

@@ -1693,3 +1693,4 @@ fn portals_scale_between_types_and_dragon_fights_follow_the_type() {
 }
 
 mod gateways;
+mod vehicles;

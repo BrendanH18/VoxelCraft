@@ -18,7 +18,7 @@
 
 use glam::{DVec3, IVec3};
 
-use crate::entity::portal_travel::Departure;
+use crate::entity::portal_travel::{Departure, PortalMove};
 use crate::world::block::Block;
 use crate::world::portal::{PortalKind, PortalTrip};
 use crate::world::region::Props;
@@ -194,7 +194,8 @@ pub(super) fn parse_arrivals(text: &str) -> Vec<PortalArrival> {
             batch,
         })
     };
-    root.as_array().into_iter().flatten().filter_map(one).take(MAX_PORTAL_ARRIVALS).collect()
+    // A full queue can still have the host's vehicle saved after it.
+    root.as_array().into_iter().flatten().filter_map(one).take(MAX_PORTAL_ARRIVALS + 1).collect()
 }
 
 /// `EndPortalBlock.getPortalDestination` for anything but a player: the
@@ -231,6 +232,62 @@ impl Game {
             out.push(PortalArrival { to, route, width: v.width, height: v.height, yaw: v.yaw, batch: v.batch.clone() });
         }
         out
+    }
+
+    /// `saved_portal_arrivals` appends the host's ride after the ordinary
+    /// travellers. Put it back on the player arrival path before the queue
+    /// runs, which would otherwise release its seats. Only a saved seat on
+    /// the root in the host's own level can resume a trip.
+    pub(super) fn restore_carried_vehicle(&mut self) {
+        use super::dimension::Arrival;
+        use crate::entity::{Entities, PlayerId};
+        let Some(a) = self.portal_arrivals.last().filter(|a| a.to == self.dimension) else { return };
+        let mut saved = Entities::new(0);
+        saved.load_props(&a.batch.iter().cloned().collect());
+        let host = PlayerId::HOST;
+        let Some(id) = saved.claim_rider(host).or_else(|| saved.mount_for_player(host)) else { return };
+        let Some(v) = saved.portal_vehicle(id).filter(|_| !saved.vehicle_has_other_riders(id, host)) else {
+            return;
+        };
+        let a = self.portal_arrivals.pop().unwrap();
+        let (kind, arrival) = match a.route {
+            Route::Nether(t) => (PortalKind::Nether, Arrival::Portal(t)),
+            Route::NetherAt(at, t) => (PortalKind::Nether, Arrival::PortalAt(at, t)),
+            Route::EndSpawn { vel } => (PortalKind::End, Arrival::EndSpawn { vel }),
+            Route::WorldSpawn { vel } => (PortalKind::End, Arrival::SpawnTop { vel }),
+            Route::At { pos, linked_gateway: false, .. } if pos.abs_diff_eq(v.pos, 1e-6) => {
+                // The source save in switch_dimension precedes the trip.
+                // Restore there, even for a vehicle not centred on a block.
+                self.arrive_with_vehicle(&a.batch, pos, v.vel, PortalMove::WithinLevel);
+                return;
+            }
+            Route::At { pos, vel, linked_gateway } => {
+                let kind = if linked_gateway { GatewayKind::Linked } else { GatewayKind::Exact };
+                (PortalKind::Gateway, Arrival::Gateway { exit: pos.floor().as_ivec3(), kind, vel })
+            }
+        };
+        self.arrival = Some(arrival);
+        self.carried_vehicle = Some(Departure {
+            kind,
+            entry: IVec3::ZERO,
+            pos: v.pos,
+            vel: v.vel,
+            yaw: a.yaw,
+            width: a.width,
+            height: a.height,
+            batch: a.batch,
+        });
+    }
+
+    /// The first passenger sets the vehicle's delay. Restore both ends of
+    /// the ride even on rollback, before the first tick or a quick dismount.
+    pub(super) fn arrive_with_vehicle(&mut self, batch: &Props, pos: DVec3, vel: DVec3, travel: PortalMove) {
+        let entities = &mut self.mobs.entities;
+        self.session.player.vehicle = entities.arrive_via(batch, pos, Some(vel), travel, true);
+        if let Some(id) = self.session.player.vehicle {
+            entities.mark_ridden_portal(id, voxelcraft::lan::travel::PLAYER_PORTAL_COOLDOWN as u16);
+            entities.seat_player(&self.world, &mut self.session.player, crate::entity::PlayerId::HOST);
+        }
     }
 
     /// `NetherPortalBlock.getPortalDestination`'s trip for a traveller of
@@ -381,7 +438,7 @@ impl Game {
         };
         if self.portal_arrivals.len() >= MAX_PORTAL_ARRIVALS {
             log::warn!("too many entities wait to arrive in other dimensions: this one stays");
-            self.arrive_batch(&d.batch, d.pos, None, 0.0);
+            self.arrive_batch(&d.batch, d.pos, None, PortalMove::WithinLevel);
             return;
         }
         log::info!("an entity went through a portal to the {}", to.name());
@@ -401,7 +458,7 @@ impl Game {
         if let Some((exit, kind)) = self.gateway_destination(d.entry) {
             if self.world.ground_loaded(exit, kind.radius()) {
                 let pos = self.finish_gateway(exit, kind);
-                self.arrive_batch(&d.batch, pos, Some(d.vel), 0.0);
+                self.arrive_batch(&d.batch, pos, Some(d.vel), PortalMove::WithinLevel);
                 self.place_portal_ticket(pos.floor().as_ivec3());
                 return;
             }
@@ -419,7 +476,7 @@ impl Game {
                 return;
             }
         }
-        self.arrive_batch(&d.batch, d.pos, Some(d.vel), 0.0);
+        self.arrive_batch(&d.batch, d.pos, Some(d.vel), PortalMove::WithinLevel);
     }
 
     /// All travellers consult the same level's saved links and generated
@@ -508,7 +565,12 @@ impl Game {
             return Some(false);
         };
         self.portal_arrivals.remove(i);
-        self.arrive_batch(&a.batch, pos, Some(vel), turn);
+        let travel = match route {
+            Route::At { .. } => PortalMove::WithinLevel,
+            Route::WorldSpawn { .. } if self.dimension == Dimension::End => PortalMove::WithinLevel,
+            _ => PortalMove::AcrossLevels { turn },
+        };
+        self.arrive_batch(&a.batch, pos, Some(vel), travel);
         match (ticket_at, a.route) {
             (Some(at), _) => self.place_portal_ticket(at),
             (None, Route::At { .. }) => {}
@@ -636,8 +698,8 @@ impl Game {
 
     /// A traveller's batch arrives (`addDuringTeleport`): a falling block
     /// joins the world's (R8b), anything else the level's entities
-    /// ([`crate::entity::Entities::arrive`]). Riders stay behind.
-    fn arrive_batch(&mut self, batch: &Props, pos: DVec3, vel: Option<DVec3>, turn: f32) {
+    /// ([`crate::entity::Entities::arrive_via`]). Player seats are released.
+    fn arrive_batch(&mut self, batch: &Props, pos: DVec3, vel: Option<DVec3>, travel: PortalMove) {
         let get = |key: &str| batch.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
         if let Some(entry) = get(FALLING_KEY) {
             if let Some(f) = crate::world::falling::FallingBlock::parse(entry, get(FALLING_MOTION_KEY).unwrap_or("")) {
@@ -646,7 +708,7 @@ impl Game {
             }
             return;
         }
-        self.mobs.entities.arrive(batch, pos, vel, turn, false);
+        self.mobs.entities.arrive_via(batch, pos, vel, travel, false);
     }
 
     /// `EndPlatformFeature.createEndPlatform(.., true)`: every block of the

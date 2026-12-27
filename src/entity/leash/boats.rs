@@ -134,10 +134,14 @@ impl Entities {
     pub(crate) fn tick_boat_leashes<W: MobWorld + ?Sized>(&mut self, dt: f32, w: &W, ctx: &Ctx) {
         let ticks = f64::from(dt) * 20.0;
         for i in 0..self.minecarts.len() {
-            let Some(leash) = self.minecarts[i].leash else { continue };
-            if !w.entity_ticking(self.minecarts[i].pos.floor().as_ivec3()) {
+            let boat = &self.minecarts[i];
+            if (boat.leash.is_none() && boat.portal_leash.is_none()) || !w.entity_ticking(boat.pos.floor().as_ivec3()) {
                 continue;
             }
+            if boat.portal_leash.is_some() {
+                self.restore_portal_boat_leash(i, ctx);
+            }
+            let Some(leash) = self.minecarts[i].leash else { continue };
             let holder: Holder = match self.leash_holder(leash, w, ctx) {
                 Ok(h) => h,
                 Err(gone) => {

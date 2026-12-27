@@ -14,6 +14,7 @@ use std::sync::Arc;
 use glam::{DVec3, IVec3};
 
 use crate::audio::sounds::{PortalCue, Sound};
+use crate::entity::portal_travel::PortalMove;
 use crate::world::World;
 use crate::world::block::Block;
 use crate::world::border::WorldBorder;
@@ -86,7 +87,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 77] = [
+pub(super) const DIMENSION_KEYS: [&str; 78] = [
     // v1.14: `saved_projectiles::KEYS`, bullets and dragon fireballs. Until
     // then those in the Overworld's loaded chunks were gone at a restart.
     "arrows",
@@ -131,6 +132,7 @@ pub(super) const DIMENSION_KEYS: [&str; 77] = [
     "redstone",
     "automation",
     "minecarts",
+    crate::entity::portal_travel::PORTAL_BOAT_LEASHES_KEY,
     "decor",
     "displays",
     "nether_mobs",
@@ -628,6 +630,9 @@ impl Game {
             &self.agents.offline,
             resume.then_some(&mut self.session.player.vehicle),
         );
+        if resume && self.session.player.vehicle.is_none() && self.arrival.is_none() {
+            self.restore_carried_vehicle();
+        }
     }
 
     /// Tells the player what a damaged save lost (v1.0 Track 1): the whole
@@ -989,7 +994,7 @@ impl Game {
             return true;
         }
         if let Some(v) = self.carried_vehicle.take() {
-            self.session.player.vehicle = self.mobs.entities.arrive(&v.batch, v.pos, Some(v.vel), 0.0, true);
+            self.arrive_with_vehicle(&v.batch, v.pos, v.vel, PortalMove::WithinLevel);
         }
         false
     }
@@ -1256,9 +1261,14 @@ impl Game {
                 Arrival::EndSpawn { .. } => super::portal_travel::end_spawn_arrival(),
                 _ => self.session.player.pos,
             };
-            self.session.player.vehicle = self.mobs.entities.arrive(&v.batch, pos, Some(vel), turn, true);
+            let travel = match arrival {
+                Arrival::Gateway { .. } => PortalMove::WithinLevel,
+                Arrival::SpawnTop { .. } if self.dimension == Dimension::End => PortalMove::WithinLevel,
+                _ => PortalMove::AcrossLevels { turn },
+            };
             self.session.player.pos = pos;
             self.session.player.vel = DVec3::ZERO;
+            self.arrive_with_vehicle(&v.batch, pos, vel, travel);
         }
         self.session.player.flying = self.session.player.flying && self.session.mode.can_fly();
         self.session.vitals.arrive_at(self.session.player.pos.y);
@@ -1470,12 +1480,13 @@ impl Game {
     /// platform facing west with the motion turned to match, or out of the
     /// End to the player's respawn point.
     pub(super) fn through_end_portal(&mut self) {
-        // v1.0 final Track F2: the host's vehicle leaving the End goes to
-        // the world spawn's top, only once the host has seen the credits
-        // (`Entity.canTeleport`).
+        // `Entity.canTeleport` checks for credits only on an End to
+        // Overworld trip. The world's spawn can be in another level.
         let riding = self.session.player.vehicle.and_then(|id| self.mobs.entities.vehicle_vel(id));
         let (to, arrival) = match (self.dimension, riding) {
-            (Dimension::End, Some(_)) if !self.credits_seen => return,
+            (Dimension::End, Some(_)) if self.world_spawn_dimension == Dimension::Overworld && !self.credits_seen => {
+                return;
+            }
             (Dimension::End, Some(vel)) => (self.world_spawn_dimension, Arrival::SpawnTop { vel }),
             (Dimension::End, None) => self.home_trip(),
             _ => {
@@ -1545,9 +1556,8 @@ impl Game {
             Some((PortalKind::Gateway, cell)) if self.mobs.entities.gateway_lets_in(cell) => {
                 self.inside_portal(PortalKind::Gateway, cell);
             }
-            Some((PortalKind::End, cell)) if !self.portal_locked => self.inside_portal(PortalKind::End, cell),
-            Some((PortalKind::Nether, cell)) if self.dimension != Dimension::End && !self.portal_locked => {
-                self.inside_portal(PortalKind::Nether, cell);
+            Some((kind @ (PortalKind::End | PortalKind::Nether), cell)) if !self.portal_locked => {
+                self.inside_portal(kind, cell);
             }
             Some(_) => {}
             None => self.portal_locked = false,
