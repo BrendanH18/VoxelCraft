@@ -880,40 +880,21 @@ impl Entities {
 
     /// Mob melee and projectile hits share retaliation and kill attribution.
     pub fn resolve_mob_hits(&mut self, events: &mut Vec<EntityEvent>) {
-        // A stab shares the weapon enchantments and retaliation of a
-        // melee hit. Its own facing pushes follow even refused damage.
-        enum Impact {
-            Hit { knockback: DVec3, melee: bool },
-            Stab { origin: DVec3 },
-        }
-        let hits: Vec<_> = events
-            .iter()
-            .filter_map(|e| match e {
-                &EntityEvent::MobHit { target, attacker, damage, knockback, melee } => {
-                    Some((target, attacker, damage, Impact::Hit { knockback, melee }))
-                }
-                EntityEvent::MobStab(s) => {
-                    s.damage.map(|damage| (s.target, s.attacker, damage, Impact::Stab { origin: s.origin }))
-                }
-                _ => None,
-            })
-            .collect();
-        let stabs: Vec<_> = events
-            .iter()
-            .filter_map(|e| match e {
-                EntityEvent::MobStab(s) => Some(*s),
-                _ => None,
-            })
-            .collect();
+        // Resolve a whole contact before the next hit. A stab's facing
+        // pushes and Thorns belong to that stab's own hurt result.
+        let hits = events.extract_if(.., |e| matches!(e, EntityEvent::MobHit { .. } | EntityEvent::MobStab(_)));
+        let mut reactions = Vec::new();
         // v1.2 Track 7: the attackers whose hit on a mob landed, for their
         // `playAttackSound`s.
         let mut landed: Vec<(u32, u32)> = Vec::new();
-        if !hits.is_empty() || !stabs.is_empty() {
-            events.retain(|e| !matches!(e, EntityEvent::MobHit { .. } | EntityEvent::MobStab(_)));
-            for (target, attacker, damage, impact) in hits {
+        for hit in hits {
+            if let EntityEvent::MobStab(stab) = hit {
+                if self.finish_mob_stab(stab, &mut reactions) {
+                    landed.push((stab.attacker, stab.target));
+                }
+            } else if let EntityEvent::MobHit { target, attacker, damage, knockback, melee } = hit {
                 let Some(i) = self.mobs.iter().position(|m| m.uid == target && m.alive()) else { continue };
                 let (kind, pos, burning) = (self.mobs[i].kind, self.mobs[i].pos, self.mobs[i].burning);
-                let melee = !matches!(impact, Impact::Hit { melee: false, .. });
                 if melee && kind == MobKind::Piglin {
                     self.hoglin_strike(attacker, target, pos);
                 }
@@ -935,16 +916,7 @@ impl Entities {
                     damage + weapon.map_or(0.0, |w| crate::enchant::creature_damage_bonus(w, kind.enchant_target()));
                 let anger = self.mobs[i].provocation();
                 let before = self.mobs[i].health;
-                let killed = match impact {
-                    Impact::Stab { origin } => {
-                        // Zombified piglins keep their golden spear outside equipment.
-                        let stack = held.or_else(|| source.and_then(Mob::weapon_item).map(|i| Stack::new(i, 1)));
-                        let kind = source.map(|a| a.kind);
-                        self.mobs[i].hurt_by_spear(damage, origin, attacker, kind, stack, &mut self.rng)
-                    }
-                    Impact::Hit { knockback, melee } => self.ordinary_mob_hit(i, attacker, damage, knockback, melee),
-                };
-                let Some(killed) = killed else { continue };
+                let Some(killed) = self.ordinary_mob_hit(i, attacker, damage, knockback, melee) else { continue };
                 landed.push((attacker, target));
                 // `doPostAttackEffects` on a hit that hurt: Bane's Slowness IV.
                 if let Some(w) = weapon
@@ -959,14 +931,14 @@ impl Entities {
                 }
                 self.hurt_by_mob(i, attacker, true);
                 // R16b: a pufferfish's sting poisons and sounds once it hurts.
-                self.pufferfish_stung(i, attacker, events);
+                self.pufferfish_stung(i, attacker, &mut reactions);
                 // R12d: the wither skeleton's and cave spider's
                 // `doHurtTarget` effects on a mob, as on players.
                 if melee {
                     self.hostile_melee_effects(i, attacker);
                 }
                 // R11d: a bee's sting that hurt (`Bee.doHurtTarget`).
-                self.bee_stung_mob(i, attacker, events);
+                self.bee_stung_mob(i, attacker, &mut reactions);
                 let wolf_kill = self.mobs.iter().any(|m| {
                     m.uid == attacker && m.kind == MobKind::Wolf && m.animal.as_ref().is_some_and(|a| a.owner.is_some())
                 });
@@ -975,10 +947,8 @@ impl Entities {
                     self.creeper_disc(kind, pos, attacker);
                 }
             }
-            for stab in stabs {
-                self.finish_mob_stab(stab);
-            }
         }
+        events.extend(reactions);
         // v1.2 Track 7: `playAttackSound` after a hit on a mob that landed;
         // one that didn't is silent. Hits on players are the game's to
         // resolve (`AttackSound` with a player target goes on).

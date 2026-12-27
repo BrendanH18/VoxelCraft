@@ -134,33 +134,49 @@ const APPROACH: usize = 0;
 const ATTACK: usize = 1;
 const RETREAT: usize = 2;
 
+/// Only a mod veto cancels the contact. A refused hurt still allows
+/// knockback and dismount, and an absorbed hit still triggers enchantments.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StabHurt {
+    Vetoed,
+    Refused,
+    Accepted { killed: bool },
+}
+
 impl Mob {
-    /// A stab's damage only. The facing pushes are independent of whether
-    /// hurtServer accepts it. None means refused, Some reports a kill.
-    pub(in crate::entity) fn hurt_by_spear(
+    /// The stab or its Thorns response. Both are direct hits even if a
+    /// projectile has already queued its own source on this victim.
+    fn hurt_from_stab(
         &mut self,
         damage: f32,
         origin: DVec3,
         attacker: u32,
-        kind: Option<MobKind>,
-        weapon: Option<Stack>,
+        cause: Cause,
+        blow: Blow,
         rng: &mut Rng,
-    ) -> Option<bool> {
-        let cause = spear_cause(attacker, kind, weapon.map(|s| s.active_enchants()).unwrap_or_default());
+    ) -> StabHurt {
         let previous = self.hit_cause.replace(cause);
-        self.hurt_server_entry();
         self.expect_hit(cause.kind.id(), cause.by);
-        let result = if self.refuses_hit(damage) {
-            None
+        // SulfurCube.hurtServer accepts an immune hit before the living
+        // hurt cooldown, even on a primed cube. Mods can still veto it.
+        let immune = self.sulfur_shrugs_off(cause.kind);
+        let result = if !immune
+            && (self.refuses_hit_itself(damage)
+                || self.creaking.as_ref().is_some_and(|s| s.home.is_some() && s.hit_cooldown > 0.0))
+        {
+            self.hurt_server_entry();
+            StabHurt::Refused
+        } else if self.mods_refuse_hit(damage, true) {
+            StabHurt::Vetoed
+        } else if immune {
+            StabHurt::Accepted { killed: false }
         } else {
-            // A projectile may already be queued on the same victim. The
-            // spear's direct entity and causing entity are both the mob.
-            let direct = kind.map_or("", MobKind::name);
-            let blow = self.blow.replace(Blow { weapon, ..Blow::new(cause.kind.id(), direct) });
+            let player = self.hit_player.take();
+            let blow = self.blow.replace(blow);
             let shot = self.striker.replace(Striker::mob(attacker, cause.kind.id()));
             let killed = self.damage_knocked(damage, hurt_push(cause, origin, self.pos), &[], rng);
-            (self.blow, self.striker) = (blow, shot);
-            Some(killed)
+            (self.hit_player, self.blow, self.striker) = (player, blow, shot);
+            StabHurt::Accepted { killed }
         };
         // Immune targets can return before consuming the source.
         self.end_hit();
@@ -338,6 +354,7 @@ impl Entities {
                 }
                 // Mobs, nearest first, but never the spear's own mount or
                 // its fellow passengers (`isPassengerOfSameVehicle`).
+                use crate::entity::weapon_hits::CubeContact;
                 let targets = self.spear_targets(world, eye, head, range, forward, block, Some(uid));
                 for j in targets {
                     let v = views[j];
@@ -347,36 +364,24 @@ impl Entities {
                     let Some(contact) = kinetic.contact(used, along, body.dot(v.motion), base, false) else {
                         continue;
                     };
-                    affected = true;
                     let damage = contact.amount + sharpness;
-                    let cube = self.mobs[j].sulfur_has_block();
-                    if contact.knockback {
-                        knocked += 1 + usize::from(extra > 0.0);
-                        // SulfurCube.knockback needs both look angles and the
-                        // positions at contact, before the mobs move. A mob's
-                        // stab passes postEnchantmentDamage even on a shove
-                        // alone. Only the second push comes from an effect.
-                        if cube {
-                            let direction = crate::knockback::facing_vector(yaw);
-                            let power = damage.sqrt();
-                            let pos = self.mobs[j].pos;
-                            self.mobs[j].sulfur_push(eye, body, origin, power, direction);
-                            self.sulfur_sound(crate::entity::sulfur_cube::Cue::Hit, pos);
-                            if extra > 0.0 {
-                                self.mobs[j].sulfur_push(eye, body, origin, power * (extra * 0.25), direction);
-                                self.sulfur_sound(crate::entity::sulfur_cube::Cue::Hit, pos);
-                            }
-                        }
-                    }
+                    // Delay both sides of the contact until the hurt veto is known.
+                    let cube = (contact.knockback && self.mobs[j].sulfur_has_block()).then(|| CubeContact {
+                        pos: self.mobs[j].pos,
+                        eye,
+                        look: body,
+                        power: damage.sqrt(),
+                    });
                     events.push(EntityEvent::MobStab(MobStab {
                         target: v.uid,
                         attacker: uid,
                         damage: contact.damage.then_some(damage),
                         origin,
                         yaw,
-                        knockback: contact.knockback && !cube,
+                        knockback: contact.knockback,
                         extra,
                         dismount: contact.dismount && v.riding,
+                        cube,
                     }));
                 }
                 // v1.0 gap Track 2c: the entities that aren't living but are
@@ -469,24 +474,126 @@ impl Entities {
         }
     }
 
-    /// `LivingEntity.stabAttack` on a mob, after `resolve_mob_hits` has dealt
-    /// any damage: the 0.4 push along the attacker's facing and the attack
-    /// knockback, then the dismount.
-    pub(crate) fn finish_mob_stab(&mut self, stab: MobStab) {
-        // LivingEntity.stabAttack also pushes a target the stab just killed.
-        let Some(i) = self.mobs.iter().position(|m| m.uid == stab.target) else { return };
-        if stab.knockback {
-            let pushes = [
-                Some(Push::facing(crate::knockback::DEFAULT_STRENGTH, stab.yaw)),
-                (stab.extra > 0.0).then(|| Push::facing(f64::from(stab.extra), stab.yaw)),
-            ];
-            for push in pushes.into_iter().flatten() {
-                self.mobs[i].knock_back(push, &mut self.rng);
+    /// Resolve damage from a mob's stab or the victim's Thorns. A kill
+    /// drops equipment before doPostAttackEffects inspects the worn slots.
+    fn deal_stab_damage(
+        &mut self,
+        i: usize,
+        attacker: u32,
+        source: Option<usize>,
+        origin: DVec3,
+        damage: f32,
+        thorns: bool,
+    ) -> StabHurt {
+        let a = source.map(|j| &self.mobs[j]);
+        let kind = self.mobs[i].kind;
+        if kind == MobKind::Wither && a.is_some_and(|m| crate::entity::wither::friend(m.kind)) {
+            return StabHurt::Refused;
+        }
+        // Zombified piglins keep their golden spear outside equipment.
+        let weapon = a.and_then(|m| m.main_hand().or_else(|| m.weapon_item().map(|item| Stack::new(item, 1))));
+        let direct = a.map(|m| m.kind);
+        let (cause, damage) = if thorns {
+            (Cause::THORNS.by(Some(Owner::Mob(attacker))), damage)
+        } else {
+            let enchants = weapon.map(|s| s.active_enchants()).unwrap_or_default();
+            let bonus = crate::enchant::creature_damage_bonus(enchants, kind.enchant_target());
+            (spear_cause(attacker, direct, enchants), damage + bonus)
+        };
+        let blow = Blow { weapon, ..Blow::new(cause.kind.id(), direct.map_or("", MobKind::name)) };
+        let owner = a.filter(|m| m.kind == MobKind::Wolf).and_then(|m| m.animal.as_ref()?.owner);
+        let result = self.mobs[i].hurt_from_stab(damage, origin, attacker, cause, blow, &mut self.rng);
+        if let StabHurt::Accepted { killed } = result {
+            if let Some(player) = owner {
+                self.mobs[i].credit(player);
+            }
+            self.hurt_by_mob(i, attacker, true);
+            if killed {
+                let m = &self.mobs[i];
+                let pos = m.pos;
+                // The loot table also checks the direct attacker's main
+                // hand for #smelts_loot, before post-attack ignition.
+                let cooked = m.burning || weapon.is_some_and(|w| w.active_enchants().has(Enchantment::FireAspect));
+                self.drop_loot_with_fire(kind, pos, 0, cooked, owner.is_some());
+                self.creeper_disc(kind, pos, attacker);
             }
         }
-        if stab.dismount && crate::datapack::game_tags::spear_dismounts(self.mobs[i].kind) {
+        result
+    }
+
+    /// Java 26.4.1 LivingEntity.stabAttack: hurt, both facing pushes,
+    /// dismount, then the victim's and attacker's enchantments, in order.
+    pub(crate) fn finish_mob_stab(&mut self, stab: MobStab, events: &mut Vec<EntityEvent>) -> bool {
+        let Some(i) = self.mobs.iter().position(|m| m.uid == stab.target) else { return false };
+        let source = self.mobs.iter().position(|m| m.uid == stab.attacker);
+        let hurt = match stab.damage.filter(|_| self.mobs[i].alive()) {
+            Some(damage) => self.deal_stab_damage(i, stab.attacker, source, stab.origin, damage, false),
+            None => StabHurt::Refused,
+        };
+        if hurt == StabHurt::Vetoed {
+            if let Some(charge) = source.and_then(|a| self.mobs[a].spear_use.as_mut()) {
+                charge.stabbed.retain(|&(key, _)| key != Stabbed::Mob(stab.target));
+            }
+            return false;
+        }
+        // LivingEntity.stabAttack also pushes a target the stab just killed.
+        if stab.knockback {
+            for (strength, effect) in [(crate::knockback::DEFAULT_STRENGTH, false), (f64::from(stab.extra), true)] {
+                if strength <= 0.0 {
+                    continue;
+                }
+                let push = Push::facing(strength, stab.yaw);
+                if let Some(cube) = stab.cube {
+                    // Keep the angle at contact even if the cube moved before resolution.
+                    let moved = self.mobs[i].pos - cube.pos;
+                    let power = cube.power * if effect { stab.extra * 0.25 } else { 1.0 };
+                    self.mobs[i].sulfur_push(cube.eye + moved, cube.look, stab.origin + moved, power, (push.x, push.z));
+                    if !self.mobs[i].silent() {
+                        self.sulfur_sound(crate::entity::sulfur_cube::Cue::Hit, cube.pos);
+                    }
+                } else {
+                    self.mobs[i].knock_back(push, &mut self.rng);
+                }
+                if let Some(a) = source {
+                    self.mobs[a].vel = crate::knockback::slow_attacker(self.mobs[a].vel);
+                }
+            }
+        }
+        let dismount = stab.dismount
+            && self.mobs[i].riding.is_some()
+            && crate::datapack::game_tags::spear_dismounts(self.mobs[i].kind);
+        if dismount {
             self.mobs[i].riding = None;
         }
+        let accepted = matches!(hurt, StabHurt::Accepted { .. });
+        let affected = accepted || stab.knockback || dismount;
+        if let Some(a) = source {
+            if accepted {
+                let weapon = self.mobs[a].main_hand();
+                let fire = self.mobs[a].weapon_fire_seconds();
+                self.apply_stab_thorns(i, |entities, damage| {
+                    let full = entities.mobs[a].full_hit();
+                    let at = entities.mobs[i].pos;
+                    let back = entities.deal_stab_damage(a, stab.target, Some(i), at, damage, true);
+                    if full && matches!(back, StabHurt::Accepted { .. }) && !entities.mobs[a].silent() {
+                        events.push(EntityEvent::Sound {
+                            sound: crate::entity::MobSound::Event(crate::event_cues::Cue::ThornsHit),
+                            pos: entities.mobs[a].pos,
+                        });
+                    }
+                });
+                if let Some(weapon) = weapon {
+                    self.bane_slowness(i, weapon.active_enchants());
+                }
+                if fire > 0.0 {
+                    self.mobs[i].ignite(fire);
+                }
+            }
+            if affected {
+                self.mobs[a].attack_anim = 0.35;
+            }
+        }
+        affected
     }
 
     /// v1.0 gap Track 2c: `hurtServer` on the other entities mob

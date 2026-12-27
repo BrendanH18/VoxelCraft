@@ -46,6 +46,18 @@ pub struct MobStab {
     pub knockback: bool,
     pub extra: f32,
     pub dismount: bool,
+    /// A loaded cube needs the angle at contact, before either mob moves.
+    pub cube: Option<CubeContact>,
+}
+
+/// The loaded cube's position and the attacker's aim when the ray hit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CubeContact {
+    pub pos: DVec3,
+    pub eye: DVec3,
+    pub look: DVec3,
+    /// LivingEntity passes the enchanted damage even on a shove alone.
+    pub power: f32,
 }
 
 /// What a stab did.
@@ -330,31 +342,40 @@ impl Entities {
         }
     }
 
-    /// Java 26.4.1 thorns.json: one independent roll per equipped stack.
-    /// A successful roll damages that stack by two through Unbreaking.
     fn stab_thorns(&mut self, index: usize, player: PlayerId, origin: DVec3) {
-        use super::{EntityEvent, equipment::Slot, trident::Owner};
-        use crate::enchant::{Enchantment, wears};
+        use super::{EntityEvent, trident::Owner};
         use crate::simulation::damage::Cause;
 
-        let mob = &mut self.mobs[index];
+        self.apply_stab_thorns(index, |entities, damage| {
+            let mob = &entities.mobs[index];
+            let away = (origin - mob.pos).with_y(0.0).normalize_or_zero();
+            entities.pending_sounds.push(EntityEvent::PlayerHit {
+                player,
+                damage,
+                knockback: ((away + DVec3::Y) * crate::knockback::DEFAULT_STRENGTH * TICK_RATE).as_vec3(),
+                java: Some(crate::knockback::Hit::melee(mob.pos, origin, 0.0, 0.0)),
+                cause: Cause::THORNS.by(Some(Owner::Mob(mob.uid))),
+            });
+        });
+    }
+
+    /// Java 26.4.1 thorns.json: each equipped stack rolls independently.
+    /// On success it hurts the attacker, then takes two wear through Unbreaking.
+    pub(super) fn apply_stab_thorns(&mut self, index: usize, mut reflect: impl FnMut(&mut Self, f32)) {
+        use super::equipment::Slot;
+        use crate::enchant::{Enchantment, wears};
+
         for slot in Slot::ALL {
-            let Some(stack) = mob.worn(slot) else { continue };
+            let Some(stack) = self.mobs[index].worn(slot) else { continue };
             let enchants = stack.active_enchants();
             let level = enchants.level(Enchantment::Thorns);
             if level == 0 || !self.rng.chance(0.15 * f32::from(level)) {
                 continue;
             }
-            let away = (origin - mob.pos).with_y(0.0).normalize_or_zero();
-            self.pending_sounds.push(EntityEvent::PlayerHit {
-                player,
-                damage: self.rng.range(1.0, 5.0),
-                knockback: ((away + DVec3::Y) * crate::knockback::DEFAULT_STRENGTH * TICK_RATE).as_vec3(),
-                java: Some(crate::knockback::Hit::melee(mob.pos, origin, 0.0, 0.0)),
-                cause: Cause::THORNS.by(Some(Owner::Mob(mob.uid))),
-            });
+            let mut stack = *stack;
+            let damage = self.rng.range(1.0, 5.0);
+            reflect(self, damage);
             if let Some(max) = stack.durability() {
-                let mut stack = *stack;
                 let armor = stack.item.as_armor().is_some();
                 let wear = if enchants.has(Enchantment::Unbreaking) {
                     (0..2).filter(|_| wears(enchants, armor, self.rng.next_f32())).count() as u16
@@ -362,7 +383,7 @@ impl Entities {
                     2
                 };
                 stack.damage = stack.damage.saturating_add(wear);
-                mob.set_worn(slot, (stack.damage < max).then_some(stack));
+                self.mobs[index].set_worn(slot, (stack.damage < max).then_some(stack));
             }
         }
     }
