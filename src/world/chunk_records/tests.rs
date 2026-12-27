@@ -184,16 +184,34 @@ fn interrupted_fire_save(level_owns: bool) {
 
 #[test]
 fn evicting_regenerated_fire_after_a_read_error_keeps_saved_edits_and_timers() {
-    recover_after_read_error(true);
+    recover_after_read_error("fire-read-evict", |w, c, _| {
+        w.regions().unwrap().set_region_readable(c, true);
+        w.unload_test_column(IVec2::new(c.x, c.z));
+    });
 }
 
 #[test]
 fn saving_regenerated_fire_twice_after_a_read_error_keeps_the_original_delay() {
-    recover_after_read_error(false);
+    recover_after_read_error("fire-read-save", |w, c, level| {
+        w.regions().unwrap().set_region_readable(c, true);
+        save_nether(w, level);
+    });
 }
 
-fn recover_after_read_error(evict: bool) {
-    let dir = temp(if evict { "fire-read-evict" } else { "fire-read-save" });
+#[test]
+fn a_failed_eviction_and_another_failed_read_do_not_promote_fallback_fires() {
+    recover_after_read_error("fire-read-retry", |w, c, _| {
+        w.unload_test_column(IVec2::new(c.x, c.z));
+        assert!(w.flush_regions().is_err());
+        assert!(w.load_chunk_now(c));
+        assert_eq!(w.chunks[&c].record, RecordStatus::Unread);
+        assert!(!w.level_owns(c));
+        w.regions().unwrap().set_region_readable(c, true);
+    });
+}
+
+fn recover_after_read_error(name: &str, after_error: impl FnOnce(&mut World, IVec3, &Storage)) {
+    let dir = temp(name);
     let level = Storage::new(&dir);
     let c = IVec3::new(-3, 1, -3);
     let fire = IVec3::new(-87, 58, -77);
@@ -212,16 +230,12 @@ fn recover_after_read_error(evict: bool) {
     w.regions().unwrap().set_region_readable(c, false);
     assert!(w.load_chunk_now(c));
     assert_eq!(w.regions().unwrap().take_notices().len(), 1);
-    assert!(!w.chunks[&c].has_record && !w.chunks[&c].modified);
+    assert_eq!(w.chunks[&c].record, RecordStatus::Unread);
+    assert!(!w.chunks[&c].modified);
     assert_ne!(w.get_block(edit), Some(Block::GLASS));
     assert_eq!(w.get_block(fire), Some(Block::FIRE));
     assert!(w.tick_intentionally_idle(fire, Block::FIRE));
-    w.regions().unwrap().set_region_readable(c, true);
-    if evict {
-        w.unload_test_column(IVec2::new(c.x, c.z));
-    } else {
-        save_nether(&mut w, &level);
-    }
+    after_error(&mut w, c, &level);
     save_nether(&mut w, &level);
     drop(w);
 
@@ -233,6 +247,63 @@ fn recover_after_read_error(evict: bool) {
     assert_eq!(w.fire.pending.len(), 1);
     drop(w);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_unread_region_keeps_its_own_chest_entities_and_fires_across_saves_and_eviction() {
+    let c = IVec3::new(-3, 1, -3);
+    let column = IVec2::new(c.x, c.z);
+    let fire = IVec3::new(-87, 58, -77);
+    let relit = IVec3::new(-90, 59, -78);
+    let chest = c * 32 + IVec3::splat(4);
+    let gems = Some(Stack::new(Item::DIAMOND, 9));
+    let batch = vec![("mobs".to_owned(), "saved batch".to_owned())];
+    for evict in [false, true] {
+        let dir = temp(if evict { "unread-region-evict" } else { "unread-region-save" });
+        let level = Storage::new(&dir);
+        let mut w = nether(&dir, None);
+        assert!(w.load_chunk_now(c));
+        assert!(w.set_block(chest, Block::CHEST));
+        w.chest_mut(chest).unwrap().slots[3] = gems;
+        w.schedule_fire_in(relit, 13);
+        w.unload_test_column(column);
+        w.store_entities(vec![(c, batch.clone())]);
+        // Make the region record older than the level. It still owns the row.
+        save_nether(&mut w, &level);
+        save_nether(&mut w, &level);
+        drop(w);
+
+        let mut w = nether(&dir, Some(level.load_level().unwrap()));
+        assert!(!w.level_owns(c));
+        let store = w.regions().unwrap();
+        store.set_region_readable(c, false);
+        let chunk = crate::workers::LoadedChunk::new(&w.generator, Some(&store.reader()), c);
+        w.center = Some(c);
+        w.gen_in_flight.insert(c);
+        w.install_column(vec![chunk], None);
+        assert_eq!(w.chunks[&c].record, RecordStatus::Unread);
+        assert_ne!(w.get_block(chest), Some(Block::CHEST));
+        w.regions().unwrap().set_region_readable(c, true);
+        if evict {
+            // Generated state is no evidence that the disk record was empty.
+            w.remember_idle_tick(fire, Block::FIRE);
+            w.unload_test_column(column);
+        }
+        save_nether(&mut w, &level);
+        save_nether(&mut w, &level);
+        drop(w);
+
+        let mut w = nether(&dir, Some(level.load_level().unwrap()));
+        assert!(!w.level_owns(c));
+        assert!(w.load_chunk_now(c));
+        assert_eq!(w.chest(chest).unwrap().slots[3], gems);
+        assert_eq!(w.take_entity_records(), [(c, vec![batch.clone()])]);
+        assert!(w.tick_intentionally_idle(fire, Block::FIRE));
+        assert_eq!(w.fire.pending[&relit].due, 13);
+        assert_eq!(w.fire.pending.len(), 1);
+        drop(w);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]
@@ -917,7 +988,7 @@ fn a_late_column_does_not_replace_an_unloaded_edit() {
         assert_eq!(w.get_block(cell), None);
         let generator = Arc::clone(&w.generator);
         let blocks = Some(Box::new(crate::world::GeneratedChunk::new(&generator, pos, generator.generate(pos))));
-        w.install_column(vec![crate::workers::LoadedChunk { pos, blocks, record: None }], None);
+        w.install_column(vec![crate::workers::LoadedChunk { pos, blocks, record: Ok(None) }], None);
         assert_eq!(w.get_block(cell), Some(Block::GLASS), "with region storage: {}", w.writes_records());
         assert!(w.gen_in_flight.is_empty() && w.overtaken.is_empty());
     }

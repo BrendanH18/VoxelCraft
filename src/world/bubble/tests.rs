@@ -385,7 +385,7 @@ fn a_record_without_blocks_regenerates_but_strict_edits_before_the_next_row_stay
             data.set(17, y, 4, b);
             let generated = GeneratedChunk::new(&w.generator, c, data);
             w.insert_generated(c, generated, Some(ChunkRecord::default()), InstallLight::Now);
-            assert!(w.chunks[&c].has_record);
+            assert_eq!(w.chunks[&c].record, crate::world::RecordStatus::Present);
             if c == order[0] {
                 let touched = p + IVec3::X + c;
                 assert!(w.edit_exact_flags(touched, Block::AIR, STRICT));

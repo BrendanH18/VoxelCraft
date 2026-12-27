@@ -1209,6 +1209,12 @@ impl RegionReader {
     /// read as none, so the chunk regenerates, as Java's `ChunkMap` does
     /// with a chunk it fails to read.
     pub fn read(&self, pos: IVec3) -> Option<ChunkRecord> {
+        self.read_for_load(pos).ok().flatten()
+    }
+
+    /// A missing record is safe to replace, an unreadable one is not.
+    /// Damage that was successfully backed up and cleared counts as missing.
+    pub(crate) fn read_for_load(&self, pos: IVec3) -> io::Result<Option<ChunkRecord>> {
         let shared = &*self.0;
         let region = region_of(pos);
         let slot = slot_of(pos);
@@ -1217,7 +1223,7 @@ impl RegionReader {
             if patch.is_total() {
                 let mut record = ChunkRecord::default();
                 patch.apply(&mut record);
-                return (!record.is_empty()).then_some(record);
+                return Ok((!record.is_empty()).then_some(record));
             }
 
             let mut record = ChunkRecord::default();
@@ -1239,7 +1245,7 @@ impl RegionReader {
                     }
                     drop(files);
                     if !patch.is_total() {
-                        return None;
+                        return Err(e);
                     }
                 }
                 Ok(Some(region_file)) => {
@@ -1259,7 +1265,7 @@ impl RegionReader {
                                         || e.kind() == io::ErrorKind::UnexpectedEof =>
                                 {
                                     if !damaged(shared, &mut file, region, pos, &e.to_string()) {
-                                        return None;
+                                        return Err(e);
                                     }
                                     None
                                 }
@@ -1269,7 +1275,7 @@ impl RegionReader {
                                         .notices
                                         .push(format!("A saved chunk couldn't be read ({e}); it regenerates."));
                                     // A queued partial patch isn't a complete record.
-                                    return None;
+                                    return Err(e);
                                 }
                             }
                         }
@@ -1284,17 +1290,17 @@ impl RegionReader {
                                     continue;
                                 }
                                 if !damaged(shared, &mut file, region, pos, why) {
-                                    return None;
+                                    return Err(io::Error::new(io::ErrorKind::InvalidData, why));
                                 }
                             }
                         }
                     }
                     patch.apply(&mut record);
-                    return (!record.is_empty()).then_some(record);
+                    return Ok((!record.is_empty()).then_some(record));
                 }
             }
             patch.apply(&mut record);
-            return (!record.is_empty()).then_some(record);
+            return Ok((!record.is_empty()).then_some(record));
         }
     }
 }

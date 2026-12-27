@@ -41,9 +41,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use glam::IVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::World;
 use super::chunk::chunk_of;
 use super::region::{ChunkRecord, FirePatch, Patch, Props, RegionStore, StateParts};
+use super::{RecordStatus, World};
 
 /// The level file key naming the chunks whose state the level file holds.
 pub const REGION_KEY: &str = "region_chunks";
@@ -608,21 +608,23 @@ impl World {
             if let Some(saved) = fires.remove(&pos) {
                 saved.store(&mut parts, generation);
             }
+            // An unread region may own a complete record. Generated state
+            // cannot replace its blocks, timers, block entities or mobs.
+            let unread = !slot.modified && slot.record == RecordStatus::Unread;
+            if unread && !self.level_owns(pos) {
+                continue;
+            }
             // The record takes over the level file's state.
             self.region_records.level_owned.remove(&pos);
             if self.region_records.owns_all {
                 self.region_records.released.insert(pos);
             }
-            // A regenerated row can mean the record failed to read.
-            // Its level-owned state (including matching idle fires)
-            // cannot tell us whether there were block edits on disk.
-            // Merge it like an unloaded level row, retrying a failed
-            // read and keeping the record's more recent fire delays.
-            let regenerated = !slot.modified && !slot.has_record;
-            if regenerated && parts.is_empty() {
+            if !slot.modified && slot.record == RecordStatus::Missing && parts.is_empty() {
                 continue;
             }
-            let (blocks, fire) = if regenerated {
+            // A failed read still needs to transfer level-owned state,
+            // even if empty. Merge it without erasing edits or newer fires.
+            let (blocks, fire) = if unread {
                 (None, FirePatch::FromLevel(self.region_records.level_generation))
             } else {
                 (Some(slot.modified.then(|| slot.data.clone())), FirePatch::WithState)
@@ -748,7 +750,18 @@ impl World {
             }
         }
         let mut fires = self.saved_fires(&|c| loaded.contains(&c), false);
+        let mut now_owned = loaded;
         for (&pos, slot) in self.chunks.iter_mut() {
+            if !slot.modified && slot.record == RecordStatus::Unread {
+                if owns(pos) {
+                    unread.insert(pos);
+                } else {
+                    // No part of this record has been restored. Claiming it
+                    // would hide the on-disk state at the next load.
+                    now_owned.remove(&pos);
+                }
+                continue;
+            }
             // A running fire's delay changes even when its age does not.
             if let Some(mut saved) = fires.remove(&pos) {
                 patches.entry(pos).or_default().fire =
@@ -756,7 +769,7 @@ impl World {
             }
             if slot.modified && slot.unsaved {
                 slot.unsaved = false;
-                slot.has_record = true;
+                slot.record = RecordStatus::Present;
                 let patch = patches.entry(pos).or_default();
                 patch.blocks = Some(Some(slot.data.clone()));
                 patch.unnamed = self.unnamed.get(&pos).cloned();
@@ -768,13 +781,12 @@ impl World {
         }
         // From now on the level file holds the loaded chunks' state, and
         // that of chunks still loading whose state it held.
-        let mut now_owned = loaded;
         now_owned.extend(loading.iter().copied().filter(|&c| owns(c)));
         // A worker may still be reading the record, or a failed read may
         // have left an untouched generated row in memory. In either case
         // a restart must not mistake the disk schedule for an older one.
         for &c in unread.intersection(&now_owned) {
-            if self.chunks.get(&c).is_some_and(|s| s.modified || s.has_record) {
+            if self.chunks.get(&c).is_some_and(|s| s.modified || s.record != RecordStatus::Unread) {
                 continue;
             }
             self.region_records.unread_records.insert(c);

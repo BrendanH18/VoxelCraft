@@ -49,14 +49,14 @@ pub struct LoadedChunk {
     pub pos: IVec3,
     /// What was generated; `None` when `record` holds the blocks.
     pub blocks: Option<Box<GeneratedChunk>>,
-    /// Its region record, when it has one.
-    pub record: Option<Box<ChunkRecord>>,
+    /// Its region record. A failed read can still have edits on disk.
+    pub record: std::io::Result<Option<Box<ChunkRecord>>>,
 }
 
 impl LoadedChunk {
-    fn new(generator: &Generator, reader: Option<&RegionReader>, pos: IVec3) -> Self {
-        let record = reader.and_then(|r| r.read(pos)).map(Box::new);
-        let stored = record.as_ref().is_some_and(|r| r.blocks.is_some());
+    pub(crate) fn new(generator: &Generator, reader: Option<&RegionReader>, pos: IVec3) -> Self {
+        let record = reader.map_or(Ok(None), |r| r.read_for_load(pos)).map(|r| r.map(Box::new));
+        let stored = matches!(&record, Ok(Some(r)) if r.blocks.is_some());
         let blocks = (!stored).then(|| Box::new(GeneratedChunk::new(generator, pos, generator.generate(pos))));
         Self { pos, blocks, record }
     }
@@ -64,7 +64,7 @@ impl LoadedChunk {
     fn data(&self) -> Option<Arc<ChunkData>> {
         match &self.blocks {
             Some(chunk) => Some(Arc::clone(&chunk.data)),
-            None => self.record.as_ref()?.blocks.clone(),
+            None => self.record.as_ref().ok()?.as_ref()?.blocks.clone(),
         }
     }
 }

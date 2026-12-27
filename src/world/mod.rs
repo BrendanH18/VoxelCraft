@@ -243,6 +243,15 @@ fn mesh_offset(index: usize) -> IVec3 {
     IVec3::new(i % 3, i / 9, i / 3 % 3) - IVec3::ONE
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecordStatus {
+    Missing,
+    /// Unloading rewrites the record even if there's nothing left to keep.
+    Present,
+    /// Regenerated after an I/O error. Preserve unread edits until modified.
+    Unread,
+}
+
 pub struct ChunkSlot {
     pub data: Arc<ChunkData>,
     pub modified: bool,
@@ -269,9 +278,7 @@ pub struct ChunkSlot {
     /// v1.0 Track 3b: the blocks changed since the chunk's record last
     /// held them (or it has none), so a save writes them.
     unsaved: bool,
-    /// The chunk loaded from a region record, so unloading rewrites it
-    /// even when there is nothing left to keep.
-    has_record: bool,
+    record: RecordStatus,
 }
 
 impl ChunkSlot {
@@ -1285,7 +1292,7 @@ impl World {
                 sky_light: None,
                 ticking: Default::default(),
                 unsaved: false,
-                has_record: false,
+                record: RecordStatus::Missing,
             },
         );
         let key = column_of(pos);
@@ -2851,14 +2858,9 @@ impl World {
         if let Some(data) = self.saved.remove(&pos) {
             self.insert_chunk(pos, data, true);
         } else {
-            let record = self.regions.as_ref().and_then(|store| store.reader().read(pos));
-            match record {
-                Some(record) if record.blocks.is_some() => self.insert_record(pos, record, InstallLight::Now),
-                record => {
-                    let chunk = GeneratedChunk::new(&self.generator, pos, self.generator.generate(pos));
-                    self.insert_generated(pos, chunk, record, InstallLight::Now);
-                }
-            }
+            let reader = self.regions.as_ref().map(|store| store.reader());
+            let chunk = LoadedChunk::new(&self.generator, reader.as_ref(), pos);
+            self.install_loaded_chunk(chunk, InstallLight::Now);
         }
         self.chunks.contains_key(&pos)
     }
@@ -2983,7 +2985,7 @@ impl World {
                 // Blocks that came from `chunks.bin` (not a record) are
                 // written to one at the next save.
                 unsaved: modified && record.is_none(),
-                has_record: record.is_some(),
+                record: if record.is_some() { RecordStatus::Present } else { RecordStatus::Missing },
             },
         );
         if let Some(record) = record {
@@ -3267,11 +3269,26 @@ impl World {
         self.mesh_queue.full = self.mesh_in_flight >= cap;
     }
 
+    /// Synchronous and worker reads have identical save ownership rules.
+    fn install_loaded_chunk(&mut self, chunk: LoadedChunk, light: InstallLight) {
+        let LoadedChunk { pos, blocks, record } = chunk;
+        let unread = record.is_err();
+        match (blocks, record.ok().flatten()) {
+            (Some(chunk), record) => self.insert_generated(pos, *chunk, record.map(|r| *r), light),
+            (None, Some(record)) => self.insert_record(pos, *record, light),
+            (None, None) => unreachable!("a missing record always generates blocks"),
+        }
+        if unread {
+            self.chunks.get_mut(&pos).unwrap().record = RecordStatus::Unread;
+        }
+    }
+
     /// Installs the chunks a worker made of one column, with the light it
     /// found for them.
     fn install_column(&mut self, chunks: Vec<LoadedChunk>, light: Option<Box<column_light::ColumnLight>>) {
         let mut installed = Vec::with_capacity(chunks.len());
-        for LoadedChunk { pos, blocks, record } in chunks {
+        for chunk in chunks {
+            let pos = chunk.pos;
             self.gen_in_flight.remove(&pos);
             let overtaken = self.overtaken.remove(&pos);
             if !self.in_keep_range(pos) || self.chunks.contains_key(&pos) {
@@ -3281,12 +3298,7 @@ impl World {
                 self.load_chunk_now(pos);
                 continue;
             }
-            let later = InstallLight::Later(light.as_deref());
-            match (blocks, record) {
-                (Some(chunk), record) => self.insert_generated(pos, *chunk, record.map(|r| *r), later),
-                (None, Some(record)) => self.insert_record(pos, *record, later),
-                (None, None) => continue,
-            }
+            self.install_loaded_chunk(chunk, InstallLight::Later(light.as_deref()));
             installed.push(pos);
         }
         if let Some(&pos) = installed.first() {
