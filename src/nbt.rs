@@ -249,11 +249,15 @@ impl Tag {
     }
 
     pub fn doubles(v: [f64; 3]) -> Tag {
-        Tag::List(v.iter().map(|d| Tag::Double(*d)).collect())
+        // Vec3.CODEC writes through NbtOps and DoubleTag.valueOf.
+        Tag::List(v.into_iter().map(|d| Tag::Double(if d == 0.0 { 0.0 } else { d })).collect())
     }
 
     pub fn floats(v: &[f32]) -> Tag {
-        Tag::List(v.iter().map(|f| Tag::Float(*f)).collect())
+        // FloatTag.valueOf also interns either zero as +0. A mob looking
+        // level has -0 pitch after the axis change. Its Rotation must
+        // compare equal when a mod writes the same SNBT back.
+        Tag::List(v.iter().map(|&f| Tag::Float(if f == 0.0 { 0.0 } else { f })).collect())
     }
 
     /// The type's name for messages (`TagType.getName`).
@@ -1690,6 +1694,17 @@ mod tests {
         assert_eq!(parse("-0.0d"), Ok(Tag::Double(0.0)));
         assert_eq!(parse_saved("-0.0f", MAX_DEPTH), Ok(Tag::Float(-0.0)));
         assert_eq!(parse_saved("-0.0d", MAX_DEPTH), Ok(Tag::Double(-0.0)));
+    }
+
+    #[test]
+    fn emitted_position_motion_and_rotation_round_trip_even_at_negative_zero() {
+        let rotation = Tag::floats(&[90.0, -0.0]);
+        let motion = Tag::doubles([-0.0, 0.125, -0.25]);
+        assert_eq!(rotation, Tag::List(vec![Tag::Float(90.0), Tag::Float(0.0)]));
+        assert_eq!(motion, Tag::List(vec![Tag::Double(0.0), Tag::Double(0.125), Tag::Double(-0.25)]));
+        for tag in [motion, rotation] {
+            assert_eq!(parse(&tag.to_snbt()), Ok(tag));
+        }
     }
 
     #[test]
