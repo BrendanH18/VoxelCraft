@@ -472,6 +472,47 @@ impl PlayerSession {
         self.player.vel = motion * knockback::TICK_RATE;
     }
 
+    /// Java 26.4.1 EnchantmentHelper.doPostAttackEffects runs the victim's
+    /// surviving equipment first (Thorns, slots "any"), then Fire Aspect.
+    pub fn mob_stab_effects(&mut self, attacker: u32, fire: f32, selected: usize, entities: &mut Entities) {
+        use crate::enchant::Enchantment;
+        use crate::entity::equipment::Slot;
+        for slot in Slot::ALL {
+            let held = self.inventory.get(selected);
+            let cell = match slot {
+                Slot::MainHand => self.inventory.slot_mut(selected),
+                Slot::OffHand => &mut self.inventory.offhand,
+                _ => {
+                    let Some(piece) = slot.piece() else { continue };
+                    &mut self.inventory.armor[piece as usize]
+                }
+            };
+            let Some(stack) = cell else { continue };
+            let enchants = stack.active_enchants();
+            let level = enchants.level(Enchantment::Thorns);
+            if level == 0 || !entities.roll_chance(0.15 * f32::from(level)) {
+                continue;
+            }
+            entities.player_thorns(attacker, self.id, self.player.pos, held);
+            let Some(max) = stack.durability() else { continue };
+            let armor = stack.item.as_armor().is_some();
+            let wear = (0..2).filter(|_| enchant::wears(enchants, armor, enchant::roll())).count();
+            stack.damage = stack.damage.saturating_add(wear as u16);
+            if stack.damage >= max {
+                let item = stack.item;
+                *cell = None;
+                self.record(super::events::PlayerEvent::Broke(item));
+                entities.player_sound(self.player.pos, PlayerSound::Event(Cue::ItemBreak));
+            }
+        }
+        if fire > 0.0 {
+            // Either the stab or Thorns can have broken protective gear.
+            self.sync_gear(selected);
+            self.vitals.fire_protection = enchant::armor_levels(&self.inventory.armor, Enchantment::FireProtection);
+            self.vitals.ignite(fire);
+        }
+    }
+
     /// v1.0 second gap round R3: the items that went into this player's
     /// armor slots or off-hand since the last call, each into the slot its
     /// `Equippable` names: `LivingEntity.onEquipItem` plays their equip

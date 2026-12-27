@@ -2444,7 +2444,12 @@ impl Mob {
         // v1.0 second gap round R12c: `WolfArmor`'s absorption skips damage
         // types in `#bypasses_wolf_armor` (the dragon's breath is
         // `indirect_magic`).
-        let bypass = self.hit_cause.is_some_and(|c| c.kind.is(crate::simulation::damage::DamageTag::BypassesWolfArmor));
+        // Thorns skips wolf armor only. take_damage checks that tag
+        // separately, while this flag would also skip worn gear and Protection.
+        let bypass = self.hit_cause.is_some_and(|c| {
+            c.kind != crate::simulation::damage::DamageType::Thorns
+                && c.is(crate::simulation::damage::DamageTag::BypassesWolfArmor)
+        });
         self.take_damage(amount, true, bypass, rng)
     }
 

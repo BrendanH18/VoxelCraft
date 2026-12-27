@@ -41,6 +41,9 @@ use crate::session::events::Blow;
 use crate::simulation::damage::{Cause, DamageTag, DamageType};
 use crate::weapons::spear;
 
+mod player;
+pub use player::MobSpearHit;
+
 pub use super::head::{HEAD_ROT_SPEED, MAX_HEAD_X_ROT};
 /// `SpearUseGoal`: `mob.lookAt(target, 30, 30)` and
 /// `getLookControl().setLookAt(target, 30, 30)`.
@@ -321,35 +324,32 @@ impl Entities {
                         continue;
                     }
                     let Some(contact) = kinetic.contact(used, along, body.dot(t.vel), base, false) else { continue };
-                    affected = true;
-                    if contact.dismount && t.passenger && crate::datapack::game_tags::spear_dismounts_player() {
-                        events.push(EntityEvent::PlayerDismount { player: t.id });
-                    }
-                    if contact.damage {
-                        let hurt = hurt_push(cause, origin, t.pos);
-                        events.push(EntityEvent::PlayerHit {
-                            java: Some(crate::knockback::Hit { pushes: [hurt, None], ..Default::default() }),
-                            player: t.id,
-                            damage: contact.amount + sharpness,
-                            // Shield direction only. PlayerShove carries the facing pushes.
-                            knockback: (t.pos - origin).with_y(0.0).as_vec3(),
-                            cause,
-                        });
-                        events.push(EntityEvent::OwnerHurt { player: t.id, attacker: uid });
-                        if fire > 0.0 {
-                            events.push(EntityEvent::Ignite { player: t.id, secs: fire });
+                    // Only the player's session knows whether a mod vetoes
+                    // this hit. Keep all of its effects on the same event.
+                    let dismount =
+                        contact.dismount && t.passenger && crate::datapack::game_tags::spear_dismounts_player();
+                    // A damage-only stab swings only if hurtServer accepts it.
+                    let pending = contact.damage
+                        && ((!contact.knockback && !dismount)
+                            || self.mods.wants_before(crate::mods::events::Event::EntityHurt));
+                    events.push(EntityEvent::PlayerStab(MobSpearHit {
+                        player: t.id,
+                        damage: contact.damage.then_some(contact.amount + sharpness),
+                        cause,
+                        toward: (origin - t.pos).with_y(0.0),
+                        pushes: [
+                            contact.knockback.then(|| Push::facing(crate::knockback::DEFAULT_STRENGTH, yaw)),
+                            (contact.knockback && extra > 0.0).then(|| Push::facing(f64::from(extra), yaw)),
+                        ],
+                        dismount,
+                        fire,
+                        pending: pending.then_some(used),
+                    }));
+                    if !pending {
+                        affected |= contact.knockback || dismount;
+                        if contact.knockback {
+                            knocked += 1 + usize::from(extra > 0.0);
                         }
-                    }
-                    if contact.knockback {
-                        knocked += 1 + usize::from(extra > 0.0);
-                        events.push(EntityEvent::PlayerShove {
-                            hurt: None,
-                            player: t.id,
-                            pushes: [
-                                Some(Push::facing(crate::knockback::DEFAULT_STRENGTH, yaw)),
-                                (extra > 0.0).then(|| Push::facing(f64::from(extra), yaw)),
-                            ],
-                        });
                     }
                 }
                 // Mobs, nearest first, but never the spear's own mount or

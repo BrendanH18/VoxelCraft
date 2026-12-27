@@ -408,7 +408,7 @@ fn a_charging_spear_stabs_the_player_in_front() {
         let mut events = Vec::new();
         e.mob_spear_stabs(&world, &c, &mut events);
         for ev in events {
-            if let EntityEvent::PlayerHit { damage, .. } = ev {
+            if let EntityEvent::PlayerStab(crate::entity::MobSpearHit { damage: Some(damage), .. }) = ev {
                 hits.push((tick, damage));
                 assert!((e.mobs[0].vel.x - 2.4).abs() < 1e-9, "slowed by the push");
             }

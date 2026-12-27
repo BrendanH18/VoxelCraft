@@ -8,7 +8,7 @@ use glam::{DVec3, IVec3};
 use crate::audio::SoundSource;
 use crate::audio::sounds::{Call, Sound, Voice};
 use crate::entity::{self, BlastOrigin, Entities, EntityEvent, MobKind, MobSound, PlayerId, Target};
-use crate::simulation::damage::{Cause, DamageType};
+use crate::simulation::damage::Cause;
 use voxelcraft::commands::SOUND_SOURCES;
 use voxelcraft::commands::sound::NamedSound;
 
@@ -591,6 +591,80 @@ impl Game {
         }
     }
 
+    /// Resolve one LivingEntity.stabAttack in order. Only a mod veto
+    /// cancels the facing pushes and dismount along with the damage.
+    pub(super) fn mob_stab_player(&mut self, stab: entity::MobSpearHit) {
+        use crate::entity::trident::Owner;
+        let Some(Owner::Mob(attacker)) = stab.cause.by else { return };
+        let mut agent = match stab.player {
+            PlayerId::HOST => None,
+            id => {
+                let Some(bot) = self.agents.by_id_mut(id) else { return };
+                Some(&mut bot.agent)
+            }
+        };
+        let (victim, slot, creative) = match &mut agent {
+            Some(a) => (&mut a.session, a.selected, a.creative),
+            None => (&mut self.session, self.body.actions.selected, false),
+        };
+        let hits = victim.vitals.hits_landed();
+        let shield = if let Some(amount) = stab.damage.map(|d| self.difficulty.mob_damage(d))
+            && amount > 0.
+            && !creative
+            && !victim.mode.invulnerable()
+            && !victim.vitals.is_dead()
+        {
+            let Some(shield) = victim.shield_mob_stab(slot, amount, stab.toward, stab.cause) else {
+                self.mobs.entities.finish_player_stab(stab, None);
+                return;
+            };
+            victim.shield_sounds(shield, &mut self.mobs.entities);
+            shield
+        } else {
+            Default::default()
+        };
+        let victim = if let Some(a) = agent {
+            if shield.left > 0. {
+                // The shield was already resolved above.
+                a.hurt_knocked_from(shield.left, stab.cause, &stab.hit(), None, &mut self.mobs.entities);
+            }
+            &mut a.session
+        } else {
+            if shield.broke {
+                self.show_popup("Shield broke");
+            }
+            if shield.left > 0. && self.damage_player_armored(shield.left, stab.cause) > 0. {
+                let entities = &mut self.mobs.entities;
+                self.session.knocked_back(&stab.hit(), &mut || f64::from(entities.roll_range(0., 1.)));
+            }
+            &mut self.session
+        };
+        let entities = &mut self.mobs.entities;
+        let landed = victim.vitals.hits_landed() != hits;
+        entities.finish_player_stab(stab, Some(landed));
+        // A fresh full block still credits the attacker, but hurtServer
+        // returns false. Absorption and full Resistance return true.
+        if landed || (shield.stopped() && !shield.silent_block) {
+            entities.mob_hurt_player(stab.player, attacker);
+            entities.note_player_mob_hurt_accepted(stab.player);
+        }
+        if stab.pushes[0].is_some() {
+            victim.shoved(stab.pushes, &mut || f64::from(entities.roll_range(0., 1.)));
+        }
+        if stab.dismount
+            && victim.player.vehicle.take().is_some()
+            && let Some(pos) = entities.dismount(&self.world, stab.player)
+        {
+            // ServerPlayer.teleportTo keeps the motion from both pushes.
+            let motion = victim.player.vel;
+            victim.set_down(pos);
+            victim.player.vel = motion;
+        }
+        if landed {
+            victim.mob_stab_effects(attacker, stab.fire, slot, entities);
+        }
+    }
+
     pub(super) fn update_mobs(&mut self, dt: f64) {
         // Entities leave the level with their chunk and return when it loads.
         self.mobs.entities.sync_chunk_entities(&mut self.world);
@@ -825,6 +899,7 @@ impl Game {
                         self.world.decorated_pot_shot(cell);
                     }
                 }
+                EntityEvent::PlayerStab(stab) => self.mob_stab_player(stab),
                 EntityEvent::PlayerHit { player: PlayerId::HOST, damage, knockback, java, cause } => {
                     // Knockback only lands with damage, so hurt immunity
                     // also stops repeated shoves.
@@ -874,14 +949,7 @@ impl Game {
                         let damage = self.difficulty.mob_damage(damage);
                         let hits = bot.agent.session.vitals.hits_landed();
                         let accepted = match java {
-                            Some(hit) => {
-                                // A spear has no hurt push. As for the host, use the
-                                // direction recorded at contact for the shield.
-                                let away = hit.away().or_else(|| {
-                                    (cause.kind == DamageType::Spear).then(|| knockback.as_dvec3())
-                                });
-                                bot.agent.hurt_knocked_from(damage, cause, &hit, away, &mut self.mobs.entities)
-                            }
+                            Some(hit) => bot.agent.hurt_knocked(damage, cause, &hit, &mut self.mobs.entities),
                             None => bot.agent.hurt(damage, cause, knockback.as_dvec3(), &mut self.mobs.entities),
                         };
                         // A shield's block returns before the cooldown counts it.
@@ -905,8 +973,6 @@ impl Game {
                         bot.agent.session.player.vel += add;
                     }
                 }
-                // v1.0 gap Track 2b: a mob's spear contact that knocks back
-                // or dismounts without (or besides) damage.
                 // v1.10 Track 5: a snowball's hit of 0 pushes only past the
                 // hurt cooldown, with the hurt flash and the hurt sound
                 // (`broadcastDamageEvent`, `playHurtSound`). v1.12 Track 7:
@@ -932,20 +998,6 @@ impl Game {
                             ZeroHit::Refused => {}
                         },
                         None => session.shoved(pushes, &mut jitter),
-                    }
-                }
-                EntityEvent::PlayerDismount { player } => {
-                    if player == PlayerId::HOST {
-                        if self.session.player.vehicle.take().is_some()
-                            && let Some(pos) = self.mobs.entities.dismount(&self.world, PlayerId::HOST)
-                        {
-                            self.session.set_down(pos);
-                        }
-                    } else if let Some(bot) = self.agents.by_id_mut(player)
-                        && bot.agent.session.player.vehicle.take().is_some()
-                        && let Some(pos) = self.mobs.entities.dismount(&self.world, player)
-                    {
-                        bot.agent.session.set_down(pos);
                     }
                 }
                 EntityEvent::PlayerSonicBoom { player: PlayerId::HOST, damage, push, from } => {

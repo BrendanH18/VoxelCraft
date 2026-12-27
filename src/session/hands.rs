@@ -400,6 +400,34 @@ impl PlayerSession {
         if blocked <= 0.0 || self.vitals.mods_refuse_expected(amount) {
             return ShieldHit::default();
         }
+        self.apply_block(slot, amount, blocked)
+    }
+
+    /// A veto cancels a mob's entire spear contact. Ask about damage
+    /// left by a partial block before wearing the shield or awarding the
+    /// block. Vitals::hurt reuses that answer when it deals the remainder.
+    /// Return the full amount in `left` if nothing blocked the hit.
+    pub fn shield_mob_stab(&mut self, slot: usize, amount: f32, toward: DVec3, cause: Cause) -> Option<ShieldHit> {
+        self.expect_hit(cause);
+        let blocked = self.blocked_damage(amount, toward);
+        if blocked > 0.0 && self.vitals.mods_refuse_expected(amount) {
+            return None;
+        }
+        let left = amount - blocked;
+        if left > 0.0
+            && !self.vitals.refuses_blocked_hit(cause, self.mode.invulnerable(), left)
+            && self.vitals.mods_refuse(left, cause)
+        {
+            return None;
+        }
+        Some(if blocked > 0.0 {
+            self.apply_block(slot, amount, blocked)
+        } else {
+            ShieldHit { left, ..Default::default() }
+        })
+    }
+
+    fn apply_block(&mut self, slot: usize, amount: f32, blocked: f32) -> ShieldHit {
         let own = match self.hands.blocks {
             Some(Blocks::Own(own)) => Some(own),
             _ => None,

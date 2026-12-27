@@ -84,6 +84,7 @@ pub mod minecart;
 mod mob;
 pub use mob::Illusion;
 pub use mob::intent;
+pub use mob::spear::MobSpearHit;
 pub mod mob_anim;
 pub mod mob_combat;
 mod mob_index;
@@ -988,6 +989,8 @@ pub enum EntityEvent {
     /// v1.0 gap Track 2b: a mob's lowered spear struck another mob
     /// (`LivingEntity.stabAttack`; handled internally with the mob hits).
     MobStab(weapon_hits::MobStab),
+    /// Resolve the whole spear contact against the player's live defenses.
+    PlayerStab(MobSpearHit),
     /// v1.0 second gap round R12: `Entity.push(x, y, z)` on `player`:
     /// `motion` (blocks per tick) added to theirs, which knockback
     /// resistance doesn't reduce (the dragon's wings).
@@ -995,21 +998,14 @@ pub enum EntityEvent {
         player: PlayerId,
         motion: DVec3,
     },
-    /// v1.0 gap Track 2b: a push on `player` without damage, as
-    /// `causeExtraKnockback` gives (a spear contact that knocks back);
-    /// applied whether or not a hit landed just before it.
+    /// A push on `player` without damage, such as a goat's ram.
     PlayerShove {
         player: PlayerId,
         pushes: [Option<crate::knockback::Push>; 2],
         /// v1.10 Track 5: a hit of 0 by this cause (a snowball's), which
         /// pushes only if it gets past the hurt cooldown, and then flashes
-        /// and sounds as a hurt does; `None` for a plain push (a spear's).
+        /// and sounds as a hurt does; `None` for a plain push.
         hurt: Option<crate::simulation::damage::Cause>,
-    },
-    /// v1.0 gap Track 2b: a spear contact takes `player` off its vehicle
-    /// (`Entity.stopRiding`).
-    PlayerDismount {
-        player: PlayerId,
     },
     /// A mob's equipment drops at `pos` outside a death (`Mob.spawnAtLocation`,
     /// e.g. preserved gear on a zombie villager's cure; handled internally).

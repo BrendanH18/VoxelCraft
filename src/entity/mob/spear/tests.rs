@@ -149,7 +149,7 @@ fn piglins_fight_with_golden_spears() {
     let mut hits = Vec::new();
     for tick in 0..900 {
         for ev in e.update(0.05, &world, &c) {
-            if let EntityEvent::PlayerHit { damage, cause, .. } = ev {
+            if let EntityEvent::PlayerStab(MobSpearHit { damage: Some(damage), cause, .. }) = ev {
                 assert_eq!(cause.kind, DamageType::Spear);
                 assert_eq!(cause.text, "was speared by a piglin");
                 hits.push((tick, damage));
@@ -201,16 +201,47 @@ fn incoming_targets_take_spear_damage_without_a_hurt_push() {
 
     assert_eq!(e.mobs[1].health, 14.);
     assert_eq!(e.mobs[1].vel, motion);
-    let [EntityEvent::PlayerHit { java: Some(hit), damage, cause, knockback, .. }, EntityEvent::OwnerHurt { .. }] =
-        events.as_slice()
-    else {
+    let [EntityEvent::PlayerStab(stab)] = events.as_slice() else {
         panic!("damage alone, without a facing shove: {events:?}");
     };
-    assert_eq!((*damage, cause.kind, cause.by), (6., DamageType::Spear, by));
-    assert_eq!(cause.text, "was speared by a zombie");
-    assert_eq!(e.mobs[1].last_cause, Some(*cause));
-    assert_eq!(*hit, crate::knockback::Hit::default());
-    assert!(knockback.x > 0. && knockback.z == 0., "shields still need the source direction");
+    assert_eq!((stab.damage, stab.cause.kind, stab.cause.by), (Some(6.), DamageType::Spear, by));
+    assert_eq!(stab.cause.text, "was speared by a zombie");
+    assert_eq!(e.mobs[1].last_cause, Some(stab.cause));
+    assert_eq!(stab.hit(), crate::knockback::Hit::default());
+    assert_eq!(stab.pushes, [None, None]);
+    assert!(stab.toward.x < 0. && stab.toward.z == 0., "shields still need the source direction");
+}
+
+#[test]
+fn only_the_vetoed_player_can_be_stabbed_again_next_tick() {
+    use crate::entity::equipment::Slot;
+    use crate::mods::tests::{Folder, support::recorder};
+    let f = Folder::new("spear-riders");
+    f.code("recorder", &recorder(serde_json::json!({"events": ["before.entity.hurt"]}), ""));
+    let mut e = Entities::new(4);
+    e.mods = f.start();
+    let at = DVec3::new(2.3, 0., 0.5);
+    let z = charging_zombie(&mut e, at + DVec3::Y * 1.6);
+    let mut spear = iron_spear();
+    spear.enchants = spear.enchants.with(Enchantment::FireAspect, 1).with(Enchantment::Knockback, 1);
+    e.mobs[z].set_worn(Slot::MainHand, Some(spear));
+    let mut rider = Target::new(PlayerId(1), at, true);
+    rider.passenger = true;
+    let c = ctx(vec![rider, Target::new(PlayerId(2), at, true)], Dimension::Overworld);
+    let world = Grid::flat(0);
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&world, &c, &mut events);
+    let [EntityEvent::PlayerStab(a), EntityEvent::PlayerStab(b)] = events.as_slice() else { panic!("{events:?}") };
+    assert_eq!((a.player, a.fire, a.dismount, a.damage), (PlayerId(1), 4., true, Some(6.)));
+    assert!(a.pushes.iter().all(Option::is_some));
+    e.finish_player_stab(*a, None);
+    assert_eq!((e.mobs[z].vel.x, e.mobs[z].attack_anim), (4., 0.));
+    e.finish_player_stab(*b, Some(false)); // Ordinary block, both pushes.
+    assert!((e.mobs[z].vel.x - 4. * 0.6 * 0.6).abs() < 1e-6);
+    e.mobs[z].vel.x = 4.;
+    events.clear();
+    e.mob_spear_stabs(&world, &c, &mut events);
+    assert!(matches!(events.as_slice(), [EntityEvent::PlayerStab(MobSpearHit { player: PlayerId(1), .. })]));
 }
 
 /// The zombie looks sideways at the victim while its body charges along
@@ -240,17 +271,12 @@ fn a_mob_spears_along_its_body_yaw_once_per_facing_push() {
         e.resolve_mob_hits(&mut events);
         assert_eq!(e.mobs[1].health, 14.);
         assert!(e.mobs[1].vel.abs_diff_eq(expected, 1e-5), "level {level}: {:?}", e.mobs[1].vel);
-        let [
-            EntityEvent::PlayerHit { java: Some(hit), cause, .. },
-            EntityEvent::OwnerHurt { .. },
-            EntityEvent::PlayerShove { pushes, hurt: None, .. },
-        ] = events.as_slice()
-        else {
+        let [EntityEvent::PlayerStab(stab)] = events.as_slice() else {
             panic!("the two facing pushes are separate from damage: {events:?}");
         };
-        assert_eq!(cause.kind, DamageType::Spear);
-        assert_eq!(*hit, crate::knockback::Hit::default());
-        session.shoved(*pushes, &mut || 0.5);
+        assert_eq!(stab.cause.kind, DamageType::Spear);
+        assert_eq!(stab.hit(), crate::knockback::Hit::default());
+        session.shoved(stab.pushes, &mut || 0.5);
         assert!(session.player.vel.abs_diff_eq(expected, 1e-5));
         // causeExtraKnockback slows the attacker once per push per target.
         let speed = 4. * 0.6_f64.powi(if level == 0 { 2 } else { 4 });
@@ -751,8 +777,7 @@ fn a_mob_stab_passes_its_damage_to_a_mannequin_even_without_griefing() {
 
 /// A contact whose relative speed is too low to hurt but whose attacker is
 /// fast enough to knock back and dismount: no damage, the 0.4 push along
-/// the mob's facing, and the target off its vehicle (a player gets
-/// `PlayerDismount` and `PlayerShove`; a mob is unseated and pushed).
+/// the mob's facing, and the target off its vehicle.
 #[test]
 fn knockback_only_and_dismount_contacts_apply() {
     let world = Grid::flat(0);
@@ -765,14 +790,16 @@ fn knockback_only_and_dismount_contacts_apply() {
     charging_zombie(&mut e, at + DVec3::Y * 1.6);
     let mut events = Vec::new();
     e.mob_spear_stabs(&world, &c, &mut events);
-    assert!(events.iter().any(|ev| matches!(ev, EntityEvent::PlayerDismount { player: PlayerId(1) })));
-    assert!(
-        events.iter().any(|ev| matches!(
-            ev,
-            EntityEvent::PlayerShove { player: PlayerId(1), pushes: [Some(_), None], hurt: None }
-        ))
-    );
-    assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. })), "no damage at no relative speed");
+    assert!(matches!(
+        events.as_slice(),
+        [EntityEvent::PlayerStab(MobSpearHit {
+            player: PlayerId(1),
+            damage: None,
+            dismount: true,
+            pushes: [Some(_), None],
+            ..
+        })]
+    ));
 
     // A skeleton on a spider moving with the charge.
     let c = ctx(Vec::new(), Dimension::Overworld);

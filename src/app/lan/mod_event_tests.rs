@@ -13,6 +13,8 @@ use crate::item::{ArmorMaterial, ArmorPiece, Item, Tier, ToolKind};
 use voxelcraft::rules::GameMode;
 use voxelcraft::session::PlayerSession;
 
+mod mob_spear;
+
 const SEAT: &str = "Player2";
 const GUEST: &str = "Alex";
 
@@ -968,12 +970,11 @@ fn a_guests_spear_charge_consumes_a_new_sprint_press_only_on_a_push() {
     }
 }
 
-#[test]
-fn a_spear_veto_on_the_damage_left_after_a_partial_block_cancels_the_push() {
-    let folder = Folder::new("spear-partial");
+fn refuse_second_hurt(test: &str) -> Play {
+    let folder = Folder::new(test);
     let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
     folder.add("recorder", &recorder(events, ""));
-    // Accept the shield check, then veto only the one point left over.
+    // Accept the shield check, then veto only the damage left over.
     let subscribe = r#"{"op":"events.subscribe","events":["before.entity.hurt"]}"#;
     let cancel = r#"{"cancel":true}"#;
     let wasm = wat::parse_str(format!(
@@ -995,7 +996,12 @@ fn a_spear_veto_on_the_damage_left_after_a_partial_block_cancels_the_push() {
     ))
     .unwrap();
     folder.add("refuser", &wasm);
-    let mut p = Play::from_folder(folder, &EVERYONE);
+    Play::from_folder(folder, &EVERYONE)
+}
+
+#[test]
+fn a_spear_veto_on_the_damage_left_after_a_partial_block_cancels_the_push() {
+    let mut p = refuse_second_hurt("spear-partial");
     p.ready_spear();
     let shield = "shield[blocks_attacks={damage_reductions:[{base:2,factor:0}]}]";
     p.block_spear(voxelcraft::agent::item_argument::parse(shield).unwrap());
