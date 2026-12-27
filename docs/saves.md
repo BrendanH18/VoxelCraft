@@ -189,6 +189,14 @@ they arrive there then; so do portals owed to the Nether
 (`owed_nether_portals`) and pearls waiting with their owners in a level
 the owner isn't in.
 
+**Boats looking for their lead holder (1.15).** After a crossing,
+`portal_boat_leashes` accompanies the boat in the level file or its
+region record until the lookup ends. It pairs each boat's id with a
+player, fence position or entity UUID. Old local mob and boat numbers
+alone cannot identify the holder in the new level. The optional key
+disappears when there are no pending lookups. The cart record and LAN
+packet keep their old formats.
+
 **Chunk tickets** (v1.0 final F11). A dimension's level file (the root one
 for the Overworld) keeps its `PORTAL` tickets, Java's persistent
 `chunk_tickets`, under `chunk_tickets`, written only while it has some: a

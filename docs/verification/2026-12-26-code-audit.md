@@ -121,7 +121,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - One agent error reply lacks the protocol's version field. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - Clicking a filled beacon payment slot with the same item takes the payment out. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
 - Entity hover names some types wrongly. [Addressed](2026-12-27-v1.15-audit.md#item-text-and-entity-tooltips)
-- The host's vehicle can't use a Nether portal in the End.
+- The host's vehicle can't use a Nether portal in the End. [Addressed](2026-12-27-v1.15-audit.md#passengers-and-borders)
 - Enchanting table rune text is not Java's word list or length. [Partial](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - Shearing a hive with off-hand shears plays the bottle sound. [Addressed](2026-12-27-v1.15-audit.md#player-and-block-sounds)
 - Off-hand slot shows no cooldown for pearls, wind charges, chorus fruit or goat horns. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
@@ -195,8 +195,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Items held by villagers, wandering traders and witches don't tell item models who holds them. [Addressed](2026-12-27-v1.15-audit.md#cameras-and-player-views)
 - Feeding cactus to an age-locked baby camel still makes it grow. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
 - Piglin weapon preference ignores a data pack's #piglin_preferred_weapons. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
-- A stacked passenger is left behind when its mount rides a cart or boat through a portal.
-- A leashed boat keeps its lead through a portal.
+- A stacked passenger is left behind when its mount rides a cart or boat through a portal. [Addressed](2026-12-27-v1.15-audit.md#passengers-and-borders)
+- A leashed boat keeps its lead through a portal. [Addressed](2026-12-27-v1.15-audit.md#passengers-and-borders)
 - The critical arrow bonus can never reach Java's maximum. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - The raid centre ignores occupied bells and may count claims from another dimension. [Addressed](2026-12-27-v1.15-audit.md#villager-claims-and-raids)
 - A villager egg's villager/variant is ignored when the egg makes a baby. [Addressed](2026-12-27-v1.15-audit.md#villager-claims-and-raids)
@@ -242,7 +242,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Brown mushrooms and brewing stands give off no light (Java: 1). [Addressed](2026-12-27-v1.15-audit.md#map-colours-and-block-properties)
 - Generated bubble columns are missing when the magma or soul sand is in the top layer of a 32-block chunk.
 - Replacing a command block with another kind keeps the old block's command and settings. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
-- Safe stand-up spots ignore the level's real world border.
+- Safe stand-up spots ignore the level's real world border. [Addressed](2026-12-27-v1.15-audit.md#passengers-and-borders)
 - A dispenser filling a glass bottle posts no fluid_pickup game event. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 - Failed entity-pass dispenses play the fail click without the smoke puff. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 - Generated Nether fire starts ticking once its chunk is saved and reloaded.
