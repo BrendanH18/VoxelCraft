@@ -316,7 +316,8 @@ impl Screen<Game> for BookEdit {
     }
 
     fn title(&self, _: &Game) -> String {
-        if self.signing.is_some() { String::new() } else { "Edit Book".into() }
+        // The painted page already uses the title row for its counter.
+        String::new()
     }
 
     fn widgets(&self, _: &Game, (sw, _): Size) -> Vec<Widget<EditId>> {
@@ -799,6 +800,7 @@ mod cursor_tests {
         let quill = Stack::new(books::WRITABLE_BOOK, 1);
         game.session.inventory.slots[0] = Some(quill);
         let mut e = editor("");
+        assert!(e.title(&game).is_empty(), "leave the page counter clear");
         assert!(e.typed(&mut game, &Key { text: Some("Ça va".into()), ..Key::new(KeyCode::KeyC) }));
         e.activate(&mut game, EditId::Sign);
         // Find the byline by its glyphs, including the end of a long name.
