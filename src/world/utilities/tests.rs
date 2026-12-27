@@ -410,18 +410,6 @@ fn recipes_make_the_blocks() {
 }
 
 #[test]
-fn campfire_contact_hurts_the_player() {
-    let mut w = world();
-    let p = IVec3::new(4, 110, 4);
-    w.set_block(p - IVec3::Y, Block::STONE);
-    w.set_block(p, SOUL_CAMPFIRE);
-    let player = crate::player::Player::new(p.as_dvec3() + glam::DVec3::new(0.5, 7.0 / 16.0, 0.5));
-    assert_eq!(campfire::contact_damage(&w, &player), 2.0);
-    w.douse_campfire(p);
-    assert_eq!(campfire::contact_damage(&w, &player), 0.0);
-}
-
-#[test]
 fn unsupported_stalactites_fall_break_and_hurt() {
     let mut w = world();
     let roof = IVec3::new(4, 120, 4);

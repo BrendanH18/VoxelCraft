@@ -76,7 +76,6 @@ fn registration_attributes_and_experience_match_java() {
         assert!(kind.is_hostile());
         assert_eq!(kind.despawns_in_peaceful(), !t["allowed_in_peaceful"].as_bool().unwrap(), "{id}");
         assert_eq!(kind.fire_immune(), t["fire_immune"].as_bool().unwrap(), "{id} fire immunity");
-        assert!(!kind.spawns_in(Dimension::Overworld), "{id} has no natural spawn here");
         let a = &m["attributes"];
         assert_eq!(f64::from(kind.max_health()), f(&a["max_health"]), "{id} health");
         assert_eq!(kind.follow_range_base(), f(&a["follow_range"]), "{id} follow range");

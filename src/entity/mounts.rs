@@ -1382,49 +1382,6 @@ pub fn food(kind: MobKind, item: Item) -> Option<(f32, u8, i32)> {
     })
 }
 
-/// R11: `RunAroundLikeCrazyGoal(1.2)` (1, `MOVE`) of an untamed horse with
-/// a rider (Java 26.3). `canUse`: a `DefaultRandomPos.getPos(5, 4)` spot,
-/// walked at 1.2 (`start`) until the path is done (`canContinueToUse`), then
-/// another. `tick` (on the selector's full updates): one chance in
-/// `adjustedTickDelay(50)`: with a player aboard, `nextInt(maxTemper) <
-/// temper` tames it to them (`tameWithName`), otherwise the temper rises by
-/// 5; then the rider is thrown off and the horse is made mad.
-fn run_around_like_crazy<W: super::MobWorld + ?Sized>(
-    mob: &mut Mob,
-    rider: PlayerId,
-    world: &W,
-    ctx: &super::Ctx,
-    rng: &mut Rng,
-) -> (Option<DVec3>, f64) {
-    let full = mob.goals.full(mob.uid);
-    mob.goals.ticks = mob.goals.ticks.wrapping_add(1);
-    let speed = mob.goal_speed(1.2);
-    if full {
-        if mob.nav.is_done()
-            && let Some(p) = mob.random_pos(world, ctx, rng, 5, 4, false)
-        {
-            mob.walk_to(world, p, 0, speed, false);
-        }
-        if rng.next_int(super::mob::selector::reduced(50) as u32) == 0 {
-            let kind = mob.kind;
-            let s = mob.mount.as_mut().expect("a mount");
-            let max = max_temper(kind);
-            if max > 0 && rng.next_int(u32::from(max)) < u32::from(s.temper) {
-                s.tame_by(rider);
-                mob.reports.push((rider, Trigger::TameAnimal.entity(mob.subject())));
-                mob.stop_navigation();
-                return (None, 0.0);
-            }
-            s.temper = (s.temper + 5).min(max);
-            s.rider = None;
-            s.make_mad(kind);
-            mob.stop_navigation();
-            return (None, 0.0);
-        }
-    }
-    (mob.follow_path(world, speed, false), speed)
-}
-
 impl MobKind {
     /// R11b: a llama or trader llama (`Llama` and its subclass).
     pub fn is_llama(self) -> bool {
@@ -1715,10 +1672,7 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
         mob.goals.pre = Some(base);
         return None;
     }
-    let rider = s.rider?;
-    if !s.tame {
-        return Some(run_around_like_crazy(mob, rider, world, ctx, rng));
-    }
+    s.rider?;
     if !s.steering {
         return None;
     }

@@ -240,8 +240,7 @@ per-biome lists (see [Nether biomes](nether-biomes.md#mob-spawning)). The Java
 | Soul sand valley | skeleton 20 (5), ghast 50 (4), enderman 1 (4) | strider 60 (1–2) |
 | Basalt deltas | ghast 40 (1), magma cube 100 (2–5) | strider 60 (1–2) |
 
-Natural Nether attempts use these biome weights through `nether_spawn`;
-`MobKind::spawn_chance` continues to govern other dimensions.
+Natural Nether attempts use these biome weights through `nether_spawn`.
 
 ## Crossbow
 

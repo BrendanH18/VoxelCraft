@@ -8,7 +8,7 @@
 //! top left: every leaf, petal, lobe and ridge is lit at its upper left and
 //! shaded at its lower right.
 
-use super::{Img, Px, Shades, blob, hu, leaf, ramp, shades, stalk};
+use super::{Img, Px, Shades, blob, hu, ramp, shades, stalk};
 use super::{N, Tile};
 use crate::world::biome_plants::t as bp;
 use crate::world::cave_blocks::t as cb;
@@ -583,47 +583,6 @@ fn sea_pickles(count: usize) -> Tile {
 
 // ---- Bamboo -------------------------------------------------------------------
 
-/// The bamboo post samples columns 6-9 for its sides and columns and rows
-/// 6-9 for its ends; those columns are the cane, opaque on every row.
-const CANE: std::ops::RangeInclusive<i32> = 6..=9;
-
-/// A bamboo stalk: a cane lit down its left, with a node (a dark groove
-/// over a lit bulge) at rows 2 and 12, clear of the rows its top shows;
-/// `leaves` 0 bare, 1 small leaves, 2 large leaves sprouting at the top.
-fn bamboo(leaves: u8) -> Tile {
-    let s = five([116, 160, 52]);
-    let l = shades([74, 136, 44]);
-    let mut img = Img::new();
-    for y in 0..N as i32 {
-        for x in CANE {
-            let col = [3, 2, 2, 1][(x - 6) as usize];
-            let k = match y {
-                2 | 12 => 0,
-                3 | 13 if x < 9 => 4,
-                _ if hu(1567, x as usize, y as usize, 101).is_multiple_of(9) => col - 1,
-                _ => col,
-            };
-            img.set(x, y, s[k]);
-        }
-    }
-    if leaves > 0 {
-        let sprigs: &[(i32, i32, i32, i32)] = if leaves == 1 {
-            &[(6, 4, -1, 5), (9, 2, 1, 5)]
-        } else {
-            &[(6, 8, -1, 6), (9, 6, 1, 6), (6, 3, -1, 5), (9, 1, 1, 4)]
-        };
-        for &(x, y, dir, len) in sprigs {
-            leaf(&mut img, (x, y), dir, len, 3, &l);
-            // Where a leaf leaves the cane, its sheath wraps the post.
-            for t in 0..4 {
-                let cx = if dir < 0 { 9 - t } else { 6 + t };
-                img.set(cx, y + 1 - t / 2, if t < 2 { l[2] } else { l[1] });
-            }
-        }
-    }
-    img.tile()
-}
-
 /// v1.0 gap track 6d: the stalk in the layout Java's stalk models sample
 /// (`bamboo1_age0` to `bamboo4_age1`, original art): four canes side by
 /// side, three texels wide from columns 0, 3, 6 and 9 (a thin stalk shows
@@ -755,8 +714,6 @@ pub(super) fn build(put: &mut impl FnMut(u16, Tile)) {
         }
     }
     put(ob::BAMBOO, bamboo_stalk());
-    put(ob::BAMBOO_SMALL_LEAVES, bamboo(1));
-    put(ob::BAMBOO_LARGE_LEAVES, bamboo(2));
     put(crate::world::sniffer_plants::t::POTTED, potted_torchflower());
     put(ut::ENDER_FRONT, ender_chest(2));
     put(ut::ENDER_SIDE, ender_chest(1));
@@ -773,8 +730,7 @@ pub(super) fn layers() -> Vec<u16> {
     out.extend(ob::CORAL..ob::CORAL + 30);
     out.extend(ut::WALL_FAN..ut::WALL_FAN + 40);
     out.extend(ob::SEA_PICKLES..ob::SEA_PICKLES + 4);
-    out.extend([ob::BAMBOO, ob::BAMBOO_SMALL_LEAVES, ob::BAMBOO_LARGE_LEAVES]);
-    out.push(crate::world::sniffer_plants::t::POTTED);
+    out.extend([ob::BAMBOO, crate::world::sniffer_plants::t::POTTED]);
     out.extend([ut::ENDER_FRONT, ut::ENDER_SIDE, ut::ENDER_TOP]);
     out
 }
@@ -800,7 +756,7 @@ mod tests {
     #[test]
     fn the_round_replaces_existing_layers_only() {
         let layers = layers();
-        assert_eq!(layers.len(), 93);
+        assert_eq!(layers.len(), 91);
         let unique: std::collections::BTreeSet<u16> = layers.iter().copied().collect();
         assert_eq!(unique.len(), layers.len(), "a layer is listed twice");
         let first: std::collections::BTreeSet<u16> = super::super::layers().into_iter().collect();

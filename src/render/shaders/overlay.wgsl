@@ -24,23 +24,6 @@ fn saw_frame(layer: u32) -> u32 {
     let frame = u32(g.sun.w * 20.0) % 3u;
     return select(SAW_FRAMES + frame - 1u, STONECUTTER_SAW, frame == 0u);
 }
-fn sample_block(uv: vec2<f32>, layer_in: u32) -> vec4<f32> {
-    let layer = saw_frame(layer_in);
-    if !BLOCK_PAGING { return textureSample(blocks, blocks_sampler, uv, layer); }
-    let dx = dpdx(uv);
-    let dy = dpdy(uv);
-    let local = layer % PAGE_LAYERS;
-    switch layer / PAGE_LAYERS {
-        case 1u: { return textureSampleGrad(blocks_1, blocks_sampler, uv, local, dx, dy); }
-        case 2u: { return textureSampleGrad(blocks_2, blocks_sampler, uv, local, dx, dy); }
-        case 3u: { return textureSampleGrad(blocks_3, blocks_sampler, uv, local, dx, dy); }
-        case 4u: { return textureSampleGrad(blocks_4, blocks_sampler, uv, local, dx, dy); }
-        case 5u: { return textureSampleGrad(blocks_5, blocks_sampler, uv, local, dx, dy); }
-        case 6u: { return textureSampleGrad(blocks_6, blocks_sampler, uv, local, dx, dy); }
-        case 7u: { return textureSampleGrad(blocks_7, blocks_sampler, uv, local, dx, dy); }
-        default: { return textureSampleGrad(blocks, blocks_sampler, uv, local, dx, dy); }
-    }
-}
 fn sample_block_level(uv: vec2<f32>, layer_in: u32) -> vec4<f32> {
     let layer = saw_frame(layer_in);
     if !BLOCK_PAGING { return textureSampleLevel(blocks, blocks_sampler, uv, layer, 0.0); }

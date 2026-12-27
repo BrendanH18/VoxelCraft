@@ -252,7 +252,7 @@ fn effect_commands_report_java_feedback() {
     assert_eq!(effect_feedback::CLEAR_SPECIFIC_FAILED, lang("commands.effect.clear.specific.failed"));
     let mut vitals = Vitals::default();
     let run = |vitals: &mut Vitals, line: &str| match Command::parse(line).unwrap() {
-        Command::Effect(change) => change.apply(vitals, "Steve").map(|(_, text)| text),
+        Command::Effect(change) => change.apply(vitals, "Steve"),
         _ => unreachable!(),
     };
     assert_eq!(run(&mut vitals, "effect clear @s").unwrap_err(), lang("commands.effect.clear.everything.failed"));

@@ -1935,7 +1935,6 @@ pub(super) fn build(put: &mut impl FnMut(u16, Tile)) {
     crops(put);
     other_plants(put);
     round_b::build(put);
-    // After round B: the bamboo's leaf tiles are redrawn for the planes.
     round_c::build(put);
 }
 

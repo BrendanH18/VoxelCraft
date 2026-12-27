@@ -78,12 +78,6 @@ pub fn walk_render(position: f32, old_speed: f32, speed: f32, alpha: f32, scale:
     ((position - speed * (1.0 - alpha)) * scale, (old_speed + (speed - old_speed) * alpha).min(1.0))
 }
 
-/// A limb's swing: `cos(pos * 0.6662 [+ pi]) * amplitude * speed`.
-pub fn limb(pos: f32, speed: f32, amplitude: f32, opposite: bool) -> f32 {
-    let phase = pos * WALK_FREQ + if opposite { std::f32::consts::PI } else { 0.0 };
-    phase.cos() * amplitude * speed
-}
-
 /// A keyframe walk: the looping animation's length in seconds and the
 /// factors its model passes to `KeyframeAnimation.applyWalk`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -93,34 +87,8 @@ pub struct KeyframeWalk {
     pub scale_factor: f32,
 }
 
-/// `SnifferModel`: `SNIFFER_WALK` (2 s), `applyWalk(.., 9, 100)`.
-pub const SNIFFER_WALK: KeyframeWalk = KeyframeWalk { length: 2.0, speed_factor: 9.0, scale_factor: 100.0 };
-/// `CopperGolemModel`: `COPPER_GOLEM_WALK` (0.8333 s), `applyWalk(.., 2, 2.5)`.
-pub const COPPER_GOLEM_WALK: KeyframeWalk = KeyframeWalk { length: 0.8333, speed_factor: 2.0, scale_factor: 2.5 };
 /// `CamelModel`: `CAMEL_WALK` (1.5 s), `applyWalk(.., 2, 2.5)`.
 pub const CAMEL_WALK: KeyframeWalk = KeyframeWalk { length: 1.5, speed_factor: 2.0, scale_factor: 2.5 };
-/// `FrogModel`: `FROG_WALK` (1.25 s), `applyWalk(.., 1.5, 2.5)`.
-pub const FROG_WALK: KeyframeWalk = KeyframeWalk { length: 1.25, speed_factor: 1.5, scale_factor: 2.5 };
-/// `FrogModel` in water: `FROG_SWIM` (1.04167 s), `applyWalk(.., 1, 2.5)`.
-pub const FROG_SWIM: KeyframeWalk = KeyframeWalk { length: 1.04167, speed_factor: 1.0, scale_factor: 2.5 };
-/// `CreakingModel`: `CREAKING_WALK` (1.125 s), `applyWalk(.., 1, 1)`.
-pub const CREAKING_WALK: KeyframeWalk = KeyframeWalk { length: 1.125, speed_factor: 1.0, scale_factor: 1.0 };
-
-/// `KeyframeAnimation.applyWalk`: how far through its loop (0..1) a
-/// keyframe walk is at walk position `pos` (`pos * 50 * speedFactor`
-/// whole milliseconds), and how strongly it plays
-/// (`min(speed * scaleFactor, 1)`). This game's models draw their own
-/// limbs on that cycle; Java's keyframes aren't copied.
-pub fn keyframe_walk(pos: f32, speed: f32, k: KeyframeWalk) -> (f32, f32) {
-    let ms = (pos * 50.0 * k.speed_factor).trunc();
-    ((ms / 1000.0 / k.length).rem_euclid(1.0), (speed * k.scale_factor).min(1.0))
-}
-
-/// [`keyframe_walk`] as an angle round the loop, and the strength.
-pub fn keyframe_phase(pos: f32, speed: f32, k: KeyframeWalk) -> (f32, f32) {
-    let (t, scale) = keyframe_walk(pos, speed, k);
-    (t * std::f32::consts::TAU, scale)
-}
 
 /// `Mth.triangleWave`: a wave of `period` between -1 and 1.
 pub fn triangle_wave(x: f32, period: f32) -> f32 {
@@ -280,29 +248,6 @@ mod tests {
         assert_eq!(walk_render(10.0, 0.2, 0.4, 0.25, 1.0), (10.0 - 0.4 * 0.75, 0.25));
         assert_eq!(walk_render(10.0, 0.2, 0.4, 1.0, BABY_WALK_SCALE), (30.0, 0.4));
         assert_eq!(walk_render(5.0, 1.5, 1.5, 0.5, 1.0).1, 1.0);
-    }
-
-    /// Legs on opposite corners swing together: `cos(p * 0.6662) * 1.4 * s`.
-    #[test]
-    fn limbs_swing_as_java_s_cosine() {
-        assert!(close(limb(0.0, 1.0, LEG_SWING, false), 1.4));
-        assert!(close(limb(0.0, 1.0, LEG_SWING, true), -1.4));
-        let half = std::f32::consts::PI / WALK_FREQ;
-        assert!(close(limb(half, 0.5, LEG_SWING, false), -0.7));
-    }
-
-    /// `applyWalk`: a camel 7.5 walk units in is half way round its 1.5 s
-    /// loop (7.5 * 50 * 2 = 750 ms); the strength ramps with the speed.
-    #[test]
-    fn keyframe_walks_loop_on_java_s_clock() {
-        let (t, scale) = keyframe_walk(7.5, 0.2, CAMEL_WALK);
-        assert!(close(t, 0.5) && close(scale, 0.5), "{t} {scale}");
-        let (t, scale) = keyframe_walk(15.0, 0.9, CAMEL_WALK);
-        assert!(close(t, 0.0) && scale == 1.0, "{t} {scale}");
-        // A sniffer's full scale comes at 1/100 of the speed.
-        assert_eq!(keyframe_walk(1.0, 0.01, SNIFFER_WALK).1, 1.0);
-        // Whole milliseconds, as Java's `(long)` cast.
-        assert_eq!(keyframe_walk(0.0101, 1.0, CREAKING_WALK).0, 0.0);
     }
 
     #[test]

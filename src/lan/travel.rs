@@ -1,14 +1,12 @@
 //! v1.10 Track 1: each LAN player in a level of their own, as Java's
 //! `ServerPlayer`s are. The rules the desktop host and the headless harness
-//! share: a player's own portal count and cooldown, where a portal takes
-//! them and the level a saved profile names. Respawns use the player's
+//! share: a player's own portal count and cooldown. Respawns use the player's
 //! [`crate::session::PlayerSession::respawn_dimension`].
 //! See `docs/verification/2026-12-10-v1.10-track-1-per-player-dimensions.md`.
 
 use glam::IVec3;
 
 use crate::world::portal::{PortalKind, PortalProcessor};
-use crate::world::terrain::Dimension;
 
 /// `Player.getDimensionChangingDelay`: 10 ticks.
 pub const PLAYER_PORTAL_COOLDOWN: u32 = 10;
@@ -73,26 +71,6 @@ impl PlayerPortal {
     }
 }
 
-/// Portal destination for the default spawn and no personal point.
-/// `NetherPortalBlock.getPortalDestination` (the Nether from anywhere but
-/// the Nether, R9), `EndPortalBlock.getPortalDestination` (into the End
-/// or back home). The game uses `PlayerSession::respawn_dimension` for a
-/// player's actual home. An End gateway keeps its level.
-pub fn destination(kind: PortalKind, from: Dimension) -> Option<Dimension> {
-    match kind {
-        PortalKind::Nether => Some(from.other()),
-        PortalKind::End if from == Dimension::End => Some(Dimension::Overworld),
-        PortalKind::End => Some(Dimension::End),
-        PortalKind::Gateway => None,
-    }
-}
-
-/// The LAN harness uses its default level for a saved profile that names
-/// no level or one it doesn't know ([`DIMENSION_KEY`]).
-pub fn profile_dimension(profile: &serde_json::Value, default: Dimension) -> Dimension {
-    profile[DIMENSION_KEY].as_str().and_then(Dimension::from_name).unwrap_or(default)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,25 +120,5 @@ mod tests {
         assert_eq!(end.process(false, 80), None);
         end.inside(PortalKind::End, cell);
         assert_eq!(end.process(true, 80), Some((PortalKind::End, cell)), "an End portal takes no delay");
-    }
-
-    #[test]
-    fn portals_lead_where_javas_do() {
-        use Dimension::{End, Nether, Overworld};
-        assert_eq!(destination(PortalKind::Nether, Overworld), Some(Nether));
-        assert_eq!(destination(PortalKind::Nether, Nether), Some(Overworld));
-        assert_eq!(destination(PortalKind::Nether, End), Some(Nether));
-        assert_eq!(destination(PortalKind::End, Overworld), Some(End));
-        assert_eq!(destination(PortalKind::End, End), Some(Overworld));
-        assert_eq!(destination(PortalKind::Gateway, End), None);
-    }
-
-    #[test]
-    fn a_profile_names_its_level_and_old_or_bad_ones_take_the_hosts() {
-        use Dimension::{End, Nether, Overworld};
-        let p = serde_json::json!({"name": "Alex", "dimension": "nether"});
-        assert_eq!(profile_dimension(&p, Overworld), Nether);
-        assert_eq!(profile_dimension(&serde_json::json!({"name": "Alex"}), End), End);
-        assert_eq!(profile_dimension(&serde_json::json!({"dimension": "the_moon"}), Overworld), Overworld);
     }
 }

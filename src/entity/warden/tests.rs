@@ -68,7 +68,6 @@ fn attributes_and_registry_match_java() {
     assert_eq!(MobKind::Warden.shape().height, 2.9);
     assert_eq!(MobKind::Warden.category(), MobCategory::Monster);
     assert!(MobKind::Warden.fire_immune() && MobKind::Warden.despawns_in_peaceful());
-    assert!(!MobKind::Warden.spawns_in(Dimension::Overworld));
     assert_eq!(MobKind::Warden.loot(), &[(Item::from_block(cb::SCULK_CATALYST), 1, 1)]);
     assert_eq!(MobKind::Warden.xp(&mut Rng::new(1)), 5);
     assert_eq!(MobKind::Warden.melee().0, 30.0);

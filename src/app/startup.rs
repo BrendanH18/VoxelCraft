@@ -755,7 +755,6 @@ impl Game {
                 .get(super::save::MOD_MENUS_KEY)
                 .map(|s| voxelcraft::session::menus::ModMenus::deserialize(s))
                 .unwrap_or_default(),
-            waiting_menus: Vec::new(),
             data_packs,
             tickets: Default::default(),
             empty_time: Default::default(),

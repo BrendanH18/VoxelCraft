@@ -67,7 +67,6 @@ fn registry_states_food_and_recipes_are_reference_values() {
     assert_eq!(MobKind::Bee.max_health(), 10.);
     assert_eq!(MobKind::Bee.shape().half_width, 0.35);
     assert!(MobKind::Bee.is_breedable());
-    assert!(!MobKind::Bee.spawns_in(Dimension::Overworld));
     let mut g = crate::crafting::Grid::new(3);
     for i in [0, 1, 2, 6, 7, 8] {
         g.cells[i] = Some(Stack::new(Block::PLANKS, 1));

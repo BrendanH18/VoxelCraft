@@ -85,12 +85,8 @@ pub const SMALL_DRIPLEAF_LEAF: u16 = SCAFFOLD_SIDE + 13;
 pub const SMALL_DRIPLEAF_STEM_TOP: u16 = SCAFFOLD_SIDE + 14;
 pub const SMALL_DRIPLEAF_STEM_BOTTOM: u16 = SCAFFOLD_SIDE + 15;
 pub const PROPAGULE_HANGING: u16 = SCAFFOLD_SIDE + 16;
-/// v1.0 second gap round R6b: 26.3's sign textures (`<wood>_sign`,
-/// `<wood>_hanging_sign`) for each of the thirteen woods in
-/// `world::wood::Kind` order, standing then hanging, laid out as the sign
-/// models sample them at half of Java's 32 × 32. v1.1 Track 7 draws signs
-/// from the 32 × 32 page instead ([`super::big_art::sign_layer`]); these
-/// 26 layers are no longer drawn and stay in the array (free to reuse).
+/// 26 unused layers, free to reuse: v1.1 Track 7 draws signs from
+/// [`super::big_art::sign_layer`].
 pub const SIGNS: u16 = SCAFFOLD_SIDE + 17;
 /// v1.0 second gap round R6b: the vault's top while it ejects
 /// (`vault_top_ejecting`, `_ominous`): the game's top with its slot lit.
@@ -184,9 +180,6 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
         } else {
             crate::world::trial::pixel(top, x, y)
         };
-    }
-    if (SIGNS..VAULT_TOP_EJECTING).contains(&layer) {
-        return sign_pixel(layer, x, y, g);
     }
     if (SCAFFOLD_SIDE..SIGNS).contains(&layer) {
         return family_pixel(layer, x, y, g);
@@ -907,54 +900,6 @@ fn family_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
     }
 }
 
-/// A sign texture, where 26.3's sign models sample it. Standing: the
-/// board's front (0-11 by 1-6) and back (0-11 by 8-13), its edges (column
-/// 12) and its top and bottom rows (0 and 14), the post down columns 14-15.
-/// Hanging: the board's front (1-7 by 8-12) and back (9-15 by 8-12), edges
-/// and top and bottom, the chains (10-15 by 0-6) and the wall bar (0-9 by
-/// 0-6).
-fn sign_pixel(layer: u16, x: usize, y: usize, g: f32) -> [u8; 4] {
-    let i = usize::from(layer - SIGNS);
-    let (planks, stripped) = WOOD[i / 2];
-    let board = |c: [u8; 3], frame: bool| {
-        let f = if frame {
-            0.78
-        } else if y.is_multiple_of(3) {
-            0.9
-        } else {
-            1.0
-        };
-        shade(c, g * f)
-    };
-    if i.is_multiple_of(2) {
-        match (x, y) {
-            (14..=15, _) => shade(planks, g * if x == 14 { 0.74 } else { 0.66 }),
-            (0..=11, 1..=6) | (0..=11, 8..=13) => {
-                board(planks, x == 0 || x == 11 || y == 1 || y == 6 || y == 8 || y == 13)
-            }
-            (12, 1..=6) | (12, 8..=13) | (0..=11, 0) | (0..=11, 14) => shade(planks, g * 0.8),
-            _ => CLEAR,
-        }
-    } else {
-        let chain = [72, 76, 86];
-        match (x, y) {
-            (1..=7, 8..=12) | (9..=15, 8..=12) => {
-                board(stripped, x == 1 || x == 7 || x == 9 || x == 15 || y == 8 || y == 12)
-            }
-            (0, 8..=12) | (8, 8..=12) | (1..=7, 7) | (1..=7, 13) => shade(stripped, g * 0.8),
-            (10..=15, 0..=6) => {
-                if (x + y).is_multiple_of(2) {
-                    shade(chain, g * 1.1)
-                } else {
-                    shade(chain, g * 0.8)
-                }
-            }
-            (0..=9, 0..=6) => shade(stripped, g * if y < 2 { 1.05 } else { 0.86 }),
-            _ => CLEAR,
-        }
-    }
-}
-
 /// Java's stems are a grey texture multiplied by their tint; here the tint
 /// is applied to a mid grey with the grain.
 fn tinted(tint: [u8; 3], f: f32) -> [u8; 4] {
@@ -969,7 +914,7 @@ mod tests {
     /// for a solid part is opaque.
     #[test]
     fn model_art_layers_draw_their_javas_regions() {
-        for layer in TEX..TEX_END {
+        for layer in (TEX..SIGNS).chain(VAULT_TOP_EJECTING..TEX_END) {
             assert!((0..256).any(|i| pixel(layer, i % 16, i / 16)[3] == 255), "layer {layer} is empty");
         }
         // The saw's frames differ.

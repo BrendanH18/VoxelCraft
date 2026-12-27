@@ -47,34 +47,6 @@ use crate::event_cues::Cue;
 use crate::inventory::Stack;
 use crate::item::Item;
 
-/// `DispenseBehaviorTypes.bootstrap`'s names, in registry order.
-pub const TYPES: [&str; 24] = [
-    "brush_armadillo",
-    "charge_respawn_anchor",
-    "convert_to_mud",
-    "drop_item",
-    "empty_bucket",
-    "equip",
-    "equip_chest",
-    "equip_sulfur_cube",
-    "fill_bottle",
-    "fill_bucket",
-    "grow_plant",
-    "ignite",
-    "insert_into_container",
-    "place_armor_stand",
-    "place_boat",
-    "place_minecart",
-    "place_block",
-    "shear",
-    "shoot_projectile",
-    "spawn_golem_from_carved_pumpkin",
-    "spawn_mob",
-    "spawn_tnt",
-    "spawn_wither_from_wither_skeleton_skull",
-    "transform_block",
-];
-
 /// A `FloatProvider` (`FloatProviders.CODEC`): a number or one of its
 /// typed objects.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,36 +150,6 @@ pub enum Step {
 }
 
 impl Step {
-    /// The type's registry name.
-    pub fn type_name(&self) -> &'static str {
-        TYPES[match self {
-            Step::BrushArmadillo => 0,
-            Step::ChargeRespawnAnchor => 1,
-            Step::ConvertToMud => 2,
-            Step::DropItem => 3,
-            Step::EmptyBucket => 4,
-            Step::Equip => 5,
-            Step::EquipChest => 6,
-            Step::EquipSulfurCube => 7,
-            Step::FillBottle => 8,
-            Step::FillBucket => 9,
-            Step::GrowPlant => 10,
-            Step::Ignite => 11,
-            Step::InsertIntoContainer => 12,
-            Step::PlaceArmorStand => 13,
-            Step::PlaceBoat => 14,
-            Step::PlaceMinecart => 15,
-            Step::PlaceBlock => 16,
-            Step::Shear => 17,
-            Step::ShootProjectile(_) => 18,
-            Step::SpawnGolemFromCarvedPumpkin => 19,
-            Step::SpawnMob => 20,
-            Step::SpawnTnt => 21,
-            Step::SpawnWitherFromWitherSkeletonSkull => 22,
-            Step::TransformBlock(_) => 23,
-        }]
-    }
-
     /// `DispenseBehavior.DIRECT_CODEC`: one behaviour object.
     pub fn parse(v: &Value) -> Result<Step, String> {
         let o = v.as_object().ok_or_else(|| format!("Not a JSON object: {v}"))?;
@@ -763,14 +705,8 @@ mod tests {
     fn the_built_in_entries_parse_and_name_every_type() {
         let entries = builtin();
         assert_eq!(entries.len(), 27);
-        let mut used: Vec<&str> = entries.values().flatten().map(Step::type_name).collect();
-        used.sort_unstable();
-        used.dedup();
+        let used: std::collections::HashSet<_> = entries.values().flatten().map(std::mem::discriminant).collect();
         assert_eq!(used.len(), 24, "the 27 entries use every type");
-        for name in TYPES {
-            let step = Step::parse(&serde_json::json!({"type": format!("minecraft:{name}"), "transformer": "honeycomb", "offset": [0, 0, 0], "scale": 1, "uncertainty": 1, "power": 1})).unwrap();
-            assert_eq!(step.type_name(), name);
-        }
         assert!(Step::parse(&serde_json::json!({"type": "minecraft:launch"})).is_err());
         let too_strong = serde_json::json!({"type": "shoot_projectile", "offset": [0, 0, 0], "scale": 1, "uncertainty": 1, "power": 129});
         assert!(Step::parse(&too_strong).unwrap_err().contains("outside of range"));

@@ -210,20 +210,6 @@ fn placeholder(name: &str, keep: Keep) -> Result<Block, NameError> {
     Ok(b)
 }
 
-/// The names given to placeholder blocks in this run, for the game to list.
-pub fn missing_blocks() -> Vec<&'static str> {
-    let pool = POOL.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut names: Vec<&'static str> = pool.iter().flat_map(|p| p.states.keys().copied()).collect();
-    names.sort_unstable();
-    names
-}
-
-/// Whether some block found no placeholder left in this run. Its name is
-/// kept, but the game can't tell it from the others.
-pub fn placeholders_ran_out() -> bool {
-    POOL.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|p| p.told)
-}
-
 /// What a raw number from a save means. The mods' range is never written as
 /// numbers, so one there isn't any mod's block, whatever is installed.
 pub fn block_from_number(id: u16) -> Block {

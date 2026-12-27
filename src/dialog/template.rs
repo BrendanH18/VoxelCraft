@@ -1,12 +1,11 @@
 //! `ParsedTemplate`: a `dynamic/run_command` template, the macro
 //! template functions use (`StringTemplate`, shared with
-//! [`crate::commands::function::Template`]) with its source text kept.
+//! [`crate::commands::function::Template`]).
 
 use crate::commands::function::Template as Macro;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Template {
-    raw: String,
     parsed: Macro,
 }
 
@@ -20,13 +19,9 @@ impl Template {
     /// `ParsedTemplate.parse`: the error is `<raw>: <reason>`.
     pub fn parse(raw: &str) -> Result<Self, String> {
         match Macro::parse(raw) {
-            Ok(parsed) => Ok(Self { raw: raw.to_string(), parsed }),
+            Ok(parsed) => Ok(Self { parsed }),
             Err(e) => Err(format!("{raw}: {e}")),
         }
-    }
-
-    pub fn raw(&self) -> &str {
-        &self.raw
     }
 
     /// `instantiate`: each variable's argument, or nothing for one no

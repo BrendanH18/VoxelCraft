@@ -14,11 +14,11 @@
 //! ([`super::hostile`]'s `vex` goals); its charge lands this module's
 //! `melee_hit`.
 use super::*;
+use crate::entity::Target;
 use crate::entity::illager::{
     self as il, Action, BLINDNESS, Crossbow, Cue, INVISIBILITY_TICKS, MIRROR, SUMMON, SpellGoal, WOLOLO,
 };
 use crate::entity::nether::Foe;
-use crate::entity::{PlayerId, Target};
 use crate::simulation::effects::Effect;
 
 /// What an illager is after this tick.
@@ -68,11 +68,6 @@ fn in_reach(pos: DVec3, half_width: f64, height: f64, deflate: f64, other: DVec3
 }
 
 impl Mob {
-    /// `HurtByTargetGoal.start` against a player, for the entity pass.
-    pub(in crate::entity) fn hurt_by_target_player(&mut self, player: PlayerId) {
-        self.hurt_by_target(player);
-    }
-
     /// Turn the head toward `at` (the attack goals' `setLookAt(target, 30,
     /// 30)`; v1.0 gap Track 2c).
     fn face(&mut self, at: DVec3) {
@@ -528,7 +523,7 @@ impl Mob {
         };
         let Some(at) = self.raider_aim(ctx).map(|(a, _)| a.eye()).or(sheep) else { return };
         let (y, x) = (self.max_head_y_rot(), self.max_head_x_rot());
-        self.goal_look_at(at, y, x);
+        self.set_look_at(at, y, x);
     }
 
     fn spell_goal(&self, k: u8) -> Option<SpellGoal> {

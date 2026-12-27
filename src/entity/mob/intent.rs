@@ -42,8 +42,6 @@ const ATTACK_INTERVAL: i32 = 20;
 const STALL_TICKS: u32 = 200;
 /// Ticks the mob's own goals get to stop, one full selector update at least.
 const SETTLE: u8 = 2;
-/// Ends kept for [`Entities::take_ended_intents`].
-const MAX_ENDED: usize = 256;
 
 /// Someone an intent names. Mobs go by the UUID commands know them by, and
 /// players by their id here, since only the host knows their UUIDs.
@@ -110,17 +108,6 @@ impl std::fmt::Display for IntentError {
 
 impl std::error::Error for IntentError {}
 
-/// Why an intent ended by itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ended {
-    /// The mob died or left the level.
-    Died,
-    /// Whoever it names died, left, or can't be attacked.
-    Gone,
-    /// There is no way there: the mob stood still for ten seconds.
-    Unreachable,
-}
-
 /// Whoever an intent names, as the entity pass last saw them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Seen {
@@ -152,7 +139,6 @@ pub(crate) struct Steered {
 pub(in crate::entity) struct Steering {
     /// Whether any mob may have an intent.
     any: bool,
-    ended: Vec<(Uuid, Ended)>,
 }
 
 impl Intent {
@@ -517,12 +503,6 @@ impl Entities {
         m.intent.as_ref().map(|s| (s.intent, s.arrived))
     }
 
-    /// The intents that ended by themselves since the last call, oldest
-    /// first. Only the latest [`MAX_ENDED`] are kept.
-    pub fn take_ended_intents(&mut self) -> Vec<(Uuid, Ended)> {
-        std::mem::take(&mut self.steering.ended)
-    }
-
     /// Before the update: see [`self`].
     pub(in crate::entity) fn aim_intents(&mut self, ctx: &Ctx) {
         if !self.steering.any {
@@ -556,19 +536,9 @@ impl Entities {
                     .find(|t| t.id == id && t.alive && !t.spectator && (!attack || t.targetable))
                     .map(|t| Seen { foe: Foe::Player(id), pos: t.pos, shape: t.shape, eye: t.eye().y - t.pos.y }),
             });
-            let ended = if !alive {
-                Some(Ended::Died)
-            } else if s.intent.who().is_some() && s.seen.is_none() {
-                Some(Ended::Gone)
-            } else {
-                (s.stalled > STALL_TICKS).then_some(Ended::Unreachable)
-            };
-            if let Some(why) = ended {
+            // It died, whoever it names is gone, or there is no way there.
+            if !alive || (s.intent.who().is_some() && s.seen.is_none()) || s.stalled > STALL_TICKS {
                 m.end_intent();
-                if self.steering.ended.len() >= MAX_ENDED {
-                    self.steering.ended.remove(0);
-                }
-                self.steering.ended.push((m.uuid, why));
                 continue;
             }
             any = true;

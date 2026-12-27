@@ -268,21 +268,6 @@ fn every_wall_places_with_the_java_post_and_keeps_its_water_and_item() {
     }
 }
 
-#[test]
-fn legacy_iron_door_helper_also_samples_power_at_either_half() {
-    use voxelcraft::world::block::Shaped;
-    for y in [0, 1] {
-        let (mut world, _) = scene(Item::OAK_DOOR);
-        let p = IVec3::new(10, 140, 10);
-        world.set_block(p - IVec3::Y, Block::STONE);
-        world.set_block(p + IVec3::X + IVec3::Y * y, r::REDSTONE_BLOCK);
-        assert!(world.place_iron_door(p, Facing::North));
-        for cell in [p, p + IVec3::Y] {
-            assert!(matches!(world.get_block(cell).unwrap().shaped(), Some(Shaped::Door { open: true, .. })));
-        }
-    }
-}
-
 /// R4 (BLD-04e): every wall, floor and ceiling mounted state (buttons of
 /// every wood and stone, levers, grindstones, torches of each kind, lanterns)
 /// survives a file save and reload as the same state, each in a stone pocket

@@ -108,8 +108,6 @@ fn parched_spawn_in_desert_monster_lists_under_open_sky() {
     let desert = monster_spawns::monster_list(crate::world::terrain::Biome::Desert);
     let parched = desert.iter().find(|s| s.mob.kind() == Some(MobKind::Parched)).expect("desert lists parched");
     assert_eq!((parched.weight, parched.min, parched.max), (50, 4, 4));
-    assert!(MobKind::Parched.spawns_in(Dimension::Overworld));
-    assert!(!MobKind::CamelHusk.spawns_in(Dimension::Overworld));
 }
 
 #[test]

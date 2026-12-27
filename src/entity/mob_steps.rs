@@ -373,16 +373,6 @@ impl StepCue {
                 | StepCue::SkeletonHorseGallopWater
         )
     }
-
-    /// The mob's own step `kind` plays (`sand`: the block under it is in
-    /// `camel_sand_step_sound_blocks`), or `None` where it plays the
-    /// block's or nothing (see [`footstep`]).
-    pub fn of(kind: MobKind, baby: bool, sand: bool) -> Option<StepCue> {
-        match footstep(kind, baby, sand, false) {
-            Footstep::Own(cue) => Some(cue),
-            _ => None,
-        }
-    }
 }
 
 /// What a mob's `playStepSound` does.
@@ -422,8 +412,8 @@ pub fn emits_sounds(kind: MobKind) -> bool {
     )
 }
 
-/// `playStepSound` for `kind` (`sand` as in [`StepCue::of`]; `lava`: a
-/// strider in lava). Copper golems play their own steps
+/// `playStepSound` for `kind` (`sand`: the block under it is in
+/// `camel_sand_step_sound_blocks`; `lava`: a strider in lava). Copper golems play their own steps
 /// (`crate::entity::copper_golem`), so they are [`Footstep::Silent`] here.
 pub fn footstep(kind: MobKind, baby: bool, sand: bool, lava: bool) -> Footstep {
     use Footstep::{Block, Own, Silent};
@@ -708,17 +698,6 @@ pub fn next_step(kind: MobKind, move_dist: f32) -> f32 {
     }
 }
 
-/// Java's `moveDist` and `nextStep` for one plain mob (`nextStep` is
-/// `(int) moveDist + 1`); true when a step plays.
-pub fn advance(move_dist: &mut f32, next_step: &mut f32, horizontal: f32) -> bool {
-    *move_dist += horizontal * 0.6;
-    if *move_dist > *next_step {
-        *next_step = move_dist.floor() + 1.0;
-        return true;
-    }
-    false
-}
-
 /// v1.0 second gap round R16: `getAmbientSoundInterval` in ticks: `Mob`'s
 /// 80, 120 for animals, golems, water animals and cats (`Animal`,
 /// `AbstractGolem`, `WaterAnimal`, `AgeableWaterCreature`), 160 for
@@ -876,14 +855,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_step_every_five_thirds_of_a_block() {
-        let (mut dist, mut next) = (0.0, 0.0);
-        let steps = (0..990).filter(|_| advance(&mut dist, &mut next, 0.01)).count();
-        // 9.9 blocks: moveDist 5.94; a step passing 0, then each whole number.
-        assert_eq!(steps, 6);
-        assert_eq!(StepCue::of(MobKind::Turtle, true, false), Some(StepCue::BabyTurtle));
-        assert_eq!(StepCue::of(MobKind::Camel, false, true), Some(StepCue::CamelSand));
-        assert_eq!(StepCue::of(MobKind::Cow, false, false), Some(StepCue::Cow));
+    fn mobs_with_steps_of_their_own_play_them() {
+        assert_eq!(footstep(MobKind::Turtle, true, false, false), Footstep::Own(StepCue::BabyTurtle));
+        assert_eq!(footstep(MobKind::Camel, false, true, false), Footstep::Own(StepCue::CamelSand));
+        assert_eq!(footstep(MobKind::Cow, false, false, false), Footstep::Own(StepCue::Cow));
         assert!(camel_sand(crate::world::block::Block::RED_SAND));
     }
 

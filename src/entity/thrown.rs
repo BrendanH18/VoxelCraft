@@ -25,10 +25,6 @@ pub const BOTTLE_POWER: f64 = 0.7f32 as f64;
 pub const BOTTLE_UNCERTAINTY: f64 = 1.0;
 /// `ThrownExperienceBottle.getDefaultGravity`, blocks per tick².
 pub const BOTTLE_GRAVITY: f64 = 0.07;
-/// `ExperienceBottleItem.createDispenseConfig`: the default dispenser shot
-/// (power 1.1, uncertainty 6) with 1.25 times the power and half the uncertainty.
-pub const BOTTLE_DISPENSE_POWER: f64 = 1.375;
-pub const BOTTLE_DISPENSE_UNCERTAINTY: f64 = 3.0;
 /// Level event 2002's colour for the bottle (`-13083194`, `0x385DC6`).
 pub const BOTTLE_COLOUR: [u8; 3] = [0x38, 0x5D, 0xC6];
 const STEP: f64 = 0.2;

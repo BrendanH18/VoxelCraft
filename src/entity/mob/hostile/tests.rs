@@ -256,6 +256,28 @@ fn spiders_take_targets_only_in_the_dark_and_leap_at_them() {
     }
 }
 
+/// `LeapAtTargetGoal(0.4)`: from the ground, 2 to 4 blocks off, about one
+/// check in three; 0.4 a tick toward the target plus a fifth of the spider's
+/// motion, and 0.4 up.
+#[test]
+fn a_spiders_leap_has_javas_range_and_speed() {
+    let tick = crate::knockback::TICK_RATE;
+    let mut rng = Rng::new(4);
+    let mut m = Mob::new(MobKind::Spider, DVec3::new(0.5, 0.0, 0.5), 0.0);
+    m.set_hostile_target(Some(Foe::Player(PlayerId(1))));
+    let at = |x: f64| ctx(vec![Target::new(PlayerId(1), DVec3::new(x, 0.0, 0.5), true)], 0.0);
+    let mut leaps = |m: &Mob, c: &Ctx| (0..300).filter(|_| m.leap_can_use(c, &mut rng)).count();
+    m.on_ground = true;
+    assert!((60..=140).contains(&leaps(&m, &at(3.5))));
+    assert_eq!((leaps(&m, &at(2.4)), leaps(&m, &at(4.6))), (0, 0), "too near, too far");
+    m.on_ground = false;
+    assert_eq!(leaps(&m, &at(3.5)), 0, "in the air");
+    m.vel = DVec3::new(0.0, 0.0, 0.5) * tick;
+    m.leap_start(&at(3.5));
+    let want = DVec3::new(0.4, f64::from(super::super::chase::LEAP_Y), 0.1) * tick;
+    assert!(m.vel.distance(want) < 1e-6 && !m.on_ground, "{} {want}", m.vel);
+}
+
 /// The skeletons' mob targets: an iron golem, a baby turtle on land, and
 /// for the wither skeleton a piglin, each the nearest it can see within its
 /// follow range.
@@ -430,4 +452,20 @@ fn piglins_draw_their_weapons_in_hand() {
     zombified.equipment.set(Slot::MainHand, Some(Stack::new(iron_sword, 1)));
     zombified.held = Some(Weapon::Other);
     assert_eq!(held(&zombified), [iron_sword]);
+}
+
+/// `Blaze.aiStep`: a blaze burns aloud one tick in 24, half a block off its
+/// feet.
+#[test]
+fn a_blaze_burns_aloud_now_and_then() {
+    let world = Grid::flat(0);
+    let mut e = Entities::new(5);
+    spawn(&mut e, MobKind::Blaze, DVec3::new(0.5, 0.0, 0.5));
+    let burn = MobSound::Event(crate::event_cues::Cue::BlazeBurn);
+    let c = ctx(vec![Target::new(PlayerId(1), DVec3::new(30.5, 0.0, 0.5), false)], 0.0);
+    let burns = (0..2400)
+        .flat_map(|_| e.update_difficulty(0.05, &world, &c, Difficulty::Normal))
+        .filter(|ev| matches!(ev, EntityEvent::Sound { sound, .. } if *sound == burn))
+        .count();
+    assert!((60..=150).contains(&burns), "{burns} in 2,400 ticks");
 }

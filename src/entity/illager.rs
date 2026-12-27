@@ -712,12 +712,6 @@ pub struct State {
     pub ticks: u32,
     carry: f64,
     move_carry: f64,
-    /// `HurtByTargetGoal`'s mob attacker (players use the shared player
-    /// target), and the mob its other target goals picked.
-    pub(crate) hurt_by: Option<u32>,
-    pub(crate) hunted: Option<u32>,
-    /// The mob target and where it stands this tick (`illager_upkeep`).
-    pub(crate) foe_at: Option<(u32, DVec3, Shape, f64)>,
     /// R13b: the mob target is an iron golem (`Raider.aiStep` resets a
     /// raid member's `noActionTime` while it targets a player or golem).
     pub(crate) foe_golem: bool,
@@ -785,9 +779,6 @@ impl Default for State {
             ticks: 0,
             carry: 0.0,
             move_carry: 0.0,
-            hurt_by: None,
-            hunted: None,
-            foe_at: None,
             foe_golem: false,
             spell_ticks: 0,
             spell: Spell::None,
@@ -1104,58 +1095,6 @@ impl Entities {
         let s = self.mobs[i].illager.as_mut().unwrap();
         s.vexes_seen = vexes;
         s.wololo_sheep = sheep;
-    }
-
-    /// `HurtByTargetGoal(Raider).setAlertOthers()` for the mob at `index`
-    /// hurt by `foe`: raiders' hits are ignored; otherwise it turns on the
-    /// attacker, and so do the mobs of its own kind without a target whose
-    /// boxes touch `unitCubeFromLowerCorner(position).inflate(range, 10,
-    /// range)`.
-    pub(super) fn illager_hurt(&mut self, index: usize, foe: Foe) {
-        // v1.2 Track 1: the illagers' and ravagers' `HurtByTargetGoal` runs
-        // on their shared tables (`Entities::hostile_upkeep`), reading
-        // `getLastHurtByMob`.
-        let Some(m) = self
-            .mobs
-            .get(index)
-            .filter(|m| m.illager.is_some() && m.alive() && !super::mob::hostile::registered(m.kind))
-        else {
-            return;
-        };
-        if let Foe::Mob(uid) = foe
-            && self.mobs.iter().any(|a| a.uid == uid && is_raider(a.kind))
-        {
-            return;
-        }
-        let (kind, pos) = (m.kind, m.pos);
-        let range = m.target_range(follow_range(kind));
-        for (j, m) in self.mobs.iter_mut().enumerate() {
-            if !m.alive() || m.kind != kind || foe == Foe::Mob(m.uid) {
-                continue;
-            }
-            let free = m.illager.as_ref().is_some_and(|s| s.foe_at.is_none()) && m.move_ctl.target.is_none();
-            let d = m.pos - pos;
-            let hw = m.shape().half_width;
-            let near = d.x + hw > -range
-                && d.x - hw < range + 1.0
-                && d.z + hw > -range
-                && d.z - hw < range + 1.0
-                && d.y + m.shape().height > -10.0
-                && d.y < 11.0;
-            if j != index && !(near && free) {
-                continue;
-            }
-            match foe {
-                Foe::Player(player) => {
-                    m.hurt_by_target_player(player);
-                    m.illager.as_mut().unwrap().hurt_by = None;
-                }
-                Foe::Mob(uid) => {
-                    m.move_ctl.target = None;
-                    m.illager.as_mut().unwrap().hurt_by = Some(uid);
-                }
-            }
-        }
     }
 
     /// After the mobs moved: the actions their goals asked for (summons,

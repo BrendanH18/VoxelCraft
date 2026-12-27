@@ -42,12 +42,6 @@ pub mod panorama {
         pub up: Vec3,
     }
 
-    impl Face {
-        pub fn right(&self) -> Vec3 {
-            self.forward.cross(self.up)
-        }
-    }
-
     /// `panorama_0` .. `panorama_5`: north, east, south, west, up, down,
     /// Java's order for its six images. Each is a 90-degree square view
     /// from the cube's centre; the game renders them with this up vector.
@@ -59,33 +53,6 @@ pub mod panorama {
         Face { forward: Vec3::Y, up: Vec3::Z },
         Face { forward: Vec3::NEG_Y, up: Vec3::NEG_Z },
     ];
-
-    /// The face a direction falls on and its texture coordinates (0..1,
-    /// v down), as `panorama.wgsl` samples them.
-    pub fn lookup(dir: Vec3) -> (usize, [f32; 2]) {
-        let a = dir.abs();
-        let face = if a.x >= a.y && a.x >= a.z {
-            if dir.x > 0.0 { 1 } else { 3 }
-        } else if a.y >= a.z {
-            if dir.y > 0.0 { 4 } else { 5 }
-        } else if dir.z > 0.0 {
-            2
-        } else {
-            0
-        };
-        let f = FACES[face];
-        let p = dir / dir.dot(f.forward);
-        (face, [(p.dot(f.right()) + 1.0) * 0.5, (1.0 - p.dot(f.up)) * 0.5])
-    }
-
-    /// The direction through the centre of pixel (x, y) of a face `size`
-    /// pixels square: the inverse of [`lookup`].
-    pub fn direction(face: usize, x: u32, y: u32, size: u32) -> Vec3 {
-        let f = FACES[face];
-        let u = (x as f32 + 0.5) / size as f32 * 2.0 - 1.0;
-        let v = 1.0 - (y as f32 + 0.5) / size as f32 * 2.0;
-        (f.forward + f.right() * u + f.up * v).normalize()
-    }
 
     /// The camera's view direction and up at `spin` (Java turns the cube by
     /// `-spin` about Y after tilting it down by [`PITCH_DEGREES`]): the

@@ -234,12 +234,6 @@ pub fn examine(packs: &[ContentPack]) -> Report {
     build(packs).1
 }
 
-/// Whether [`register`] ran. A game that forgot it can still keep modded
-/// saves, but shows their blocks as nothing.
-pub fn registered() -> bool {
-    REGISTRY.get().is_some()
-}
-
 fn leak(text: &str) -> &'static str {
     Box::leak(text.to_owned().into_boxed_str())
 }

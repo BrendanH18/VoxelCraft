@@ -1476,20 +1476,6 @@ impl World {
         }
     }
 
-    /// Shared two-cell iron door placement for all input sources.
-    pub fn place_iron_door(&mut self, p: IVec3, facing: Facing) -> bool {
-        if ![p, p + IVec3::Y].into_iter().all(|q| self.get_block(q).is_some_and(Block::is_replaceable))
-            || !self.get_block(p - IVec3::Y).is_some_and(Block::is_opaque)
-        {
-            return false;
-        }
-        let powered = self.redstone_power(p) > 0 || self.redstone_power(p + IVec3::Y) > 0;
-        self.set_block(p, r::iron_door(facing, powered, false));
-        let placed = self.set_block(p + IVec3::Y, r::iron_door(facing, powered, true));
-        self.finish_door_placement(p);
-        placed
-    }
-
     /// Chunk-load refreshes and saved queues: each component hears one
     /// `neighborChanged`.
     fn drain_redstone_refreshes(&mut self) {
@@ -3154,7 +3140,8 @@ mod tests {
     fn iron_doors_and_trapdoors_open_only_with_power_and_close_on_removal() {
         let mut w = world();
         put(&mut w, AT - IVec3::Y, Block::STONE);
-        assert!(w.place_iron_door(AT, Facing::East));
+        put(&mut w, AT, r::iron_door(Facing::East, false, false));
+        put(&mut w, AT + IVec3::Y, r::iron_door(Facing::East, false, true));
         assert!(w.use_redstone(AT));
         assert_eq!(w.get_block(AT), Some(r::iron_door(Facing::East, false, false)));
         put(&mut w, AT - IVec3::X, r::REDSTONE_BLOCK);

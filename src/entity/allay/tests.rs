@@ -71,9 +71,6 @@ fn java_attributes_regeneration_flight_and_no_loot_or_natural_spawn() {
     assert_eq!(m.shape(), MobKind::Allay.shape());
     assert_eq!(m.health, 20.);
     assert!(m.persistent && m.kind.leashable() && !m.kind.is_hostile());
-    for d in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
-        assert!(!m.kind.spawns_in(d));
-    }
     assert!(m.kind.loot().is_empty());
     assert_eq!(m.kind.xp(&mut Rng::new(1)), 0);
     e.mobs[0].health = 7.;

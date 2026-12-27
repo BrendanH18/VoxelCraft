@@ -387,9 +387,4 @@ impl Definition {
             links: Links::default(),
         })
     }
-
-    /// The mod it belongs to.
-    pub fn mod_id(&self) -> &str {
-        self.id.split_once(':').map_or("", |(m, _)| m)
-    }
 }

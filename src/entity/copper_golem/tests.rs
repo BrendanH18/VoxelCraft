@@ -80,9 +80,6 @@ fn legacy_indices_attributes_and_no_natural_spawn() {
     assert!(m.persistent && m.kind.leashable());
     assert!(!m.kind.is_hostile());
     assert_eq!(m.kind.category(), super::super::category::MobCategory::Misc);
-    for d in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
-        assert!(!m.kind.spawns_in(d));
-    }
     assert_eq!(m.kind.xp(&mut Rng::new(3)), 0);
     assert_eq!(m.kind.nav_caps(0.49, 0.98).max_path_length, 48.);
 }

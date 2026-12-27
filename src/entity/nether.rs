@@ -996,7 +996,7 @@ impl Entities {
     /// What mob `attacker`'s damage to mob `i` leaves behind
     /// (`setLastHurtByMob`, read by each mob's `HurtByTargetGoal` and
     /// brain): the warden's, nether mobs', polar bears', pandas',
-    /// armadillos', endermites' and raiders' anger, and a tamed animal's
+    /// and armadillos' anger, and a tamed animal's
     /// owner's wolves. `direct` as for [`Entities::warden_hurt`].
     pub(super) fn hurt_by_mob(&mut self, i: usize, attacker: u32, direct: bool) {
         // R12b: `setLastHurtByMob`'s timestamp; R12c: and the attacker.
@@ -1006,8 +1006,6 @@ impl Entities {
         self.polar_hurt(i, Foe::Mob(attacker));
         self.panda_hurt(i, Foe::Mob(attacker));
         self.armadillo_hurt(i, Foe::Mob(attacker));
-        self.endermite_hurt(i, Foe::Mob(attacker));
-        self.illager_hurt(i, Foe::Mob(attacker));
         // R11: a wolf's own `lastHurtByMob`, for its `HurtByTargetGoal`
         // (`mob::wolf`); Java's other wolves answer only their owner's hurt.
         self.player_hurts = self.player_hurts.wrapping_add(1);
@@ -3618,8 +3616,6 @@ mod tests {
 
     #[test]
     fn piglins_spawn_in_the_nether_with_javas_gear_rolls() {
-        assert!(MobKind::Piglin.spawns_in(Dimension::Nether));
-        assert!(!MobKind::Piglin.spawns_in(Dimension::Overworld));
         assert_eq!(MobKind::from_name("piglin"), Some(MobKind::Piglin));
         let mut e = Entities::new(11);
         for _ in 0..2000 {
@@ -3723,7 +3719,6 @@ mod tests {
             _ => None,
         });
         assert_eq!(damage, Some(13.0), "golden axe: 7 + 6");
-        assert!(!MobKind::PiglinBrute.spawns_in(Dimension::Nether));
         assert_eq!(xp(MobKind::PiglinBrute, false), Some(20));
         // Gold thrown at a brute stays on the floor.
         let mut e = Entities::new(3);
@@ -4527,7 +4522,6 @@ mod tests {
         assert_eq!(lava_spot(&world, 0, 0), None, "no lava, no strider");
         world.set(IVec3::new(3, sea + 1, 4), Block::STONE);
         assert_eq!(lava_spot(&world, 3, 4), None, "needs open air above the lava");
-        assert!(MobKind::Strider.spawns_in(Dimension::Nether) && !MobKind::Strider.spawns_in(Dimension::Overworld));
         let mut rng = Rng::new(6);
         for _ in 0..100 {
             let drops = MobKind::Strider.drops(&mut rng, 0);

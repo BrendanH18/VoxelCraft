@@ -7,8 +7,7 @@
 //! game rolls for blocks, mobs, fishing and gifts ([`game_loot`]) and the
 //! tags blocks and mobs behave by ([`game_tags`]).
 //!
-//! Other systems read a folder with [`DataPacks::files`] and register
-//! with [`active::on_reload`] to hear of each (re)load.
+//! Other systems read a folder with [`DataPacks::files`].
 
 pub mod active;
 pub mod files;
@@ -24,7 +23,7 @@ mod zip;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub use active::{generation, on_reload};
+pub use active::generation;
 pub use files::{DataPacks, LoadedPack, TagValue};
 pub use reload::{PreviousIds, ReloadResources};
 pub use repository::{DATAPACK_DIR, DataPackConfig, Location, Pack, Repository, Source, VANILLA};

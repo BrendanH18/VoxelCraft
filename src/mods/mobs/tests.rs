@@ -36,7 +36,7 @@ fn without(key: &str) -> Result<Definition, String> {
 #[test]
 fn the_documented_file_is_read_whole() {
     let d = Definition::parse("embers", "ember_wolf", EMBER).unwrap();
-    assert_eq!((d.id.as_str(), d.mod_id(), d.name.as_str()), ("embers:ember_wolf", "embers", "Ember Wolf"));
+    assert_eq!((d.id.as_str(), d.name.as_str()), ("embers:ember_wolf", "Ember Wolf"));
     assert_eq!(d.base, MobKind::Wolf);
     assert_eq!(d.texture.as_deref(), Some("embers:entity/ember_wolf"));
     assert_eq!((d.health, d.attack, d.speed, d.follow_range), (Some(30.0), Some(6.0), Some(0.34), Some(24.0)));
@@ -230,7 +230,6 @@ fn the_registry_takes_each_id_once_and_only_so_many() {
     assert!(!any() && find("embers:ember_wolf").is_none() && all().is_empty());
     let first = register("embers", "ember_wolf", EMBER).unwrap();
     assert!(any() && std::ptr::eq(find("embers:ember_wolf").unwrap(), first));
-    assert_eq!(index_of(first), Some(0));
     assert!(register("embers", "ember_wolf", EMBER).unwrap_err().reason.contains("already defined"));
     assert!(register("embers", "broken", "{}").is_err());
     assert!(register("other", "ember_wolf", EMBER).is_ok(), "another mod may use the same name");
@@ -255,8 +254,8 @@ fn an_egg_can_go_on_every_java_tab() {
 #[test]
 fn an_egg_is_offered_to_the_item_table_and_connected_once() {
     assert!(eggs::wanted().is_empty() && eggs::of(Item::STICK).is_none());
-    let wolf = register("embers", "ember_wolf", EMBER).unwrap();
-    let plain = register("embers", "ash_wolf", r#"{"name": "Ash Wolf", "base": "wolf", "egg": {}}"#).unwrap();
+    register("embers", "ember_wolf", EMBER).unwrap();
+    register("embers", "ash_wolf", r#"{"name": "Ash Wolf", "base": "wolf", "egg": {}}"#).unwrap();
     register("embers", "no_egg", r#"{"name": "No Egg", "base": "wolf"}"#).unwrap();
     let wanted = eggs::wanted();
     assert_eq!(wanted.len(), 2);
@@ -276,7 +275,6 @@ fn an_egg_is_offered_to_the_item_table_and_connected_once() {
     assert!(!eggs::connect("embers:ember_wolf", Item::DIAMOND), "once");
     assert!(!eggs::connect("embers:ash_wolf", Item::STICK), "one mob an item");
     assert_eq!(eggs::of(Item::STICK).map(|d| d.id.as_str()), Some("embers:ember_wolf"));
-    assert_eq!((eggs::item(wolf), eggs::item(plain)), (Some(Item::STICK), None));
     assert!(crate::content::spawn_egg::is_spawn_egg(Item::STICK));
 }
 

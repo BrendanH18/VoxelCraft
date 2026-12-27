@@ -143,16 +143,10 @@ pub fn tick_world_rules_marked(
     random_tick_speed: u32,
     mark: impl FnMut(usize),
 ) {
-    world_rules(world, player, fire_tick, random_tick_speed, mark, true);
-}
-
-/// R15c (AUT-02): [`tick_world_rules`] without the moving-piston block
-/// entities, for a caller that moves its entities first and then calls
-/// [`World::tick_moving_pistons`] and applies the pushes, as
-/// `ServerLevel.tick` does (entities, then `tickBlockEntities`, where each
-/// `PistonMovingBlockEntity.tick` advances and pushes what it meets).
-pub fn tick_world_rules_before_entities(world: &mut World, player: DVec3, fire_tick: bool, random_tick_speed: u32) {
-    world_rules(world, player, fire_tick, random_tick_speed, |_| {}, false);
+    world.maps.game_ticks = world.maps.game_ticks.wrapping_add(1);
+    // v1.7 Track 5: `ServerLevel.tick` moves the world border first.
+    tick_world_border(world);
+    world_rules_after_time(world, player, fire_tick, random_tick_speed, mark, true);
 }
 
 /// v1.12 Track 1: the first step of `ServerLevel.tick`, the world border's
@@ -164,24 +158,12 @@ pub fn tick_world_border(world: &mut World) {
     world.border.tick();
 }
 
-/// v1.12 Track 1: [`tick_world_rules_before_entities`] after its caller
-/// moved the border and the game time ([`tick_world_border`]).
+/// v1.12 Track 1: [`tick_world_rules`] after its caller moved the border
+/// and the game time ([`tick_world_border`]). R15c (AUT-02): the moving
+/// pistons are left for the caller to tick after its entities
+/// ([`World::tick_moving_pistons`]), as `ServerLevel.tick` does.
 pub fn tick_world_rules_after_time(world: &mut World, player: DVec3, fire_tick: bool, random_tick_speed: u32) {
     world_rules_after_time(world, player, fire_tick, random_tick_speed, |_| {}, false);
-}
-
-fn world_rules(
-    world: &mut World,
-    player: DVec3,
-    fire_tick: bool,
-    random_tick_speed: u32,
-    mark: impl FnMut(usize),
-    pistons: bool,
-) {
-    world.maps.game_ticks = world.maps.game_ticks.wrapping_add(1);
-    // v1.7 Track 5: `ServerLevel.tick` moves the world border first.
-    world.border.tick();
-    world_rules_after_time(world, player, fire_tick, random_tick_speed, mark, pistons);
 }
 
 fn world_rules_after_time(
@@ -265,23 +247,15 @@ fn world_rules_after_time(
 /// 300) block entities, moving pistons and falling blocks wait. The game
 /// clock (`maps.game_ticks`) is the current level's to count.
 pub fn tick_unattended_world_rules(world: &mut World, fire_tick: bool, random_tick_speed: u32, entities: bool) {
-    unattended_world_rules(world, fire_tick, random_tick_speed, entities, true);
+    // v1.7 Track 5: every level's border moves, players or not.
+    tick_world_border(world);
+    unattended_world_rules_after_time(world, fire_tick, random_tick_speed, entities, true);
 }
 
-/// R15c (AUT-02): [`tick_unattended_world_rules`] leaving the moving pistons
-/// for the caller to tick after its entities.
-pub fn tick_unattended_world_rules_before_entities(
-    world: &mut World,
-    fire_tick: bool,
-    random_tick_speed: u32,
-    entities: bool,
-) {
-    unattended_world_rules(world, fire_tick, random_tick_speed, entities, false);
-}
-
-/// v1.12 Track 1: [`tick_unattended_world_rules_before_entities`] after
-/// its caller moved the border and, in the level that counts it, the game
-/// time ([`tick_world_border`]).
+/// v1.12 Track 1: [`tick_unattended_world_rules`] after its caller moved
+/// the border and, in the level that counts it, the game time
+/// ([`tick_world_border`]), leaving the moving pistons for the caller to
+/// tick after its entities.
 pub fn tick_unattended_world_rules_after_time(
     world: &mut World,
     fire_tick: bool,
@@ -289,12 +263,6 @@ pub fn tick_unattended_world_rules_after_time(
     entities: bool,
 ) {
     unattended_world_rules_after_time(world, fire_tick, random_tick_speed, entities, false);
-}
-
-fn unattended_world_rules(world: &mut World, fire_tick: bool, random_tick_speed: u32, entities: bool, pistons: bool) {
-    // v1.7 Track 5: every level's border moves, players or not.
-    world.border.tick();
-    unattended_world_rules_after_time(world, fire_tick, random_tick_speed, entities, pistons);
 }
 
 fn unattended_world_rules_after_time(

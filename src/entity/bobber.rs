@@ -442,42 +442,29 @@ impl Bobber {
         (self.pos + offset).with_y(self.pos.y.floor() + 1.0)
     }
 
+    /// [`Bobber::retrieve_in_level`] in the Overworld with only the hook's
+    /// Luck of the Sea.
+    #[cfg(test)]
+    pub(super) fn retrieve<R: Random>(&self, rng: &mut Rng, loot: &mut R, owner_luck: i32, jungle: bool) -> Retrieve {
+        let biome = Some(if jungle { "jungle" } else { "plains" });
+        let env = EntityEnv { dimension: crate::world::terrain::Dimension::Overworld, text: None, biome };
+        self.retrieve_in_level(rng, loot, owner_luck, &env, None)
+    }
+
     /// Reel in. A bite returns loot; sitting on the ground wears the rod for two.
     /// `owner_luck` is the player's Luck attribute (Java adds it to the rod's
-    /// Luck of the Sea) and `jungle` whether the hook's biome is a jungle now,
-    /// as the loot table's `location_check` reads it at the reel.
+    /// Luck of the Sea) and `env` where the hook is now: the loot table's
+    /// `location_check` reads its biome at the reel.
     ///
     /// v1.0 second gap round R13: `loot` is the loot context's random, the
     /// world random sequence `minecraft:gameplay/fishing` (the table's
     /// `random_sequence`, which its nested tables share); the experience
     /// is the hook's own random (`random.nextInt(6) + 1`).
-    pub fn retrieve<R: Random>(&self, rng: &mut Rng, loot: &mut R, owner_luck: i32, jungle: bool) -> Retrieve {
-        self.retrieve_in(rng, loot, owner_luck, if jungle { "jungle" } else { "plains" })
-    }
-
-    /// [`Bobber::retrieve`] with the hook's biome by name, which a data
-    /// pack's fishing table may test (v1.7 Track 2).
-    pub fn retrieve_in<R: Random>(&self, rng: &mut Rng, loot: &mut R, owner_luck: i32, biome: &str) -> Retrieve {
-        self.retrieve_with(rng, loot, owner_luck, biome, None)
-    }
-
-    /// [`Bobber::retrieve_in`] with the rod the player reels with
-    /// (`FishingHook.retrieve(rod)`): a data pack's fishing table sees that
-    /// stack as the loot context's tool, with all its enchantments and
-    /// components (v1.8 Track 1). `None` stands in a rod with only the
-    /// hook's Luck of the Sea, for callers with no held stack.
-    pub fn retrieve_with<R: Random>(
-        &self,
-        rng: &mut Rng,
-        loot: &mut R,
-        owner_luck: i32,
-        biome: &str,
-        rod: Option<Stack>,
-    ) -> Retrieve {
-        let env = EntityEnv { dimension: crate::world::terrain::Dimension::Overworld, text: None, biome: Some(biome) };
-        self.retrieve_in_level(rng, loot, owner_luck, &env, rod)
-    }
-
+    ///
+    /// `rod` is what the player reels with (`FishingHook.retrieve(rod)`): a
+    /// data pack's fishing table sees that stack as the loot context's tool,
+    /// with all its enchantments and components (v1.8 Track 1). `None` stands
+    /// in a rod with only the hook's Luck of the Sea.
     pub(super) fn retrieve_in_level<R: Random>(
         &self,
         rng: &mut Rng,

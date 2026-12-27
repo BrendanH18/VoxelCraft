@@ -24,10 +24,6 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
             shade(DRIPSTONE, if band { 0.8 } else { 0.92 + r * 0.14 })
         }
         l if (t::POINTED..t::POINTED + 10).contains(&l) => pointed(l - t::POINTED, x, y, r),
-        l if (t::BUDS..t::BUDS + 8).contains(&l) => {
-            let i = l - t::BUDS;
-            bud(i % 4, i >= 4, x, y, r)
-        }
         t::AZALEA_TOP | t::FLOWERING_AZALEA_TOP => {
             let flowers = layer == t::FLOWERING_AZALEA_TOP && rnd(layer, x / 2, y / 2, 3) < 0.25;
             if flowers { shade([206, 112, 196], 0.9 + r * 0.2) } else { shade([96, 126, 46], 0.8 + r * 0.3) }
@@ -230,24 +226,4 @@ fn pointed(i: u16, x: usize, y: usize, r: f32) -> Rgba {
     } else {
         CLEAR
     }
-}
-
-fn bud(size: u16, down: bool, x: usize, y: usize, r: f32) -> Rgba {
-    let tall = [4.0, 7.0, 10.0, 13.0][size as usize];
-    let up_y = if down { y } else { SIZE - 1 - y } as f32;
-    let spikes: &[(f32, f32)] = match size {
-        3 => &[(8.0, 1.0), (4.5, 0.75), (11.5, 0.8)],
-        2 => &[(8.0, 1.0), (5.0, 0.7)],
-        _ => &[(8.0, 1.0)],
-    };
-    for &(cx, scale) in spikes {
-        let h = tall * scale;
-        if up_y < h {
-            let half = 1.5 + (h - up_y) * 0.25;
-            if (x as f32 + 0.5 - cx).abs() < half.min(2.6) {
-                return shade([180, 140, 230], 0.85 + r * 0.25);
-            }
-        }
-    }
-    CLEAR
 }

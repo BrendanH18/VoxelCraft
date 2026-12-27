@@ -244,9 +244,7 @@ mod tests {
         assert_eq!(MobKind::from_lan_index(71), Some(MobKind::Sniffer));
         assert_eq!(MobKind::from_name("breeze"), Some(MobKind::Breeze));
         assert_eq!(MobKind::Breeze.max_health(), 30.0);
-        assert!(
-            MobKind::Breeze.is_hostile() && !MobKind::Breeze.spawns_in(crate::world::terrain::Dimension::Overworld)
-        );
+        assert!(MobKind::Breeze.is_hostile());
         let mut m = Mob::new(MobKind::Breeze, DVec3::new(1.5, 70.0, -2.5), 0.3);
         {
             let s = m.breeze.as_mut().unwrap();

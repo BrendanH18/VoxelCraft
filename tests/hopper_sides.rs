@@ -84,7 +84,6 @@ fn container_faces_match_java_both_ways() {
             }
         };
         assert_eq!(sides::size(kind) as u64, group["size"].as_u64().unwrap(), "{class} size");
-        assert_eq!(sides::worldly(kind), group["worldly"].as_bool().unwrap(), "{class} worldly");
         let level_bound = group.get("note").is_some();
         for (face, step) in FACES {
             let runs = group["faces"].get(face).unwrap_or_else(|| &group["faces"]["all"]);

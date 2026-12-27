@@ -116,7 +116,6 @@ fn the_wither_is_registered_and_saves_its_charge() {
     assert_eq!(MobKind::Wither.max_health(), 300.0);
     assert_eq!((MobKind::Wither.shape().half_width, MobKind::Wither.shape().height), (0.45, 3.5));
     assert!(MobKind::Wither.fire_immune() && MobKind::Wither.is_hostile());
-    assert!(!MobKind::Wither.spawns_in(crate::world::terrain::Dimension::Overworld));
     assert_eq!(MobKind::Wither.xp(&mut Rng::new(1)), 50);
     assert!(MobKind::Wither.loot().is_empty());
     let mut e = Entities::new(1);

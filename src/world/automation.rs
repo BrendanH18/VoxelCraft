@@ -2221,9 +2221,9 @@ mod tests {
         let step = r::direction(2);
         let centre = P.as_dvec3() + DVec3::splat(0.5);
         for _ in 0..500 {
-            assert!(e.dispense_thrown(Item::EXPERIENCE_BOTTLE, P, step));
+            assert!(e.dispense_projectile(Stack::new(Item::EXPERIENCE_BOTTLE, 1), P, step));
         }
-        assert!(!e.dispense_thrown(Item::DIAMOND, P, step));
+        assert!(!e.dispense_projectile(Stack::new(Item::DIAMOND, 1), P, step));
         let mut spread = (0.0f64, 0.0f64);
         for t in &e.thrown {
             assert_eq!(t.kind, crate::entity::thrown::Kind::ExperienceBottle);

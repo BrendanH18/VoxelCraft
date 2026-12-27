@@ -57,7 +57,7 @@ fn non_block_items_are_listed_once_below_the_block_item_base() {
 /// the game's own may be registered in them.
 #[test]
 fn the_mods_ranges_hold_nothing_of_the_games_own() {
-    assert!(!content::registered(), "this binary registers no mods");
+    assert!(content::blocks().is_empty(), "this binary registers no mods");
     for id in content::FIRST_STATE..=content::LAST_STATE {
         assert_eq!(INFO[usize::from(id)].kind, RenderKind::Invisible, "state {id} belongs to mods");
         assert_eq!(Block(id).name(), "unknown");

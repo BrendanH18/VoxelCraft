@@ -206,7 +206,7 @@ impl Entities {
         let by = by.into();
         let (mut room, mut any) = (inventory.clone(), false);
         for item in &mut self.items {
-            if item.pickup_delay > 0.0 || !item.touches_player(feet) || !item.allows_pickup(Some(by)) {
+            if item.pickup_delay > 0.0 || !item.touches_player(feet) || !item.allows_pickup(by) {
                 continue;
             }
             let before = room.clone();

@@ -66,20 +66,12 @@ pub(crate) struct MoveCtl {
     /// Simulated seconds not yet spent on a whole tick, for movement and
     /// for the tick-counted attack goals.
     pub time: f64,
-    ai_time: f64,
     /// The target a ghast faces instead of its motion (`GhastLookGoal`).
     pub look: Option<DVec3>,
     /// The ghast's and blaze's player target (`Mob.getTarget`) and the
     /// selector updates since `TargetGoal` last saw it.
     pub target: Option<crate::entity::PlayerId>,
     pub unseen: i32,
-    /// Selector updates the target may stay unseen: 30 for
-    /// `NearestAttackableTargetGoal`, 150 after `HurtByTargetGoal`.
-    pub unseen_limit: i32,
-    /// `BlazeAttackGoal.lastSeen` and `GhastShootFireballGoal.chargeTime`,
-    /// in ticks.
-    pub last_seen: i32,
-    pub charge: i32,
     /// v1.2 Track 3: a walker's `MoveControl`, `JumpControl` and movement
     /// state (`mob::ground`).
     pub ground: super::ground::Ground,
@@ -816,17 +808,6 @@ impl Mob {
         }
         self.move_ctl.zza = self.move_ctl.cur;
         self.travel_in_air(world, dm, DVec3::new(0.0, 0.0, self.move_ctl.zza));
-    }
-
-    /// Whole 50 ms ticks elapsed by `dt` seconds of simulation, so goal
-    /// counters (`chargeTime`, `lastSeen`) keep Java's timing at any update
-    /// rate.
-    pub(super) fn goal_ticks(&mut self, dt: f32) -> u32 {
-        let c = &mut self.move_ctl;
-        c.ai_time += dt as f64;
-        let n = ((c.ai_time + 1e-9) / TICK).floor().max(0.0);
-        c.ai_time -= n * TICK;
-        n as u32
     }
 
     /// `speedModifier * getAttributeValue(MOVEMENT_SPEED)`: the wanted speed

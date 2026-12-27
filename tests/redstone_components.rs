@@ -531,7 +531,8 @@ fn powered_tnt_primes_and_doors_and_bells_follow_power() {
     assert_ne!(w.get_block(AT), Some(Block::TNT), "powered TNT primes");
 
     let door = AT + IVec3::new(0, 0, 4);
-    assert!(w.place_iron_door(door, Facing::North));
+    put(&mut w, door, r::iron_door(Facing::North, false, false));
+    put(&mut w, door + IVec3::Y, r::iron_door(Facing::North, false, true));
     put(&mut w, door + IVec3::X, r::lever(0, false));
     assert!(w.use_redstone(door + IVec3::X));
     ticks(&mut w, 1);

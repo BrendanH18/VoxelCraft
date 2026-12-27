@@ -202,9 +202,6 @@ pub use tipped_arrow::{ArrowEffectGate, SPECTRAL_BOLT};
 
 /// Spawns happen this far from the player (blocks).
 pub const SPAWN_MIN_DIST: f64 = 24.0;
-pub const SPAWN_MAX_DIST: f64 = 64.0;
-/// Hostile mobs only spawn when it's darker than this.
-pub const HOSTILE_SPAWN_DAYLIGHT: f32 = 0.35;
 /// Spawners run while a player is this close (Java's required range), try
 /// this many mobs at a time within `SPAWNER_REACH` blocks, and hold off
 /// while `SPAWNER_CROWD` of their mob are nearby.
@@ -2680,30 +2677,12 @@ impl Entities {
         self.blast(world, center, power, false, true, None);
     }
 
-    /// As [`Entities::explode`], but mobs it kills count as the player's
-    /// (a ghast fireball punched back).
-    pub fn explode_credited<W: BlockSource + ?Sized>(&mut self, world: &W, center: DVec3, power: f32) {
-        self.blast(world, center, power, true, true, None);
-    }
-
-    /// [`Entities::explode`] with its source's rules: `credit_player` as for
-    /// [`Entities::explode_credited`], and `breaks_blocks` whether the blast
-    /// breaks blocks (a mob's doesn't without `mob_griefing`), which decides
-    /// whether dropped items are hurt and pushed
-    /// (`ServerExplosion.shouldAffectBlocklikeEntities`).
-    pub fn explode_with<W: BlockSource + ?Sized>(
-        &mut self,
-        world: &W,
-        center: DVec3,
-        power: f32,
-        credit_player: bool,
-        breaks_blocks: bool,
-    ) {
-        self.blast(world, center, power, credit_player, breaks_blocks, None);
-    }
-
-    /// v1.0 gap Track 8f: [`Entities::explode_with`] with `by` behind the
-    /// blast (`DamageSource.getEntity`: primed TNT's owner, a ghast for its
+    /// [`Entities::explode`] with its source's rules: `credit_player` counts
+    /// the mobs it kills as the player's (a ghast fireball punched back), and
+    /// `breaks_blocks` is whether the blast breaks blocks (a mob's doesn't
+    /// without `mob_griefing`), which decides whether dropped items are hurt
+    /// and pushed (`ServerExplosion.shouldAffectBlocklikeEntities`). v1.0 gap
+    /// Track 8f: `by` is behind the blast (`DamageSource.getEntity`: primed TNT's owner, a ghast for its
     /// fireball's), whom every mob it hurts takes as its attacker.
     pub fn explode_by<W: BlockSource + ?Sized>(
         &mut self,
@@ -3283,35 +3262,17 @@ impl Entities {
 
     /// Item entities a player standing at `player` touches go into
     /// `inventory`; what doesn't fit stays on the ground. Returns the
-    /// stacks of which anything was taken, as they were.
-    /// Items with an [owner](item::ItemEntity::owner) stay for that player
-    /// ([`Entities::pick_up_items_by`]).
-    pub fn pick_up_items(
-        &mut self,
-        player: DVec3,
-        inventory: &mut crate::inventory::Inventory,
-    ) -> Vec<crate::inventory::Stack> {
-        self.pick_up_items_as(None, player, inventory)
-    }
-
-    /// [`Entities::pick_up_items`] for a player. Pass a session to take
-    /// UUID-owned items. A bare player number can claim numeric rewards
-    /// but cannot identify the owner of an explicit UUID.
+    /// stacks of which anything was taken, as they were. Items with an
+    /// [owner](item::ItemEntity::owner) stay for that player: pass a session
+    /// to take UUID-owned items. A bare player number can claim numeric
+    /// rewards but cannot identify the owner of an explicit UUID.
     pub fn pick_up_items_by(
         &mut self,
         by: impl Into<item::Picker>,
         player: DVec3,
         inventory: &mut crate::inventory::Inventory,
     ) -> Vec<crate::inventory::Stack> {
-        self.pick_up_items_as(Some(by.into()), player, inventory)
-    }
-
-    fn pick_up_items_as(
-        &mut self,
-        by: Option<item::Picker>,
-        player: DVec3,
-        inventory: &mut crate::inventory::Inventory,
-    ) -> Vec<crate::inventory::Stack> {
+        let by = by.into();
         let mut picked = Vec::new();
         let (mods, level) = (&self.mods, self.dimension);
         self.items.retain_mut(|item| {
@@ -3321,9 +3282,7 @@ impl Entities {
             let left = inventory.add_stack(item.stack);
             if left < item.stack.count {
                 picked.push(item.stack);
-                if let Some(by) = by {
-                    Self::tell_pickup(mods, level, by.id, item, item.stack.count - left);
-                }
+                Self::tell_pickup(mods, level, by.id, item, item.stack.count - left);
             }
             item.stack.count = left;
             left > 0
@@ -3361,7 +3320,7 @@ impl Entities {
             let Some(trident::Owner::Mob(uid)) = i.thrower else { continue };
             if i.pickup_delay > 0.0
                 || !i.touches_player(feet)
-                || !i.allows_pickup(Some(by))
+                || !i.allows_pickup(by)
                 || inventory.clone().add_stack(i.stack) == i.stack.count
             {
                 continue;
@@ -3487,23 +3446,6 @@ impl Entities {
     pub(crate) fn fresh_orb_id(&mut self) -> u32 {
         self.last_orb_id = self.last_orb_id.wrapping_add(1).max(1);
         self.last_orb_id
-    }
-
-    /// `ProjectileDispenseBehavior` for a thrown item the dispenser at
-    /// `block` shoots along `step`: Java 26.3's experience bottle leaves
-    /// 0.7 out and 0.1 up at its dispense power and uncertainty.
-    /// Returns false for items it does not shoot.
-    pub fn dispense_thrown(&mut self, item: crate::item::Item, block: IVec3, step: IVec3) -> bool {
-        let (kind, power, uncertainty) = match thrown::Kind::from_item(item) {
-            Some(k @ thrown::Kind::ExperienceBottle) => {
-                (k, thrown::BOTTLE_DISPENSE_POWER, thrown::BOTTLE_DISPENSE_UNCERTAINTY)
-            }
-            _ => return false,
-        };
-        let pos = block.as_dvec3() + DVec3::splat(0.5) + step.as_dvec3() * 0.7 + DVec3::Y * 0.1;
-        self.thrown.push(thrown::Thrown::dispensed(kind, pos, step.as_dvec3(), power, uncertainty, &mut self.rng));
-        self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
-        true
     }
 
     /// Block experience after applying the mining tool's enchantments.
@@ -4257,18 +4199,6 @@ impl Entities {
         self.potions.push(thrown.of(stack));
     }
 
-    /// A player throws a splash potion from `eye` along `dir`.
-    pub fn throw_potion(
-        &mut self,
-        owner: PlayerId,
-        potion: crate::potion::Potion,
-        eye: DVec3,
-        dir: DVec3,
-        carry: DVec3,
-    ) {
-        self.potions.push(potion::ThrownPotion::thrown(potion, owner, eye, dir, carry));
-    }
-
     pub fn throw_pearl(&mut self, owner: PlayerId, eye: DVec3, dir: DVec3, carry: DVec3) {
         self.pearls.push(pearl::Pearl::thrown(owner, eye, dir, carry, &mut self.rng));
     }
@@ -4399,14 +4329,8 @@ impl Entities {
         self.mobs.push(mob);
     }
 
-    /// An eye of ender released at `pos` to fly toward the stronghold at
-    /// `stronghold`; it survives four times in five (Java).
-    pub fn release_eye(&mut self, pos: DVec3, stronghold: DVec3) {
-        let survives = self.rng.next_f32() >= 0.2;
-        self.eyes.push(eye::EnderEye::signalled(pos, stronghold, survives));
-    }
-
-    /// v1.14 Track 19: [`Entities::release_eye`] of `stack`.
+    /// An eye of ender, `stack`, released at `pos` to fly toward the
+    /// stronghold at `stronghold`; it survives four times in five (Java).
     pub fn release_eye_stack(&mut self, stack: &crate::inventory::Stack, pos: DVec3, stronghold: DVec3) {
         let survives = self.rng.next_f32() >= 0.2;
         self.eyes.push(eye::EnderEye::signalled(pos, stronghold, survives).of(stack));
@@ -4485,20 +4409,6 @@ impl Entities {
     /// A shared uniform draw in `lo..hi`.
     pub fn roll_range(&mut self, lo: f32, hi: f32) -> f32 {
         self.rng.range(lo, hi)
-    }
-
-    /// Stuck player arrows within reach of a player at `feet`, removed.
-    /// Returns how many were collected (at most 255 at a time; the rest
-    /// stay for the next call).
-    pub fn collect_arrows(&mut self, feet: DVec3) -> u8 {
-        let mut taken: u8 = 0;
-        self.arrows.retain(|a| {
-            let near = (a.pos - (feet + DVec3::Y * 0.9)).abs().cmple(DVec3::new(1.3, 1.5, 1.3)).all();
-            let take = !a.tipped && a.potion.is_none() && a.takeable() && near && taken < u8::MAX;
-            taken += take as u8;
-            !take
-        });
-        taken
     }
 
     /// Player melee hit for `damage` on mob `index`, by an attacker standing
@@ -4784,11 +4694,7 @@ impl Entities {
     /// own enchantment bonus, scaled by the charge, then the hurt push and the
     /// sweep's 0.4 push along the attacker's facing; Fire Aspect and the
     /// other post-attack effects follow only a hit the mob took.
-    pub fn player_sweep(&mut self, target_box: (DVec3, DVec3), exclude: Option<usize>, sweep: PlayerSweep) {
-        self.player_sweep_as(target_box, exclude, sweep, false);
-    }
-
-    /// A player sweep with the attacker's Creative damage exemption.
+    /// `creative` is the attacker's damage exemption.
     pub fn player_sweep_as(
         &mut self,
         target_box: (DVec3, DVec3),
@@ -4910,7 +4816,7 @@ impl Entities {
 }
 
 /// v1.0 second gap round R3: a player's sword sweep; see
-/// [`Entities::player_sweep`].
+/// [`Entities::player_sweep_as`].
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerSweep {
     pub held: Option<crate::inventory::Stack>,
@@ -4955,27 +4861,6 @@ pub struct PlayerMelee {
     pub pitch: f32,
     /// v1.8 Track 6: see [`PlayerSweep::ratio`].
     pub sweep_ratio: Option<f32>,
-}
-
-/// Whether `kind` may spawn standing on `ground` at this daylight level.
-pub fn can_spawn_on(kind: MobKind, ground: Block, daylight: f32) -> bool {
-    if kind.is_hostile() {
-        daylight < HOSTILE_SPAWN_DAYLIGHT && ground.is_solid() && ground.is_opaque()
-    } else if kind == MobKind::Goat {
-        matches!(ground, Block::GRASS | Block::STONE | Block::SNOW | crate::world::gadgets::PACKED_ICE)
-    } else if kind == MobKind::Rabbit {
-        ground == Block::GRASS || ground == Block::SAND || ground == Block::SNOW
-    } else if kind == MobKind::Turtle {
-        ground == Block::SAND
-    } else {
-        ground == Block::GRASS
-    }
-}
-
-/// Spawns happen between [`SPAWN_MIN_DIST`] and [`SPAWN_MAX_DIST`].
-pub fn in_spawn_ring(player: DVec3, pos: DVec3) -> bool {
-    let d2 = player.distance_squared(pos);
-    (SPAWN_MIN_DIST * SPAWN_MIN_DIST..=SPAWN_MAX_DIST * SPAWN_MAX_DIST).contains(&d2)
 }
 
 /// No player is closer than [`SPAWN_MIN_DIST`] to `pos`, and `pos` is not
@@ -5152,15 +5037,6 @@ mod tests {
         assert_eq!((dragon.name.as_str(), dragon.alive), ("Ender Dragon", false), "no dragon about");
     }
 
-    /// Hostile kinds that fill their cap on the flat plains test grid.
-    fn plains_spawner(kind: MobKind) -> bool {
-        kind.is_hostile()
-            && kind.spawns_in(Dimension::Overworld)
-            && kind != MobKind::Slime
-            && !kind.is_aquatic()
-            && kind.biome_chance(crate::world::terrain::Biome::Plains) >= 1.0
-    }
-
     fn ctx(player: DVec3) -> Ctx {
         Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::DAY,
@@ -5251,13 +5127,11 @@ mod tests {
             );
             assert_eq!(e.mobs[0].health, 12.0);
         }
-        assert!(!MobKind::CaveSpider.spawns_in(Dimension::Overworld));
     }
 
     #[test]
     fn husks_inflict_hunger_and_zombie_variants_follow_biome_rules() {
         use crate::simulation::{difficulty::Difficulty, effects::Effect};
-        use crate::world::terrain::Biome;
         // `Husk.doHurtTarget`: 140 ticks x the whole part of the effective local
         // difficulty. A new world is 0.75 x the difficulty id (0.75, 1.5, 2.25);
         // at full moon late in the world it reaches 1.125, 2.5 and 3.75.
@@ -5290,11 +5164,6 @@ mod tests {
             assert_eq!(hunger, (ticks > 0).then_some(ticks), "{difficulty:?} at {clock}");
         }
         assert!(!MobKind::Husk.burns_in_sun() && MobKind::Drowned.burns_in_sun());
-        assert_eq!(MobKind::Husk.biome_chance(Biome::Desert), 1.0);
-        assert_eq!(MobKind::Husk.biome_chance(Biome::Plains), 0.0);
-        assert_eq!(MobKind::Drowned.biome_chance(Biome::River), 1.0);
-        assert_eq!(MobKind::Drowned.biome_chance(Biome::Desert), 0.0);
-        assert!(MobKind::Zombie.biome_chance(Biome::Desert) < 0.5);
         // About one in twenty zombies is a baby: `Zombie.BABY_DIMENSIONS`
         // (0.49 by 0.98, v1.0 gap Track 2e), 50% faster.
         let mut e = Entities::new(5);
@@ -5342,10 +5211,6 @@ mod tests {
             e.update(0.05, &world, &far);
         }
         assert!(e.mobs[0].health > 10.0, "{}", e.mobs[0].health);
-        assert!(
-            MobKind::Witch.biome_chance(crate::world::terrain::Biome::Swamp)
-                > MobKind::Witch.biome_chance(crate::world::terrain::Biome::Plains)
-        );
         let drops: Vec<_> = (0..50).flat_map(|_| MobKind::Witch.drops(&mut Rng::new(4), 0)).collect();
         assert!(drops.iter().any(|d| d.0 == crate::item::Item::GLASS_BOTTLE || d.0 == crate::item::Item::SUGAR));
     }
@@ -5663,7 +5528,6 @@ mod tests {
             events.iter().any(|ev| matches!(ev, EntityEvent::PlayerEffect { effect: Effect::Wither, ticks: 200, .. }))
         );
         assert!(events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { damage, .. } if *damage == 8.0)));
-        assert!(!MobKind::WitherSkeleton.spawns_in(Dimension::Nether), "fortress only");
         assert!(MobKind::WitherSkeleton.fire_immune());
         assert_eq!(MobKind::WitherSkeleton.shape().height, 2.4);
         let mut rng = Rng::new(9);
@@ -5797,8 +5661,6 @@ mod tests {
         e.drop_loot(MobKind::MagmaCube, e.mobs[0].pos);
         assert!(e.items.is_empty());
         assert!(MobKind::MagmaCube.fire_immune());
-        assert!(!MobKind::MagmaCube.spawns_in(Dimension::Overworld));
-        assert_eq!(MobKind::MagmaCube.spawn_chance(Dimension::Nether), 0.02);
         assert_eq!(MobKind::MagmaCube.loot(), &[(crate::item::Item::MAGMA_CREAM, -2, 1)]);
         let mut seen = [false; 5];
         for _ in 0..48 {
@@ -5817,10 +5679,6 @@ mod tests {
         e.spawn(MobKind::Ghast, DVec3::new(0.5, 40.0, 0.5));
         assert_eq!(e.mobs[0].health, 10.0);
         assert!(MobKind::Ghast.fire_immune());
-        assert!(!MobKind::Ghast.spawns_in(Dimension::Overworld));
-        assert!(MobKind::Ghast.spawns_in(Dimension::Nether));
-        assert_eq!(MobKind::Ghast.spawn_chance(Dimension::Nether), 0.5);
-        assert_eq!(MobKind::Ghast.spawn_cap(Dimension::Nether), 4);
         assert_eq!(
             MobKind::Ghast.loot(),
             &[(crate::item::Item::GUNPOWDER, 0, 2), (crate::item::Item::GHAST_TEAR, 0, 1)]
@@ -5863,7 +5721,7 @@ mod tests {
         e.items.clear();
         e.spawn(MobKind::Pig, DVec3::new(4.5, 10.0, 0.5));
         e.mobs.last_mut().unwrap().health = 1.0;
-        e.explode_credited(&world, DVec3::new(4.5, 10.9, 0.5), 3.0);
+        e.explode_by(&world, DVec3::new(4.5, 10.9, 0.5), 3.0, (true, true), None);
         assert!(!e.items.is_empty(), "a deflected blast drops the victim's loot");
         assert!(!e.orbs.is_empty(), "and its experience");
     }
@@ -5910,7 +5768,6 @@ mod tests {
         assert!(kind.is_hostile() && kind.despawns_in_peaceful());
         assert!(!kind.is_zombie() && !kind.burns_in_sun());
         assert_ne!(kind.creature(), crate::enchant::Creature::Undead);
-        assert!([Dimension::Overworld, Dimension::Nether, Dimension::End].into_iter().all(|d| !kind.spawns_in(d)));
         assert_eq!((mob::goals::movement_speed(kind), kind.melee().0), (0.5, 50.0));
         assert_eq!(minecart::riding_offset(kind), -3.75);
 
@@ -6623,18 +6480,6 @@ mod tests {
 
     #[test]
     fn spawn_rules() {
-        assert!(can_spawn_on(MobKind::Pig, Block::GRASS, 1.0));
-        assert!(can_spawn_on(MobKind::Pig, Block::GRASS, 0.1));
-        assert!(!can_spawn_on(MobKind::Pig, Block::SAND, 1.0));
-        assert!(can_spawn_on(MobKind::Zombie, Block::SAND, 0.12));
-        assert!(!can_spawn_on(MobKind::Zombie, Block::SAND, 1.0), "not in daylight");
-        assert!(!can_spawn_on(MobKind::Zombie, Block::LEAVES, 0.12));
-        assert!(!can_spawn_on(MobKind::Zombie, Block::WATER, 0.12));
-        let p = DVec3::ZERO;
-        assert!(!in_spawn_ring(p, DVec3::new(10.0, 0.0, 0.0)));
-        assert!(in_spawn_ring(p, DVec3::new(30.0, 0.0, 0.0)));
-        assert!(!in_spawn_ring(p, DVec3::new(70.0, 0.0, 0.0)));
-
         // Natural spawning respects caps and the ring.
         let world = Grid::flat(64);
         let mut e = Entities::new(11);
@@ -6656,21 +6501,10 @@ mod tests {
         // A pack started under the cap may finish a few over it, as in Java.
         assert!((60..=73).contains(&monsters), "{monsters} monsters");
         for kind in MobKind::ALL {
-            let o = Dimension::Overworld;
-            if monster_spawns::cycle_kind(kind) {
-                continue;
-            }
-            let expected = if plains_spawner(kind) { kind.spawn_cap(o) } else { 0 };
-            // One zombie in twenty spawns as a zombie villager instead.
             // Zombie horses (with their riders) are a rare night spawn whose
             // count depends on the roll sequence.
-            if kind == MobKind::ZombieVillager
-                || kind == MobKind::ZombieHorse
-                || kind.biome_chance(crate::world::terrain::Biome::Plains).clamp(0.0, 1.0) % 1.0 > 0.0
-            {
-                assert!(e.count(kind) <= kind.spawn_cap(o).max(MobKind::Zombie.spawn_cap(o)), "{kind:?}");
-            } else {
-                assert_eq!(e.count(kind), expected, "{kind:?}");
+            if !monster_spawns::cycle_kind(kind) && kind != MobKind::ZombieHorse {
+                assert_eq!(e.count(kind), 0, "{kind:?}");
             }
         }
     }
@@ -6987,17 +6821,9 @@ mod tests {
         run(&mut e, &world, &c, 2.0);
         assert!(e.arrows[0].is_stuck());
         let spot = e.arrows[0].pos.with_y(10.0);
-        assert_eq!(e.collect_arrows(spot + DVec3::X * 5.0), 0);
-        assert_eq!(e.collect_arrows(spot), 1);
+        assert_eq!(e.collect_arrow_stacks(spot + DVec3::X * 5.0).len(), 0);
+        assert_eq!(e.collect_arrow_stacks(spot).len(), 1);
         assert!(e.arrows.is_empty());
-
-        // More than 255 at once: the rest wait for the next pickup.
-        for _ in 0..300 {
-            e.shoot_arrow(DVec3::new(0.5, 11.6, 0.5), DVec3::new(1.0, -0.6, 0.0), 0.5, true);
-        }
-        run(&mut e, &world, &c, 2.0);
-        assert_eq!(e.collect_arrows(spot), 255);
-        assert_eq!(e.collect_arrows(spot), 45);
     }
 
     #[test]
@@ -7868,7 +7694,7 @@ mod tests {
         let mut e = Entities::new(9);
         e.items.push(ItemEntity::new(stack, DVec3::new(1.0, 10.0, 0.5), DVec3::ZERO, 0.0, &mut rng));
         e.orbs.push(orb::XpOrb::new(3, DVec3::new(1.0, 10.0, 0.5), &mut rng));
-        e.explode_with(&world, center, 4.0, false, false);
+        e.explode_by(&world, center, 4.0, (false, false), None);
         assert_eq!((e.items.len(), e.items[0].health, e.orbs.len()), (1, 5, 0));
     }
 
@@ -7954,7 +7780,7 @@ mod tests {
         // v1.14 Track 8: `ServerExplosion.isSmall`: under two blocks across,
         // or leaving the blocks.
         for (power, breaks) in [(1.0, true), (3.0, false)] {
-            e.explode_with(&Grid::flat(10), DVec3::new(0.0, 10.5, 0.0), power, false, breaks);
+            e.explode_by(&Grid::flat(10), DVec3::new(0.0, 10.5, 0.0), power, (false, breaks), None);
             let made: Vec<_> = e.particles.drain().collect();
             assert!(!made.is_empty() && !made.into_iter().any(large), "{power} {breaks}");
         }

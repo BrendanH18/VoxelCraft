@@ -326,14 +326,11 @@ impl Server<'_> {
             ChatCmd::List(uuids) => {
                 // `ListPlayersCommand` uses the whole server's PlayerList.
                 // Keep the game's host-first, then name order across levels.
-                let mut online: Vec<_> = self.players.iter().map(|p| p.name.as_str()).collect();
-                if !self.list_elsewhere.is_empty() {
-                    online.extend_from_slice(&self.list_elsewhere);
-                    online[usize::from(!self.no_host)..].sort_unstable();
-                }
-                let names: Vec<String> = online
-                    .into_iter()
-                    .map(|name| {
+                let names: Vec<String> = self
+                    .players
+                    .iter()
+                    .map(|p| {
+                        let name = p.name.as_str();
                         if *uuids { format!("{name} ({})", offline_uuid(name)) } else { self.board().decorated(name).0 }
                     })
                     .collect();

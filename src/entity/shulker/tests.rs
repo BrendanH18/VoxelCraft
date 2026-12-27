@@ -56,7 +56,7 @@ fn registration_constants_and_loot_match_java() {
     assert_eq!(kind, MobKind::Shulker);
     assert_eq!(MobKind::from_lan_index(kind.lan_index()), Some(kind));
     assert_eq!(kind.max_health(), MAX_HEALTH);
-    assert!(kind.is_hostile() && !kind.spawns_in(Dimension::End) && !kind.spawns_in(Dimension::Overworld));
+    assert!(kind.is_hostile());
     let mut rng = super::super::Rng::new(3);
     assert_eq!(kind.xp(&mut rng), EXPERIENCE);
     let _ = goals::movement_speed;

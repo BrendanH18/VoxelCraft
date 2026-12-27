@@ -251,19 +251,6 @@ pub fn allowed(c: char) -> bool {
     c != '§' && !c.is_control() && covers(c)
 }
 
-/// The longest prefix of `s` whose [`width`] is at most `max` (Java's
-/// `Font.plainSubstrByWidth`).
-pub fn prefix_by_width(s: &str, max: i32) -> &str {
-    let mut width = 0;
-    for (i, c) in s.char_indices() {
-        width += advance(c);
-        if width > max {
-            return &s[..i];
-        }
-    }
-    s
-}
-
 /// The first line of `s` wrapped to `max` pixels, as Java's
 /// `StringSplitter.splitLines` finds it (`LineBreakFinder`): the whole of
 /// `s` if it fits, else up to the last space before the first character
@@ -581,15 +568,6 @@ mod tests {
         for c in ['§', '\n', '\u{7f}', '\u{85}', 'α', '中', '😀'] {
             assert!(!allowed(c), "{c:?}");
         }
-    }
-
-    #[test]
-    fn prefixes_are_cut_by_width_at_character_boundaries() {
-        assert_eq!(prefix_by_width("Žluťoučký", 12), "Žl");
-        assert_eq!(prefix_by_width("Žluťoučký", 1000), "Žluťoučký");
-        assert_eq!(prefix_by_width("", 0), "");
-        // 15 'W's are 90 pixels, Java's sign line.
-        assert_eq!(prefix_by_width(&"W".repeat(20), 90).len(), 15);
     }
 
     #[test]

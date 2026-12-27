@@ -472,7 +472,6 @@ fn advancement_rewards_reach_their_player_and_only_that_player() {
     let taken = ground.pick_up_items_by(PlayerId::HOST, reward.pos, &mut theirs);
     assert_eq!(taken.len(), 1, "Ada takes only the unowned one");
     assert_eq!(ground.items.iter().map(|i| i.owner).collect::<Vec<_>>(), [Some(PlayerId(2))]);
-    assert!(ground.pick_up_items(reward.pos, &mut theirs).is_empty());
     let mut hers = Inventory::default();
     assert_eq!(ground.pick_up_items_by(PlayerId(2), reward.pos, &mut hers).len(), 1);
     assert!(ground.items.is_empty());

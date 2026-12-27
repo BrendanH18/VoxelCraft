@@ -220,9 +220,8 @@ so the mipmaps fade a pattern to the plain colour with distance. The
 pattern number rides in a spare byte of `BoxInstance`, so patterned boxes
 stay GPU instances. The farm animals, villagers, zombies (husks and
 drowned share the macro), skeletons (strays, bogged and wither
-skeletons), creepers, spiders, endermen and wolves choose them box by box;
-every other mob's surface boxes take `model::default_pattern`'s choice for
-its kind. A mob drawn from a texture takes none: its texture has its fur
+skeletons), creepers, spiders, endermen and wolves choose them box by box.
+A mob drawn from a texture takes none: its texture has its fur
 and its face, and since v1.14 that is every mob
 ([land and air](#textured-land-and-air-mobs-v114-track-12),
 [water](#textured-water-mobs-boats-and-cushions-v114-track-13),

@@ -583,14 +583,6 @@ impl Mob {
         }
         let full = self.goals.full(self.uid);
         self.goals.ticks = self.goals.ticks.wrapping_add(1);
-        // A creeper swelling (`SwellGoal`, priority 2) holds off its avoid goal.
-        if self.kind == MobKind::Creeper
-            && (self.swelling
-                || ctx.nearest_target(self.pos).is_some_and(|p| p.targetable && p.pos.distance_squared(self.pos) < 9.0))
-        {
-            self.stop_goal(world);
-            return None;
-        }
         // Damage starts panic directly; it takes over any goal it outranks.
         if self.ai == Ai::Panic
             && let Some(i) = self.goals.running
@@ -612,21 +604,7 @@ impl Mob {
                 if self.goals.running == Some(i as u8)
                     || matches!(entry.goal, G::Panic | G::Stroll | G::GoHome | G::Travel)
                     || self.priority_of_running(t).is_some_and(|p| entry.priority >= p)
-                    || !self.idle_look_allows(
-                        entry.priority,
-                        matches!(entry.goal, G::Breed | G::Tempt | G::FollowOwner { .. }),
-                    )
                 {
-                    continue;
-                }
-                if entry.goal == G::Lava {
-                    // The lava goal keeps its own `canUse` state; it runs
-                    // while it has a target.
-                    if self.go_to_lava_can_use(world, rng) {
-                        self.stop_goal(world);
-                        self.stop_stroll();
-                        self.goals.running = Some(i as u8);
-                    }
                     continue;
                 }
                 if self.can_use(world, ctx, rng, *entry) {
@@ -637,44 +615,12 @@ impl Mob {
                 }
             }
         }
-        // The sheep's `EatBlockGoal` (5) holds it still while it eats; panic
-        // and the goals that outrank it end the meal (`stop` resets the timer).
-        if self.animal.as_ref().is_some_and(|a| a.grazing > 0.0) {
-            if self.ai == Ai::Panic || self.goals.running.is_some() {
-                self.animal.as_mut().unwrap().grazing = 0.0;
-            } else {
-                self.stop_stroll();
-                self.nav.stop();
-                return Some((None, 0.0));
-            }
-        }
         let i = self.goals.running?;
         let entry = t[i as usize];
-        if entry.goal == G::Lava {
-            return match self.go_to_lava_tick(world) {
-                Some(wish) => Some(wish),
-                None => {
-                    self.goals.running = None;
-                    None
-                }
-            };
-        }
-        // `MoveToBlockGoal.requiresUpdateEveryTick`.
-        if full || matches!(entry.goal, G::LayEgg | G::GoToWater) {
+        if full {
             self.tick_goal(world, ctx, rng, entry);
         }
-        let speed = match entry.goal {
-            // Turtles follow whichever goal last planned, flagless ones too.
-            _ if self.kind == MobKind::Turtle && !self.nav.is_done() => self.nav.speed,
-            G::Avoid(a) => {
-                self.goal_speed(if self.goals.avoiding.is_some_and(|(_, at)| at.distance_squared(self.pos) < 49.0) {
-                    a.sprint
-                } else {
-                    a.walk
-                })
-            }
-            _ => self.goal_speed(entry.speed),
-        };
+        let speed = self.goal_speed(entry.speed);
         Some((self.follow_path(world, speed, false), speed))
     }
 
@@ -968,7 +914,7 @@ impl Mob {
                     self.camel_look_at(crate::entity::mounts::LookAt::Mob(uid), eye, rng);
                 } else {
                     let x = self.max_head_x_rot();
-                    self.goal_look_at(at + DVec3::Y * self.eye_height(), 10.0, x);
+                    self.set_look_at(at + DVec3::Y * self.eye_height(), 10.0, x);
                 }
                 self.walk_to(world, at.floor().as_ivec3(), 1, speed, false);
                 let a = self.animal.as_mut().unwrap();
@@ -994,7 +940,7 @@ impl Mob {
                     self.camel_look_at(crate::entity::mounts::LookAt::Player(t.id), eye, rng);
                 } else {
                     let (y, x) = (self.max_head_y_rot() + 20.0, self.max_head_x_rot());
-                    self.goal_look_at(at + DVec3::Y * super::head::player_eye(t), y, x);
+                    self.set_look_at(at + DVec3::Y * super::head::player_eye(t), y, x);
                 }
                 let close = if self.kind == MobKind::Armadillo { if self.baby { 1.0 } else { 2.0 } } else { 2.5 };
                 if at.distance_squared(self.pos) < close * close {
@@ -1034,7 +980,7 @@ impl Mob {
                 if !teleport {
                     // `setLookAt(owner, 10, getMaxHeadXRot())`.
                     let x = self.max_head_x_rot();
-                    self.goal_look_at(at + DVec3::Y * super::head::player_eye(t), 10.0, x);
+                    self.set_look_at(at + DVec3::Y * super::head::player_eye(t), 10.0, x);
                 }
                 self.goals.recalc -= 1;
                 if self.goals.recalc <= 0 {

@@ -113,20 +113,6 @@ pub fn slots_for_face(kind: Kind, face: IVec3) -> &'static [u8] {
     }
 }
 
-/// Whether the container is worldly (`WorldlyContainer`): its face decides
-/// which slots exist and what passes through them.
-pub const fn worldly(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::ShulkerBox
-            | Kind::Furnace
-            | Kind::BrewingStand
-            | Kind::ComposterInput
-            | Kind::ComposterFull
-            | Kind::ComposterOutput
-    )
-}
-
 /// `canPlaceItem(slot, item)` and, for worldly containers,
 /// `canPlaceItemThroughFace(slot, item, face)`. `current` is what the slot
 /// holds now. `face` is `None` for an item entity a hopper collects (Java

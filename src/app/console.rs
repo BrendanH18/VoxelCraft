@@ -816,9 +816,7 @@ impl Game {
                 return Ok(format!("Applied {} to {}", e.describe(level), stack.item.name()));
             }
             Command::Effect(change) => {
-                let (damage, text) = change.apply(&mut self.session.vitals, "Host")?;
-                self.damage_player(damage, voxelcraft::simulation::damage::Cause::MAGIC);
-                return Ok(text);
+                return change.apply(&mut self.session.vitals, "Host");
             }
             Command::Trade(index) => {
                 let id = self.session.trade_target(&mut self.world, &mut self.mobs.entities, index)?;

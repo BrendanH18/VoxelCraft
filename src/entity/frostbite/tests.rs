@@ -328,10 +328,6 @@ fn tags_match_26_4() {
         crate::entity::pets::imitation(MobKind::Frostbite),
         Some(Some(crate::event_cues::Cue::ParrotImitateFrostbite))
     );
-    for b in [Biome::SnowyPlains, Biome::IceSpikes, Biome::FrozenOcean, Biome::FrozenPeaks, Biome::JaggedPeaks] {
-        assert!(spawn_biome(b), "{b:?}");
-    }
-    assert!(!spawn_biome(Biome::Plains) && !spawn_biome(Biome::Taiga));
 }
 
 /// `EntityTypes.FROSTBITE` and the constants of `Frostbite`,

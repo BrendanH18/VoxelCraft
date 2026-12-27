@@ -1200,6 +1200,7 @@ impl Mob {
         // `Blaze.customServerAiStep` after the goals.
         if self.kind == MobKind::Blaze {
             self.blaze_custom_ai(ctx, rng);
+            self.blaze_burn_sound(events);
         }
         // R12d: a cube's contact damage (`playerTouch`, `push`); its move
         // control moves it in `cube_tick` (R12e: in liquids too).

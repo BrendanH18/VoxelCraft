@@ -1,11 +1,11 @@
 //! The endermite (Java 26.3 `Endermite`): a small monster a landed ender
 //! pearl sometimes leaves behind, gone after two minutes unless something
-//! makes it persistent, and hunted by endermen. Its goals run in
-//! `mob::endermite`; this module holds its numbers, its saved state and the
-//! entity-level passes (lifetime, pearl spawns, mob targets, endermen).
+//! makes it persistent, and hunted by endermen. Its goals run on the hostile
+//! tables (`mob::hostile`); this module holds its numbers, its saved state
+//! and the entity-level passes (lifetime and pearl spawns).
 //!
 //! Every number is checked against `tests/fixtures/java/26.3/small_mobs.json`.
-use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld};
+use super::{Ctx, Entities, EntityEvent, Mob, MobKind};
 use crate::physics::Shape;
 use glam::DVec3;
 use serde_json::Value;
@@ -24,38 +24,20 @@ pub const EXPERIENCE: u32 = 3;
 pub const MAX_LIFE: i32 = 2400;
 /// `ThrownEnderpearl.onHit`: the chance a landing leaves an endermite.
 pub const PEARL_CHANCE: f32 = 0.05;
-/// `MeleeAttackGoal.attackInterval` (`adjustedTickDelay(20)`, updated every tick).
-pub const ATTACK_INTERVAL: u32 = 20;
 /// Portal particles `aiStep` adds each tick.
 pub const PORTAL_PARTICLES: u16 = 2;
-/// `Enderman.createAttributes` follow range and attack damage, which bound
-/// and power its `NearestAttackableTargetGoal<Endermite>` (priority 3).
-pub const ENDERMAN_FOLLOW_RANGE: f64 = 64.0;
-pub const ENDERMAN_DAMAGE: f32 = 7.0;
-/// Enderman eye height (`EntityTypes.ENDERMAN.eyeHeight(2.55F)`).
-const ENDERMAN_EYE: f64 = 2.55;
 /// `Mob.DEFAULT_ATTACK_REACH`: `Math.sqrt(2.04F) - 0.6F` (float literals
 /// widened to double), the horizontal growth of the attack box
 /// (`Mob.getAttackBoundingBox`).
 pub const ATTACK_REACH: f64 = 0.828_285_648_512_600_4;
-/// An enderman's horizontal reach to an endermite's centre: the two half
-/// widths (0.3 and 0.2) and [`ATTACK_REACH`].
-pub const ENDERMAN_REACH: f64 = 0.3 + 0.2 + ATTACK_REACH;
 /// Seconds per game tick.
 const TICK: f64 = 0.05;
 
-/// An endermite's saved lifetime and its goal state.
+/// An endermite's saved lifetime.
 #[derive(Clone, Debug, Default)]
 pub struct State {
     /// `Endermite.life`: ticks lived, saved as `lifetime` (Java's `Lifetime`).
     pub life: i32,
-    /// The mob its `HurtByTargetGoal` turned on (players use the shared
-    /// player target in `Mob::move_ctl`).
-    pub(super) foe: Option<u32>,
-    /// Where `foe` stands this tick, filled in by [`Entities::endermite_upkeep`].
-    pub(super) foe_at: Option<(DVec3, Shape, f64)>,
-    /// `MeleeAttackGoal.ticksUntilNextAttack`.
-    pub(super) attack_wait: u32,
     /// Seconds not yet counted as a tick of `life`.
     carry: f64,
 }
@@ -128,10 +110,8 @@ impl Entities {
     }
 
     /// Per tick, for every loaded endermite: `aiStep` counts its life unless
-    /// it is persistent and discards it at [`MAX_LIFE`]; its mob target is
-    /// dropped when that mob died or left the follow range. Endermen that
-    /// aren't after a player then pick the nearest endermite they can see.
-    pub(super) fn endermite_upkeep<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W) {
+    /// it is persistent and discards it at [`MAX_LIFE`].
+    pub(super) fn endermite_upkeep(&mut self, dt: f64) {
         if !self.mobs.iter().any(|m| m.kind == MobKind::Endermite) {
             return;
         }
@@ -157,78 +137,6 @@ impl Entities {
             }
             i += 1;
         }
-        for i in 0..self.mobs.len() {
-            let Some(foe) = self.mobs[i].endermite.as_ref().and_then(|s| s.foe) else { continue };
-            let pos = self.mobs[i].pos;
-            let at = self
-                .mobs
-                .iter()
-                .find(|o| o.uid == foe && o.alive() && o.ticking())
-                .filter(|o| o.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE)
-                .map(|o| (o.pos, o.shape(), o.eye_height()));
-            let s = self.mobs[i].endermite.as_mut().unwrap();
-            s.foe_at = at;
-            if at.is_none() {
-                s.foe = None;
-            }
-        }
-        self.endermen_hunt(world);
-    }
-
-    /// `Enderman`'s `NearestAttackableTargetGoal<Endermite>(mustSee)`: an
-    /// enderman with no player to be angry at walks at the nearest endermite
-    /// within its 64-block follow range that it can see.
-    fn endermen_hunt<W: MobWorld + ?Sized>(&mut self, world: &W) {
-        // v1.0 second gap round R12d: the enderman's target table holds this
-        // goal now (`mob::hostile`).
-        if super::mob::hostile::registered(MobKind::Enderman) {
-            return;
-        }
-        let mites: Vec<DVec3> = self
-            .mobs
-            .iter()
-            .filter(|m| m.kind == MobKind::Endermite && m.alive() && m.ticking())
-            .map(|m| m.pos)
-            .collect();
-        for m in &mut self.mobs {
-            if m.kind != MobKind::Enderman
-                || !m.alive()
-                || !m.simulation_active
-                || m.is_provoked()
-                || m.teleport_pending
-                || m.riding.is_some()
-            {
-                continue;
-            }
-            let eye = m.pos + DVec3::Y * ENDERMAN_EYE;
-            m.hunt = mites
-                .iter()
-                .filter(|p| p.distance_squared(m.pos) <= ENDERMAN_FOLLOW_RANGE * ENDERMAN_FOLLOW_RANGE)
-                .filter(|&&p| super::mob::line_of_sight(world, eye, p + DVec3::Y * EYE_HEIGHT))
-                .min_by(|a, b| a.distance_squared(m.pos).total_cmp(&b.distance_squared(m.pos)))
-                .copied();
-            m.hunt_eye = EYE_HEIGHT;
-        }
-    }
-
-    /// The swing an enderman's hunt asked for lands on an endermite within
-    /// its attack box, for its 7 attack damage.
-    pub(super) fn enderman_strike(&mut self, index: usize, events: &mut Vec<EntityEvent>) {
-        let (pos, shape, attacker) = (self.mobs[index].pos, self.mobs[index].shape(), self.mobs[index].uid);
-        let victim = self
-            .mobs
-            .iter()
-            .filter(|m| m.kind == MobKind::Endermite && m.alive() && within_melee(pos, shape, m.pos, m.shape()))
-            .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)));
-        let Some(victim) = victim else { return };
-        let dir = (victim.pos - pos).with_y(0.0).normalize_or_zero();
-        events.push(EntityEvent::MobHit {
-            target: victim.uid,
-            attacker,
-            damage: ENDERMAN_DAMAGE,
-            knockback: dir * 4.0 + DVec3::Y * 2.0,
-            melee: true,
-        });
     }
 }
 

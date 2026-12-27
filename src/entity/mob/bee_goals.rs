@@ -808,7 +808,7 @@ impl Mob {
             }
             // `getLookControl().setLookAt(flowerPos)`.
             let x = self.max_head_x_rot();
-            self.goal_look_at(at, 10.0, x);
+            self.set_look_at(at, 10.0, x);
         }
         if set_wanted && let Some(h) = self.bee_goals().and_then(|g| g.hover) {
             self.bee_goals_mut().wanted = Some((h, POLLINATE_SPEED));

@@ -146,18 +146,6 @@ pub struct CommandFunction {
     cache: Mutex<Vec<(Vec<String>, Lines)>>,
 }
 
-impl Clone for CommandFunction {
-    fn clone(&self) -> Self {
-        Self {
-            id: self.id.clone(),
-            entries: self.entries.clone(),
-            params: self.params.clone(),
-            plain: self.plain.clone(),
-            cache: Mutex::new(self.cache.lock().unwrap_or_else(PoisonError::into_inner).clone()),
-        }
-    }
-}
-
 /// `java.io.BufferedReader.lines`: lines end at `\n`, `\r` or `\r\n`.
 fn split_lines(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
@@ -635,10 +623,6 @@ impl FunctionLibrary {
 
     pub fn tag_ids(&self) -> impl Iterator<Item = &str> {
         self.tags.keys().map(String::as_str)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.functions.is_empty() && self.tags.is_empty()
     }
 }
 

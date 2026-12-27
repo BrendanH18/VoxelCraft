@@ -431,16 +431,6 @@ impl Mob {
     fn drowned_swims(&self) -> bool {
         self.drowned().swimming
     }
-
-    /// v1.0 gap Track 7b: `KeyframeAnimation.apply`'s place in a looping
-    /// animation of `length` seconds started at tick `start`, at
-    /// `ageInTicks` (whole milliseconds, as `AnimationState.getTimeInMillis`):
-    /// 0..1 round the loop.
-    pub fn loop_time(&self, start: Option<u32>, length: f32, alpha: f32) -> Option<f32> {
-        let start = start?;
-        let ms = ((self.age_in_ticks(alpha) - start as f32) * 50.0).trunc();
-        Some((ms / 1000.0 / length).rem_euclid(1.0))
-    }
 }
 
 #[cfg(test)]
@@ -526,17 +516,6 @@ mod tests {
         }
         m.tick_anim(DVec3::ZERO);
         assert_eq!(m.anim.tail_counter, 0);
-    }
-
-    /// `KeyframeAnimation.apply`'s clock: whole milliseconds since the
-    /// state started, round the loop.
-    #[test]
-    fn loops_run_from_their_start_tick() {
-        let mut m = Mob::new(MobKind::Bat, DVec3::ZERO, 0.0);
-        m.tick_count = 13;
-        assert_eq!(m.loop_time(None, 0.5, 0.0), None);
-        assert!(close(m.loop_time(Some(10), 0.5, 0.0).unwrap(), 0.3));
-        assert!(close(m.loop_time(Some(3), 0.5, 0.5).unwrap(), 0.05));
     }
 
     /// v1.0 gap Track 7c: `Axolotl.setupAnimationStates` runs one

@@ -83,8 +83,6 @@ fn endermite_registration_attributes_and_loot_match_java() {
     assert_eq!(f64::from(PEARL_CHANCE), f(&facts["pearl_endermite"]["chance"]) as f32 as f64);
     assert_eq!(u64::from(PORTAL_PARTICLES), m["portal_particles_per_tick"].as_u64().unwrap());
     let hunt = &facts["enderman_targets_endermites"];
-    assert_eq!(ENDERMAN_FOLLOW_RANGE, f(&hunt["follow_range"]));
-    assert_eq!(f64::from(ENDERMAN_DAMAGE), f(&hunt["attack_damage"]));
     assert_eq!(f64::from(MobKind::Enderman.melee().0), f(&hunt["attack_damage"]));
     assert!(hunt["must_see"].as_bool().unwrap() && !hunt["must_reach"].as_bool().unwrap());
     // `Mob.DEFAULT_ATTACK_REACH = Math.sqrt(2.04F) - 0.6F`, computed from

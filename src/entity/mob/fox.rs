@@ -178,7 +178,6 @@ impl Mob {
         let wish = self.fox_tick(world, ctx, rng, ticked, r, events);
         if matches!(r, Running::Faceplant { .. }) {
             self.stop_navigation();
-            self.hold_look();
         }
         Some(wish)
     }
@@ -663,8 +662,6 @@ impl Mob {
                         self.pathed = Some(t.pos);
                         self.walk_to(world, t.pos.floor().as_ivec3(), 0, speed, true);
                     }
-                } else {
-                    self.hold_look();
                 }
                 (self.follow_path(world, speed, true), speed)
             }
@@ -710,11 +707,7 @@ impl Mob {
                 self.fox.as_mut().unwrap().running = Some(Running::Melee { repath: 0, attack });
                 (wish, speed)
             }
-            Running::Sleep => {
-                self.hold_look();
-                (None, 0.0)
-            }
-            Running::Leap => (None, 0.0),
+            Running::Sleep | Running::Leap => (None, 0.0),
             Running::Berries { block, tries, stay, waited, reached } => {
                 // `FoxEatBerriesGoal.tick` (every tick) reads the last
                 // tick's `isReachedTarget`, then `MoveToBlockGoal.tick`
@@ -755,8 +748,6 @@ impl Mob {
                     let at = DVec3::new(self.pos.x + rel.0, self.look_eye().y, self.pos.z + rel.1);
                     let (y, x) = (self.max_head_y_rot(), self.max_head_x_rot());
                     self.set_look_at(at, y, x);
-                } else {
-                    self.hold_look();
                 }
                 (None, 0.0)
             }

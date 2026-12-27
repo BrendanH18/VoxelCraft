@@ -650,7 +650,7 @@ impl Mob {
     fn beg_tick(&mut self, ctx: &Ctx) {
         if let Some(eye) = self.beg_player(ctx).map(|t| t.eye()) {
             let x = self.max_head_x_rot();
-            self.goal_look_at(eye, 10.0, x);
+            self.set_look_at(eye, 10.0, x);
         }
         if let Some((_, left)) = &mut self.goals.beg {
             *left -= 1;

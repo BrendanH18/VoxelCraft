@@ -77,17 +77,8 @@ impl PlayerSession {
     /// v1.1 Track 5: `Abilities.mayBuild`, or for an Adventure player
     /// `ItemStack.canPlaceOnBlockInAdventureMode` (`ItemStack.useOn`'s and
     /// `Player.mayUseItemAt`'s test): `stack`'s `can_place_on` names the
-    /// clicked block.
-    pub fn may_use_item_on(&self, stack: Option<Stack>, clicked: Block) -> bool {
-        self.mode.can_build()
-            || (self.mode == crate::rules::GameMode::Adventure
-                && stack
-                    .and_then(|s| s.extra)
-                    .is_some_and(|e| e.can_place_on.as_ref().is_some_and(|p| p.test(clicked))))
-    }
-
-    /// v1.10 Track 6 (ENV-01b): [`Self::may_use_item_on`] for the block at
-    /// `pos`, whose block entity a predicate's `nbt` reads.
+    /// clicked block at `pos`, whose block entity a predicate's `nbt` reads
+    /// (v1.10 Track 6, ENV-01b).
     pub fn may_use_item_on_at(&self, stack: Option<Stack>, world: &crate::world::World, pos: IVec3) -> bool {
         self.mode.can_build()
             || (self.mode == crate::rules::GameMode::Adventure
@@ -101,17 +92,8 @@ impl PlayerSession {
     /// `can_break` names, a spectator nothing.
     /// Game master blocks only for an operator in Creative
     /// (`ServerPlayerGameMode.destroyBlock`'s `GameMasterBlock` check).
-    pub fn may_break_block(&self, block: Block, main_hand: Option<Stack>) -> bool {
-        if block.is_game_master_block() && !self.can_use_game_master_blocks() {
-            return false;
-        }
-        self.mode.can_build()
-            || (self.mode == crate::rules::GameMode::Adventure
-                && main_hand.and_then(|s| s.extra).is_some_and(|e| e.can_break.as_ref().is_some_and(|p| p.test(block))))
-    }
-
-    /// v1.10 Track 6 (ENV-01b): [`Self::may_break_block`] for the block at
-    /// `pos`, whose block entity a predicate's `nbt` reads.
+    /// The predicate's `nbt` reads the block entity at `pos` (v1.10 Track 6,
+    /// ENV-01b).
     pub fn may_break_block_at(&self, world: &crate::world::World, pos: IVec3, main_hand: Option<Stack>) -> bool {
         let Some(block) = world.get_block(pos) else { return false };
         if block.is_game_master_block() && !self.can_use_game_master_blocks() {

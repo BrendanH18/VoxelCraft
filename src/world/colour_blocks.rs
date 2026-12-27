@@ -137,25 +137,6 @@ pub const fn slab_local(id: u16) -> Option<(u16, u16)> {
     }
 }
 
-const COLOURS: [&str; 16] = [
-    "white",
-    "orange",
-    "magenta",
-    "light blue",
-    "yellow",
-    "lime",
-    "pink",
-    "gray",
-    "light gray",
-    "cyan",
-    "purple",
-    "blue",
-    "brown",
-    "green",
-    "red",
-    "black",
-];
-
 const WOOL_STAIRS: [&str; 16] = [
     "white wool stairs",
     "orange wool stairs",
@@ -304,11 +285,6 @@ const WALL_BANNERS: [&str; 16] = [
     "red wall banner",
     "black wall banner",
 ];
-
-/// The colour words of a dye, as in block names.
-pub const fn colour_name(c: DyeColor) -> &'static str {
-    COLOURS[c as usize]
-}
 
 /// Texture of a wool or concrete family's full block.
 const fn family_tex(i: usize) -> u16 {

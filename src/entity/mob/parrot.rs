@@ -365,7 +365,7 @@ impl Mob {
             return;
         }
         let x = self.max_head_x_rot();
-        self.goal_look_at(at + DVec3::Y * 0.5, 10.0, x);
+        self.set_look_at(at + DVec3::Y * 0.5, 10.0, x);
         self.goals.parrot.recalc -= 1;
         if self.goals.parrot.recalc > 0 {
             return;

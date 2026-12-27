@@ -54,7 +54,7 @@ fn a_mob_goes_where_it_is_told_and_stays() {
         run(&mut e, &world, &c, 20);
         assert!(flat(e.mobs[0].pos, goal) <= 2.0, "{:?}", e.mobs[0].pos);
     }
-    assert!(e.take_ended_intents().is_empty());
+    assert!(e.mob_intent(ids[0]).is_some());
 }
 
 /// It finds its way round a wall, which only navigation does.
@@ -141,8 +141,6 @@ fn it_attacks_a_mob_until_it_is_dead() {
     }
     // Ten health at four a blow, each its own hit.
     assert_eq!(health, [10.0, 6.0, 2.0, -2.0]);
-    assert_eq!(e.take_ended_intents(), [(ids[0], Ended::Gone)]);
-    assert!(e.take_ended_intents().is_empty(), "told once");
     assert_eq!(e.mob_intent(ids[0]), None);
 }
 
@@ -160,7 +158,7 @@ fn it_attacks_a_player() {
     assert!((3..=9).contains(&n), "{n} blows, one a second once it is there");
     c.players[0].targetable = false;
     assert_eq!(hits(&run(&mut e, &world, &c, 60)), 0);
-    assert_eq!(e.take_ended_intents(), [(ids[0], Ended::Gone)]);
+    assert_eq!(e.mob_intent(ids[0]), None);
 }
 
 #[test]
@@ -183,20 +181,19 @@ fn an_intent_ends_when_it_cannot_go_on() {
     e.set_mob_intent(ids[1], Intent::LookAt(Spot::Entity(Who::Mob(ids[2])))).unwrap();
     e.set_mob_intent(ids[2], Intent::Stop).unwrap();
     run(&mut e, &world, &c, 100);
-    assert!(e.take_ended_intents().is_empty());
+    assert!(ids.iter().all(|&id| e.mob_intent(id).is_some()));
     e.mobs[2].health = 0.0;
     e.mobs[2].dying = Some(0.0);
     run(&mut e, &world, &c, 200);
-    let mut ended = e.take_ended_intents();
-    ended.sort_by_key(|(id, _)| ids.iter().position(|i| i == id));
-    assert_eq!(ended, [(ids[0], Ended::Unreachable), (ids[1], Ended::Gone), (ids[2], Ended::Died)]);
+    // No way there, nobody to look at, and dead.
+    assert!(ids.iter().all(|&id| e.mob_intent(id).is_none()));
     // The cow is out of its cell? No: it is its own again, and still inside.
     assert!(flat(e.mobs[0].pos, AT) < 1.0 && !e.mobs[0].steered());
     // Nobody has that name.
     let nobody = Uuid::parse("00000000-0000-0001-0000-000000000001").unwrap();
     e.set_mob_intent(ids[0], Intent::LookAt(Spot::Entity(Who::Mob(nobody)))).unwrap();
     run(&mut e, &world, &c, 1);
-    assert_eq!(e.take_ended_intents(), [(ids[0], Ended::Gone)]);
+    assert_eq!(e.mob_intent(ids[0]), None);
 }
 
 /// A sleeping, sitting or ridden mob goes on as it was, and follows its
@@ -243,11 +240,11 @@ fn a_lead_pulls_harder() {
     }
     assert!(e.mobs[0].leash.is_some(), "the lead held");
     assert!(furthest < 7.0, "{furthest}");
-    assert!(e.take_ended_intents().is_empty(), "straining isn't out of reach");
+    assert!(e.mob_intent(ids[0]).is_some(), "straining isn't out of reach");
     e.drop_leash(0, false);
     run(&mut e, &world, &c, 500);
     assert!(e.mobs[0].pos.x > 20.0, "{:?}", e.mobs[0].pos);
-    assert!(e.take_ended_intents().is_empty());
+    assert!(e.mob_intent(ids[0]).is_some());
 }
 
 /// What can't be asked is refused, and nothing hostile gets through.
@@ -360,25 +357,6 @@ fn every_kind_survives_every_intent() {
         }
     }
     assert_eq!(steerable, 2 * (MobKind::ALL.len() - 7));
-}
-
-/// A thousand mobs with intents and one look-up each tick, not a thousand.
-/// The bound is only there to catch a search per mob.
-#[test]
-fn ends_are_bounded() {
-    let world = Grid::flat(0);
-    let (mut e, _, c) = scene(&[]);
-    for i in 0..600 {
-        e.spawn(MobKind::Pig, DVec3::new(f64::from(i % 30) * 2.0, 0.0, f64::from(i / 30) * 2.0));
-    }
-    name_all(&mut e);
-    let ids: Vec<Uuid> = e.mobs.iter().map(|m| m.uuid).collect();
-    let gone = Uuid::parse("00000000-0000-0001-0000-000000000001").unwrap();
-    for &id in &ids {
-        e.set_mob_intent(id, Intent::LookAt(Spot::Entity(Who::Mob(gone)))).unwrap();
-    }
-    run(&mut e, &world, &c, 1);
-    assert_eq!(e.take_ended_intents().len(), MAX_ENDED);
 }
 
 mod review;

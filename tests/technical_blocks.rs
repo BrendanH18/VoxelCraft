@@ -285,7 +285,7 @@ fn structure_and_jigsaw_require_a_creative_operator() {
         s.place_held(0, &mut w, &[]).unwrap();
         assert_eq!(w.get_block(P), Some(expected));
         s.operator = false;
-        assert!(!s.may_break_block(expected, None));
+        assert!(!s.may_break_block_at(&w, P, None));
         assert!(s.tick_mining(0, &mut w, &mut e, &GameRules::default()).is_err());
         s.operator = true;
         assert!(matches!(

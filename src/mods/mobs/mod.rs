@@ -115,11 +115,6 @@ pub fn all() -> Vec<&'static Definition> {
     if any() { read(<[_]>::to_vec) } else { Vec::new() }
 }
 
-/// The place `def` has in [`all`].
-pub fn index_of(def: &'static Definition) -> Option<usize> {
-    read(|all| all.iter().position(|d| std::ptr::eq(*d, def)))
-}
-
 /// What a mob carries of the custom mob it is: the id, which is what is
 /// saved, and the definition when its mod is installed.
 ///

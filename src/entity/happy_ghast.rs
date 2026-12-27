@@ -467,7 +467,7 @@ impl Mob {
         let eye = p.eye();
         // v1.0 gap Track 2d: `setLookAt(player, yMax + 20, xMax)`.
         let (y, x) = (self.max_head_y_rot() + 20.0, self.max_head_x_rot());
-        self.goal_look_at(eye, y, x);
+        self.set_look_at(eye, y, x);
         self.move_ctl.look = Some(eye);
         if self.pos.distance_squared(p.pos) < TEMPT_STOP * TEMPT_STOP {
             // `stopNavigation`: `MoveControl.setWait`.

@@ -389,6 +389,4 @@ fn nautiluses_spawn_in_javas_ocean_lists_and_depths() {
     assert!(!spawn_ok(water, water, water, SEA_LEVEL - 4, SEA_LEVEL));
     assert!(!spawn_ok(water, water, water, SEA_LEVEL - 26, SEA_LEVEL));
     assert!(!spawn_ok(water, Block::SAND, water, SEA_LEVEL - 10, SEA_LEVEL));
-    assert!(MobKind::Nautilus.spawns_in(Dimension::Overworld));
-    assert!(!MobKind::ZombieNautilus.spawns_in(Dimension::Overworld));
 }

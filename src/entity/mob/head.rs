@@ -164,6 +164,8 @@ enum Idle {
 
 #[derive(Clone, Copy, Debug)]
 struct Entry {
+    /// The selector's own tables order the goals; the tests compare the two.
+    #[cfg_attr(not(test), expect(dead_code))]
     priority: u8,
     goal: Idle,
 }
@@ -502,12 +504,6 @@ pub(crate) struct Head {
     /// `BodyRotationControl.headStableTime` and `lastStableYHeadRot`.
     stable: i32,
     last_stable: f32,
-    /// A behaviour other than the idle look goals asked the look control
-    /// this tick (it holds `LOOK`).
-    pub(crate) requested: bool,
-    /// The priority of the goal outside the table that moved the mob this
-    /// tick, when the game knows it (the witch's raider goals; Track 2d).
-    pub(crate) move_priority: Option<u8>,
     /// Sensed by the entity pass: a living mob rides this one (its first
     /// passenger steers: `Mob.getControllingPassenger`).
     pub(crate) carrying_mob: bool,
@@ -601,33 +597,14 @@ impl Mob {
         self.body_yaw = super::wrap((r + 90.0).to_radians());
     }
 
-    fn request(&mut self, at: DVec3, y_max: f32, x_max: f32) {
+    /// `LookControl.setLookAt(x, y, z, yMaxRotSpeed, xMaxRotAngle)`.
+    pub(crate) fn set_look_at(&mut self, at: DVec3, y_max: f32, x_max: f32) {
         self.look_ready();
         let l = &mut self.look;
         l.wanted = at;
         l.y_max = y_max;
         l.x_max = x_max;
         l.cooldown = LOOK_COOLDOWN;
-    }
-
-    /// `LookControl.setLookAt(x, y, z, yMaxRotSpeed, xMaxRotAngle)` from a
-    /// behaviour that holds the `LOOK` flag this tick.
-    pub(crate) fn set_look_at(&mut self, at: DVec3, y_max: f32, x_max: f32) {
-        self.request(at, y_max, x_max);
-        self.head.requested = true;
-    }
-
-    /// `LookControl.setLookAt` from a table goal (`BreedGoal`, `TemptGoal`,
-    /// `FollowOwnerGoal`): its `LOOK` flag is held at its own priority, which
-    /// the selector reads from the running goal (Track 2d).
-    pub(crate) fn goal_look_at(&mut self, at: DVec3, y_max: f32, x_max: f32) {
-        self.request(at, y_max, x_max);
-    }
-
-    /// A goal holds `LOOK` this tick without asking the look control (the
-    /// Wither's `WitherDoNothingGoal`).
-    pub(crate) fn hold_look(&mut self) {
-        self.head.requested = true;
     }
 
     /// `LookControl.setLookAt(x, y, z)`: the mob's own speeds.
@@ -640,71 +617,6 @@ impl Mob {
     /// set to a brain mob's target, which `LookAtTargetSink` follows.
     pub(crate) fn set_look_target(&mut self, at: Tracked) {
         self.head.target = Some(at);
-    }
-
-    /// The priority of the table goal holding `MOVE` (a running table goal,
-    /// panic or a stroll) and whether it holds `LOOK` too, if the game
-    /// knows it (`GoalSelector`'s locked flags).
-    pub(super) fn table_holder(&self) -> Option<(u8, bool)> {
-        use super::goals::Goal as G;
-        let t = super::goals::table(self.kind);
-        if let Some(i) = self.goals.running {
-            let e = t[i as usize];
-            return Some((e.priority, matches!(e.goal, G::Breed | G::Tempt | G::FollowOwner { .. })));
-        }
-        let find = |g: fn(&super::goals::Goal) -> bool| t.iter().find(|e| g(&e.goal)).map(|e| (e.priority, false));
-        match self.ai {
-            Ai::Panic => find(|g| matches!(g, G::Panic)),
-            Ai::Wander if self.path_move => find(|g| matches!(g, G::Stroll)),
-            _ => None,
-        }
-    }
-
-    /// Whether a goal or behaviour other than the idle looks holds `MOVE`
-    /// against an idle goal of `priority`: v1.0 gap Track 2d, Java's
-    /// `GoalSelector` lets a goal take a flag only from goals of a strictly
-    /// worse priority, so a table goal, stroll or raider goal the game
-    /// knows the priority of holds it only at that priority or better.
-    /// Anything else moving the mob (chasing, its own movement code, a
-    /// path) holds it outright.
-    fn move_held(&self, wish: bool, priority: u8) -> bool {
-        if matches!(self.ai, Ai::Chase) {
-            return true;
-        }
-        if let Some(p) = self.head.move_priority {
-            return p <= priority;
-        }
-        match self.table_holder() {
-            Some((p, _)) => p <= priority,
-            None => {
-                wish || matches!(self.ai, Ai::Panic) || (self.ai == Ai::Wander && self.path_move) || !self.nav.is_done()
-            }
-        }
-    }
-
-    /// Whether one holds `LOOK` against an idle goal of `priority`: an
-    /// attack goal, a table goal that looks (`BreedGoal`, `TemptGoal`,
-    /// `FollowOwnerGoal`) at that priority or better, or a behaviour that
-    /// asked the look control this tick.
-    fn look_held(&self, priority: u8) -> bool {
-        self.head.requested
-            || self.ai == Ai::Chase
-            || self.table_holder().is_some_and(|(p, look)| look && p <= priority)
-    }
-
-    /// v1.0 gap Track 2d: the running idle look goal's priority and whether
-    /// it holds `MOVE` (`RandomLookAroundGoal`, `InteractGoal`), so the
-    /// table goals and strolls it outranks wait for it.
-    pub(crate) fn idle_look_holds(&self) -> Option<(u8, bool)> {
-        let (i, _) = self.head.running?;
-        let entry = goal_table(self.kind).get(i as usize)?;
-        Some((entry.priority, matches!(entry.goal, Idle::Random | Idle::LookAt { interact: true, .. })))
-    }
-
-    /// Whether a goal of `priority` needing `MOVE` (and `LOOK` if `look`)
-    /// may start beside the running idle look goal.
-    pub(crate) fn idle_look_allows(&self, priority: u8, look: bool) -> bool {
-        self.idle_look_holds().is_none_or(|(p, moves)| !(moves || look) || priority < p)
     }
 
     fn tracked_pos(&self, at: Tracked, ctx: &Ctx) -> Option<DVec3> {
@@ -823,12 +735,10 @@ impl Mob {
         }
     }
 
-    /// This tick's idle look goals or brain look behaviours, after the
-    /// mob's other behaviours ran (`wish`: one of them moves it).
-    pub(super) fn head_goals<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng, wish: bool) {
+    /// This tick's brain look behaviours, after the mob's other behaviours
+    /// ran.
+    pub(super) fn head_goals<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) {
         if own_head(self.kind) || !self.alive() {
-            self.head.requested = false;
-            self.head.move_priority = None;
             return;
         }
         self.look_ready();
@@ -839,58 +749,9 @@ impl Mob {
             self.brain_looks(world, ctx, rng);
         } else if crate::entity::mounts::camel_like(self.kind) {
             self.camel_random_look(rng);
-        } else if !super::registered::registered(self.kind)
-            && !super::chase::zombie::registered(self.kind)
-            && !super::hostile::registered(self.kind)
-        {
-            // R10: kinds with a full table run their looks in its selector
-            // (R12b: the zombies' too).
-            self.look_goals(world, ctx, rng, wish);
         }
-        self.head.requested = false;
-        self.head.move_priority = None;
+        // R10: kinds with a goal table run their looks in its selector.
         self.head.ticks = self.head.ticks.wrapping_add(1);
-    }
-
-    /// The goal selector's part for the idle look goals.
-    fn look_goals<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng, wish: bool) {
-        let table = goal_table(self.kind);
-        if table.is_empty() {
-            return;
-        }
-        self.panda_preset_look(world, ctx);
-        let full = self.head.ticks.wrapping_add(self.uid).is_multiple_of(2) || self.head.ticks <= 1;
-        // `updateControlFlags`: a mob passenger steering this mob disables
-        // MOVE and LOOK.
-        let disabled = self.head.carrying_mob;
-        // A better goal taking a flag stops the running one at once.
-        if let Some((i, r)) = self.head.running {
-            let flags_move = matches!(table[i as usize].goal, Idle::Random | Idle::LookAt { interact: true, .. });
-            let p = table[i as usize].priority;
-            if self.look_held(p)
-                || flags_move && self.move_held(wish, p)
-                || disabled
-                || full && !self.look_goal_can_continue(ctx, i, r)
-            {
-                self.head.running = None;
-            }
-        }
-        if full && !disabled {
-            for (i, entry) in table.iter().enumerate() {
-                if self.head.running.is_some_and(|(r, _)| table[r as usize].priority <= entry.priority) {
-                    continue;
-                }
-                let needs_move = matches!(entry.goal, Idle::Random | Idle::LookAt { interact: true, .. });
-                if self.look_held(entry.priority) || needs_move && self.move_held(wish, entry.priority) {
-                    continue;
-                }
-                if let Some(r) = self.can_use_look(world, ctx, rng, entry.goal) {
-                    self.head.running = Some((i as u8, r));
-                    self.interrupt_for_look(world, entry.priority, needs_move);
-                }
-            }
-        }
-        self.look_goal_tick(ctx, full);
     }
 
     /// R10: `LookAtPlayerGoal`/`InteractGoal`/`LookAtTradingPlayerGoal`/
@@ -932,14 +793,14 @@ impl Mob {
                 if let Some(p) = self.tracked_pos(at, ctx) {
                     let y = if horizontal { self.look_eye().y } else { p.y };
                     let (ys, xs) = (self.head_rot_speed(), self.max_head_x_rot());
-                    self.request(DVec3::new(p.x, y, p.z), ys, xs);
+                    self.set_look_at(DVec3::new(p.x, y, p.z), ys, xs);
                     self.head.running = Some((i, Running::LookAt { at, left: left - 1 }));
                 }
             }
             Running::Random { rel, left } => {
                 let eye = self.look_eye();
                 let (ys, xs) = (self.head_rot_speed(), self.max_head_x_rot());
-                self.request(DVec3::new(self.pos.x + rel.0, eye.y, self.pos.z + rel.1), ys, xs);
+                self.set_look_at(DVec3::new(self.pos.x + rel.0, eye.y, self.pos.z + rel.1), ys, xs);
                 self.head.running = Some((i, Running::Random { rel, left: left - 1 }));
             }
             _ => {}
@@ -1079,28 +940,6 @@ impl Mob {
         }
     }
 
-    /// `GoalSelector.tick`: an idle look goal that started stops the worse
-    /// goals holding its flags (`LOOK`, and `MOVE` if it needs it).
-    fn interrupt_for_look<W: MobWorld + ?Sized>(&mut self, world: &W, priority: u8, needs_move: bool) {
-        if let Some((p, look)) = self.table_holder()
-            && p > priority
-            && (look || needs_move)
-        {
-            if self.goals.running.is_some() {
-                self.stop_goal(world);
-            } else if self.ai == Ai::Wander && self.path_move {
-                self.ai = Ai::Idle;
-                self.ai_timer = 0.0;
-                self.path_move = false;
-            }
-            self.stop_navigation();
-        }
-        if needs_move && self.head.move_priority.is_some_and(|p| p > priority) {
-            // A raider goal (the witch's): it can't start again while the look runs.
-            self.stop_navigation();
-        }
-    }
-
     /// `FoxLookAtPlayerGoal`: not while faceplanted or interested (Track
     /// 2e); a sleeping fox's look control rests.
     pub(crate) fn fox_busy(&self) -> bool {
@@ -1215,7 +1054,7 @@ impl Mob {
             && !still
         {
             let (ys, xs) = (self.head_rot_speed(), self.max_head_x_rot());
-            self.request(p, ys, xs);
+            self.set_look_at(p, ys, xs);
         }
     }
 
@@ -1615,7 +1454,7 @@ impl Mob {
             } else {
                 self.head.sink = Some(left - 1);
                 let (ys, xs) = (self.head_rot_speed(), self.max_head_x_rot());
-                self.request(p, ys, xs);
+                self.set_look_at(p, ys, xs);
             }
         }
     }

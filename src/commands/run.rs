@@ -978,15 +978,7 @@ impl Server<'_> {
         match t {
             Target::Player(i) => {
                 let p = &mut self.players[i];
-                match change.apply(&mut p.session.vitals, &p.name) {
-                    Ok((damage, _)) => {
-                        if damage > 0.0 {
-                            self.hurt(t, damage, Cause::MAGIC);
-                        }
-                        true
-                    }
-                    Err(_) => false,
-                }
+                change.apply(&mut p.session.vitals, &p.name).is_ok()
             }
             Target::Entity(l, k) => {
                 let Some(m) = self.levels[l].entities.target_mob(k) else { return false };

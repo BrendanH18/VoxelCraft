@@ -92,7 +92,7 @@ fn wool_and_concrete_stairs_and_slabs_have_every_java_state() {
         let family = ss::COLOUR_FIRST + f;
         let fam = ss::FAMILIES[family];
         assert_eq!((fam.base, fam.stairs, fam.slab), (family_base(f), family_stairs(f), family_slab(f)));
-        let colour = colour_name(DyeColor::ALL[f % 16]);
+        let colour = DyeColor::ALL[f % 16].adjective();
         let material = if f < 16 { "wool" } else { "concrete" };
         assert_eq!(fam.stairs.name(), format!("{colour} {material} stairs"));
         assert_eq!(fam.slab.name(), format!("{colour} {material} slab"));

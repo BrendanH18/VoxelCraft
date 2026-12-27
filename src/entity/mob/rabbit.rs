@@ -568,7 +568,7 @@ impl Mob {
             self.walk_to(w, target, 1, speed, false);
         }
         let x = self.max_head_x_rot();
-        self.goal_look_at(block.as_dvec3() + DVec3::new(0.5, 1.0, 0.5), 10.0, x);
+        self.set_look_at(block.as_dvec3() + DVec3::new(0.5, 1.0, 0.5), 10.0, x);
         if !reached {
             return;
         }

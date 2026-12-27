@@ -89,9 +89,6 @@ pub(super) struct EntityStorage {
     meetings: FxHashMap<IVec3, u32>,
     /// R13b: the tickets stored villagers hold in other dimensions.
     away: FxHashMap<Away, u32>,
-    /// The same claims by 16-block cell, one entry per claim, so a raid's
-    /// bell can find stored claims near it without walking them all.
-    claim_cells: FxHashMap<IVec3, Vec<IVec3>>,
     len: usize,
     /// v1.0 Track 3b: the claims of villagers stored in region records
     /// (Java keeps them in its POI records while the villager is unloaded),
@@ -104,13 +101,12 @@ pub(super) struct EntityStorage {
     superseded: Option<(FxHashSet<u32>, FxHashSet<u32>)>,
 }
 
-/// Bed and job claims with counts, by position and by 16-block cell.
+/// Bed and job claims with counts, by position.
 #[derive(Default)]
 struct Claims {
     beds: FxHashMap<IVec3, u32>,
     jobs: FxHashMap<IVec3, u32>,
-    cells: FxHashMap<IVec3, Vec<IVec3>>,
-    /// R13b: meeting bell tickets (not in `cells`).
+    /// R13b: meeting bell tickets.
     meetings: FxHashMap<IVec3, u32>,
     /// R13b: tickets in other dimensions.
     away: FxHashMap<Away, u32>,
@@ -156,48 +152,13 @@ fn release_count(map: &mut FxHashMap<IVec3, u32>, p: Option<IVec3>) {
 
 impl Claims {
     fn add(&mut self, home: Option<IVec3>, job: Option<IVec3>) {
-        for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
-            if let Some(p) = p {
-                *map.entry(p).or_default() += 1;
-                self.cells.entry(p.div_euclid(IVec3::splat(16))).or_default().push(p);
-            }
-        }
+        add_count(&mut self.beds, home);
+        add_count(&mut self.jobs, job);
     }
 
     fn release(&mut self, home: Option<IVec3>, job: Option<IVec3>) {
-        for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
-            let Some(p) = p else { continue };
-            let Some(n) = map.get_mut(&p) else { continue };
-            *n -= 1;
-            if *n == 0 {
-                map.remove(&p);
-            }
-            let cell = p.div_euclid(IVec3::splat(16));
-            if let Some(claims) = self.cells.get_mut(&cell) {
-                if let Some(i) = claims.iter().position(|&c| c == p) {
-                    claims.swap_remove(i);
-                }
-                if claims.is_empty() {
-                    self.cells.remove(&cell);
-                }
-            }
-        }
-    }
-
-    #[cfg(test)]
-    fn near(&self, p: IVec3, radius: f64) -> bool {
-        let r = radius.ceil() as i32;
-        let (lo, hi) =
-            ((p - IVec3::splat(r)).div_euclid(IVec3::splat(16)), (p + IVec3::splat(r)).div_euclid(IVec3::splat(16)));
-        (lo.x..=hi.x).any(|x| {
-            (lo.y..=hi.y).any(|y| {
-                (lo.z..=hi.z).any(|z| {
-                    self.cells.get(&IVec3::new(x, y, z)).is_some_and(|claims| {
-                        claims.iter().any(|c| c.as_dvec3().distance_squared(p.as_dvec3()) <= radius * radius)
-                    })
-                })
-            })
-        })
+        release_count(&mut self.beds, home);
+        release_count(&mut self.jobs, job);
     }
 }
 
@@ -250,29 +211,6 @@ impl EntityStorage {
         self.disk_creakings.contains(&id) || self.mobs().any(|m| m.uid == id)
     }
 
-    /// Whether a stored villager has claimed a bed or job site within
-    /// `radius` blocks of `p`.
-    /// (R13b: the raid's bells read the stored meeting tickets instead;
-    /// kept for the storage tests.)
-    #[cfg(test)]
-    pub(super) fn claimed_near(&self, p: IVec3, radius: f64) -> bool {
-        if self.disk.near(p, radius) {
-            return true;
-        }
-        let r = radius.ceil() as i32;
-        let (lo, hi) =
-            ((p - IVec3::splat(r)).div_euclid(IVec3::splat(16)), (p + IVec3::splat(r)).div_euclid(IVec3::splat(16)));
-        (lo.x..=hi.x).any(|x| {
-            (lo.y..=hi.y).any(|y| {
-                (lo.z..=hi.z).any(|z| {
-                    self.claim_cells.get(&IVec3::new(x, y, z)).is_some_and(|claims| {
-                        claims.iter().any(|c| c.as_dvec3().distance_squared(p.as_dvec3()) <= radius * radius)
-                    })
-                })
-            })
-        })
-    }
-
     fn entry(&mut self, chunk: IVec3) -> &mut ChunkEntities {
         self.len += 1;
         self.chunks.entry(chunk).or_default()
@@ -295,12 +233,8 @@ impl EntityStorage {
         add_count(&mut self.meetings, villager_meeting(m));
         count_away(&mut self.away, m, true);
         if let Some((home, job)) = villager_claims(m) {
-            for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
-                if let Some(p) = p {
-                    *map.entry(p).or_default() += 1;
-                    self.claim_cells.entry(p.div_euclid(IVec3::splat(16))).or_default().push(p);
-                }
-            }
+            add_count(&mut self.beds, home);
+            add_count(&mut self.jobs, job);
         }
     }
 
@@ -308,25 +242,8 @@ impl EntityStorage {
         release_count(&mut self.meetings, villager_meeting(m));
         count_away(&mut self.away, m, false);
         let Some((home, job)) = villager_claims(m) else { return };
-        for (map, p) in [(&mut self.beds, home), (&mut self.jobs, job)] {
-            if let Some(p) = p
-                && let Some(n) = map.get_mut(&p)
-            {
-                *n -= 1;
-                if *n == 0 {
-                    map.remove(&p);
-                }
-                let cell = p.div_euclid(IVec3::splat(16));
-                if let Some(claims) = self.claim_cells.get_mut(&cell) {
-                    if let Some(i) = claims.iter().position(|&c| c == p) {
-                        claims.swap_remove(i);
-                    }
-                    if claims.is_empty() {
-                        self.claim_cells.remove(&cell);
-                    }
-                }
-            }
-        }
+        release_count(&mut self.beds, home);
+        release_count(&mut self.jobs, job);
     }
 }
 
@@ -591,22 +508,6 @@ impl Entities {
                 .into_iter()
                 .filter(|(k, v)| RECORD_KEYS.contains(&k.as_str()) && empty.get(k) != Some(v))
                 .collect();
-            scratch.mobs.clear();
-            scratch.items.clear();
-            scratch.orbs.clear();
-            scratch.minecarts.clear();
-            scratch.clouds.clear();
-            scratch.decor.clear();
-            scratch.displays.clear();
-            scratch.tridents.clear();
-            scratch.arrows.clear();
-            scratch.potions.clear();
-            scratch.thrown.clear();
-            scratch.eyes.clear();
-            scratch.pearls.clear();
-            scratch.fangs.clear();
-            scratch.fireballs.clear();
-            scratch.tnt.clear();
             if !batch.is_empty() {
                 out.push((c, batch));
             }
@@ -889,7 +790,6 @@ impl EntityStorage {
             ("stored.items", self.chunks.values().map(|c| c.items.len()).sum()),
             ("stored.bed_claims", self.beds.len()),
             ("stored.job_claims", self.jobs.len()),
-            ("stored.claim_cells", self.claim_cells.values().map(Vec::len).sum()),
             ("stored.disk_bed_claims", self.disk.beds.len()),
             ("stored.disk_job_claims", self.disk.jobs.len()),
             ("stored.disk_creakings", self.disk_creakings.len()),
@@ -1067,9 +967,6 @@ mod tests {
         assert_eq!(normalized(&e), saved, "a save while unloaded keeps every entity");
         assert!(e.storage.claims_bed(IVec3::new(67, GROUND + 1, 28)));
         assert!(e.storage.claims_job(IVec3::new(65, GROUND + 1, 24)));
-        // A raid's bell finds the stored claims within 48 blocks, and only those.
-        assert!(e.storage.claimed_near(IVec3::new(20, GROUND + 1, 28), 48.0));
-        assert!(!e.storage.claimed_near(IVec3::new(10, GROUND + 1, 28), 48.0));
         let c = ctx(at(10.5, 0.5));
         for _ in 0..40 {
             e.update(0.05, &w, &c);
@@ -1086,7 +983,6 @@ mod tests {
         let after: Vec<String> = e.mobs.iter().filter(|m| m.pos.x >= 64.0).map(state).collect();
         assert_eq!(after, before);
         assert!(e.storage.beds.is_empty() && e.storage.jobs.is_empty(), "restored villagers own their claims again");
-        assert!(e.storage.claim_cells.is_empty());
         assert_eq!(
             e.items.len() + e.orbs.len() + e.minecarts.len() + e.arrows.len() + e.tnt.len() + after.len(),
             count
@@ -1228,7 +1124,6 @@ mod tests {
         // The stored villager's claims outlast it in memory.
         assert!(e.storage.claims_bed(IVec3::new(67, GROUND + 1, 28)));
         assert!(e.storage.claims_job(IVec3::new(65, GROUND + 1, 24)));
-        assert!(e.storage.claimed_near(IVec3::new(20, GROUND + 1, 28), 48.0));
         assert!(!e.stored_index_to_string().is_empty());
         w.flush_regions().unwrap();
 

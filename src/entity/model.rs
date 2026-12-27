@@ -621,37 +621,6 @@ impl Pattern {
 /// The entity shader's material number for a patterned box.
 pub const PATTERN_MATERIAL: u8 = 6;
 
-/// v0.18 Track 6: the pattern a mob's plain surface boxes take when its
-/// model doesn't choose one box by box (the boxes with surface noise, so
-/// eyes, mouths and other flat details stay crisp). The mobs whose models
-/// set patterns themselves get none here.
-pub fn default_pattern(kind: MobKind) -> Option<Pattern> {
-    use MobKind::*;
-    use Pattern::*;
-    Some(match kind {
-        Pig | Cow | Sheep | Chicken | Zombie | Giant | Husk | Drowned | Frostbite | Skeleton | Stray | Bogged
-        | WitherSkeleton | Creeper | Spider | CaveSpider | Enderman | Wolf | Villager | ZombieVillager => return None,
-        // Woven clothes and robes.
-        Witch | Pillager | Vindicator | Evoker | Illusioner | WanderingTrader => Cloth,
-        // Fur and hair.
-        Horse | Donkey | Mule | Camel | Cat | Ocelot | Fox | Rabbit | Panda | PolarBear | Bee | Bat | Sniffer
-        | Mooshroom | Creaking => Fur,
-        Llama | TraderLlama | Goat | SnowGolem => Wool,
-        Hoglin => Bristle,
-        // Smooth skin.
-        Piglin | PiglinBrute | Strider | Squid | GlowSquid | Dolphin | Axolotl | Frog | Tadpole | Slime | Ghast
-        | HappyGhast | Phantom | Ravager | Allay => Hide,
-        // Rot and bone.
-        ZombifiedPiglin | Zoglin | ZombieHorse | CamelHusk | ZombieNautilus => Rot,
-        SkeletonHorse | Parched | IronGolem | Wither => Bone,
-        // Scales and plates.
-        Cod | Salmon | TropicalFish | Pufferfish | Parrot | Silverfish => Feather,
-        Turtle | Guardian | ElderGuardian | Armadillo | Shulker | Blaze | SulfurCube | Nautilus => Mottle,
-        // Glints and sculk.
-        MagmaCube | Endermite | Vex | Breeze | Warden | CopperGolem => Speckle,
-    })
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct Cuboid {
     min: [f32; 3],
@@ -1303,7 +1272,7 @@ pub fn build<'a>(
         // v1.1 Track 3: an invisible glowing mob's hidden body still
         // outlines (into the outline geometry alone).
         let outlined = visibility == PoseVisibility::Camera && m.glowing() && m.alive();
-        let (first_box, first_skinned) = (out.boxes.len(), out.skinned.len());
+        let first_skinned = out.skinned.len();
         for (pi, p) in posed.iter().enumerate() {
             let rot = body * p.rot;
             let xf = |v: Vec3| origin + body * (p.pivot + p.rot * (p.stretch * v)) * scale / 16.0;
@@ -1333,17 +1302,9 @@ pub fn build<'a>(
                 }
                 let mut cuboid = *c;
                 animals::colour(m, &mut cuboid);
-                if cuboid.pattern == 0
-                    && !cuboid.translucent
-                    && cuboid.noise >= 12
-                    && let Some(p) = default_pattern(m.kind)
-                {
-                    cuboid = cuboid.with(p);
-                }
                 if matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader | MobKind::ZombieVillager) {
                     villager_outfit::colour(m, &mut cuboid);
                 }
-                new_mobs::colour(m, &mut cuboid);
                 // Keep face and foot colours on dyed animals. Only wool
                 // and the shorn undercoat take the dye.
                 if c.tex.is_some() && !p.skin.is_none() && p.skin.0[0] >= skins::CAMEL {
@@ -1432,9 +1393,6 @@ pub fn build<'a>(
             _ => 0,
         };
         if sheen != 0 {
-            for b in &mut out.boxes[first_box..] {
-                b.shade[7] = sheen;
-            }
             for b in &mut out.skinned[first_skinned..] {
                 b.shade[7] = sheen;
             }

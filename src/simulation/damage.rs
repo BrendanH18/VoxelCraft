@@ -497,18 +497,8 @@ impl DamageType {
 }
 
 /// v1.0 gap Track 8f: how a cause's text stands for the player behind it
-/// (`%2$s`) until the game puts in their name ([`with_player_name`]).
+/// (`%2$s`) until the game puts in their name.
 pub const PLAYER: &str = "a player";
-
-/// v1.0 gap Track 8f: `text` (a death message ending in [`PLAYER`]) with
-/// the player's profile name in its place, as Java names them by their
-/// display name ("was slain by Alex"). Other texts come back unchanged.
-pub fn with_player_name(text: &str, name: &str) -> String {
-    match text.strip_suffix(PLAYER) {
-        Some(head) if !name.is_empty() => format!("{head}{name}"),
-        _ => text.to_string(),
-    }
-}
 
 /// What hurt a player: the Java damage type and the death message
 /// VoxelCraft shows for it ("Player <text>"). The text is what a dead
@@ -840,17 +830,6 @@ impl Cause {
         ("was killed by dragon's breath", Cause::DRAGON_BREATH),
     ];
 
-    /// v1.0 gap Track 8f: the player this cause names in its message
-    /// (`DamageSource.getEntity` as `%2$s`): the one in `by`, when its text
-    /// stands for them with [`PLAYER`].
-    pub fn named_player(self) -> Option<crate::entity::PlayerId> {
-        let by = match self.by {
-            Some(crate::entity::trident::Owner::Player(id)) => Some(id),
-            _ => None,
-        };
-        self.names.or(by).filter(|_| self.text.ends_with(PLAYER))
-    }
-
     /// The named cause a saved death message stands for: one of
     /// [`Cause::KNOWN`] with exactly this text, or the cause a
     /// [`Cause::RETIRED`] text now has.
@@ -952,27 +931,5 @@ mod tests {
             assert!(!reused || *old == Cause::GHAST_FIREBALL_HIT.text, "{old} is still a cause's text");
         }
         assert_eq!(Cause::saved("was killed trying to hurt a player"), Some(Cause::THORNS));
-    }
-
-    /// v1.0 gap Track 8f: a cause names the player in `by` only when its
-    /// text stands for a player, and the name goes where "a player" was.
-    #[test]
-    fn player_causes_name_the_player_behind_them() {
-        use crate::entity::{PlayerId, trident::Owner};
-        let by = Some(Owner::Player(PlayerId(3)));
-        assert_eq!(Cause::PLAYER_ATTACK.by(by).named_player(), Some(PlayerId(3)));
-        assert_eq!(Cause::THORNS.by(by).named_player(), Some(PlayerId(3)));
-        assert_eq!(Cause::PLAYER_ATTACK.named_player(), None);
-        assert_eq!(Cause::PLAYER_EXPLOSION.naming(PlayerId(5)).named_player(), Some(PlayerId(5)));
-        // A player's ghast fireball keeps the ghast's wording.
-        assert_eq!(Cause::GHAST_FIREBALL.by(by).named_player(), None);
-        assert_eq!(Cause::SKELETON_ARROW.by(Some(Owner::Mob(4))).named_player(), None);
-        assert_eq!(with_player_name("was slain by a player", "Alex"), "was slain by Alex");
-        assert_eq!(
-            with_player_name("was killed while trying to hurt a player", "Steve"),
-            "was killed while trying to hurt Steve"
-        );
-        assert_eq!(with_player_name("was slain by a zombie", "Alex"), "was slain by a zombie");
-        assert_eq!(with_player_name("was slain by a player", ""), "was slain by a player");
     }
 }
