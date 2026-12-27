@@ -90,7 +90,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - A blaze's fireball flies straight through mobs. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - A still happy ghast snaps to a half turn, not a quarter turn.
 - A led boat can't be tied to a happy ghast (or any other mob).
-- Burning in sunlight deals 2 damage a second instead of Java's 1.
+- Burning in sunlight deals 2 damage a second instead of Java's 1. [Addressed](2026-12-27-v1.15-audit.md#movement-and-health)
 - Wandering traders never flee vexes, pillagers, illusioners or zoglins. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - A pig or strider can't be steered with the stick in the off hand. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
 - Nautiluses' 0.3 knockback resistance is declared and tested but never applied. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
@@ -98,9 +98,9 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Golems of one kind standing within 0.1 block of each other are reduced to one on load. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - The entity `movement` predicate multiplies a blocks-per-second velocity by 20 again. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Attached icicles' frost shell draws the wrong texture: layer bit 12 is dropped for plane code 29.
-- Lava hurts a player anywhere in the block, not only below the lava's surface.
+- Lava hurts a player anywhere in the block, not only below the lava's surface. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
 - The player's attack_knockback attribute has no effect on mobs hit in melee. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
-- Reach to a mob is limited by the block's centre instead of where the look ray meets the block.
+- Reach to a mob is limited by the block's centre instead of where the look ray meets the block. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
 - Impaling does no extra damage to nautiluses and zombie nautiluses. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - Hoppers and droppers ignore decorated pots. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
 - Blocks whose VoxelCraft name differs from the Java id get stone's map colour.
@@ -122,9 +122,9 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Clicking a filled beacon payment slot with the same item takes the payment out. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
 - Entity hover names some types wrongly. [Addressed](2026-12-27-v1.15-audit.md#item-text-and-entity-tooltips)
 - The host's vehicle can't use a Nether portal in the End.
-- Enchanting table rune text is not Java's word list or length.
+- Enchanting table rune text is not Java's word list or length. [Partial](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - Shearing a hive with off-hand shears plays the bottle sound.
-- Off-hand slot shows no cooldown for pearls, wind charges, chorus fruit or goat horns.
+- Off-hand slot shows no cooldown for pearls, wind charges, chorus fruit or goat horns. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - Two tests share one server folder and can delete each other's world. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - Weapon sounds get a random pitch although their doc says Java plays them at pitch 1. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - Replaying queued inputs runs the guest's horn and bundle prediction timers extra times.
@@ -134,7 +134,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - The elder guardian's curse image and sound are shown only to the desktop player.
 - Player hurt sound ignores the damage type's effects: lava, fire blocks, magma, campfires and fireballs play the ordinary hurt cry.
 - Placing a book on a lectern is silent when a guest or second seat does it.
-- Controller cursor does not start on the hotbar in a double chest.
+- Controller cursor does not start on the hotbar in a double chest. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - A player's own death message is sent to them under hideForOtherTeams.
 - A console line that isn't valid UTF-8 stops the dedicated server. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - Custom dimensions are missing from the "Saving chunks for level" log lines. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
@@ -142,8 +142,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Cinematic camera eases when Java wouldn't if the remaining turn is exactly zero.
 - Split-screen views draw the block outline where the host view hides it.
 - The host never hears the lava burn sound.
-- Select Data Packs doesn't notice an edited pack.mcmeta in a folder pack.
-- Date splashes on the title screen use the UTC day, not the player's day.
+- Select Data Packs doesn't notice an edited pack.mcmeta in a folder pack. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
+- Date splashes on the title screen use the UTC day, not the player's day. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - Restoring a damaged world skips the newer-version and custom-dimension backup prompts. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - Wither blasts do not mark players as blown by an explosion. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - Shift-clicking a stonecutter, loom or cartography input returns it to the wrong end of the inventory. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
@@ -177,13 +177,13 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Punching a moving TNT minecart primes it on the first hit, with a fixed 20-tick fuse. [Addressed](2026-12-27-v1.15-audit.md#minecarts-and-primed-tnt)
 - Explosion damage to boats and carts is neither added up nor shown. [Addressed](2026-12-27-v1.15-audit.md#minecarts-and-primed-tnt)
 - Skeletons without a bow hit for 3 instead of Java's default 2. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
-- Health Boost expiring over a weaker hidden Health Boost leaves a mob above its maximum health.
-- A riding zombie's melee reach ignores its mount's box.
+- Health Boost expiring over a weaker hidden Health Boost leaves a mob above its maximum health. [Addressed](2026-12-27-v1.15-audit.md#movement-and-health)
+- A riding zombie's melee reach ignores its mount's box. [Addressed](2026-12-27-v1.15-audit.md#movement-and-health)
 - Dolphins never follow a player riding a nautilus. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
 - Fed baby dolphins' growth particles spread over twice the intended height. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
-- Frogs take full fall damage on beds and shelf mushrooms.
-- /attribute step_height is ignored for walking ravagers and copper golems.
-- /attribute safe_fall_distance and fall_damage_multiplier have no effect on frogs and wolves.
+- Frogs take full fall damage on beds and shelf mushrooms. [Addressed](2026-12-27-v1.15-audit.md#movement-and-health)
+- /attribute step_height is ignored for walking ravagers and copper golems. [Addressed](2026-12-27-v1.15-audit.md#movement-and-health)
+- /attribute safe_fall_distance and fall_damage_multiplier have no effect on frogs and wolves. [Addressed](2026-12-27-v1.15-audit.md#movement-and-health)
 - Mobs other than raiders and the 2b kinds retaliate against ghasts. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - Killer bunnies and llamas ignore scoreboard teams when they pick and keep targets. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - is_sand leaves out suspicious sand, against its own doc and the block tag. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
@@ -198,15 +198,15 @@ tracks the other 141. Each link gives the outcome and its limits.
 - A stacked passenger is left behind when its mount rides a cart or boat through a portal.
 - A leashed boat keeps its lead through a portal.
 - The critical arrow bonus can never reach Java's maximum. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
-- The raid centre ignores occupied bells and may count claims from another dimension.
-- A villager egg's villager/variant is ignored when the egg makes a baby.
+- The raid centre ignores occupied bells and may count claims from another dimension. [Addressed](2026-12-27-v1.15-audit.md#villager-claims-and-raids)
+- A villager egg's villager/variant is ignored when the egg makes a baby. [Addressed](2026-12-27-v1.15-audit.md#villager-claims-and-raids)
 - Player-thrown snowballs, eggs, ice balls and wind charges use uniform spread instead of Java's triangular shoot noise. [Addressed](2026-12-27-v1.15-audit.md#fishing-and-thrown-items)
 - Snowballs, eggs and ice balls apply drag before gravity, the reverse of Java's ThrowableProjectile.tick. [Addressed](2026-12-27-v1.15-audit.md#fishing-and-thrown-items)
 - Vault eject sound ignores the ejection progress. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - A burning trident is recorded as not on fire in the loot context. [Addressed](2026-12-27-v1.15-audit.md#fishing-and-thrown-items)
-- Hiding villagers can pick a different first bed than Java where a chunk section holds more than 12 beds.
-- A newborn villager can take a bed still held by a villager in another dimension.
-- When a warden digs away, the mob moved into its place skips an update.
+- Hiding villagers can pick a different first bed than Java where a chunk section holds more than 12 beds. [Addressed](2026-12-27-v1.15-audit.md#villager-claims-and-raids)
+- A newborn villager can take a bed still held by a villager in another dimension. [Addressed](2026-12-27-v1.15-audit.md#villager-claims-and-raids)
+- When a warden digs away, the mob moved into its place skips an update. [Addressed](2026-12-27-v1.15-audit.md#movement-and-health)
 - The mace's Wind Burst uses knockback resistance instead of explosion knockback resistance on mobs. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - The burp after eating and the respawn-anchor deplete sound are never played.
 - A plain custom name starting with U+0001 makes the saved inventory unreadable. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
@@ -225,7 +225,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Lists of mixed tag types are written as corrupt binary NBT. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Bubble column ambience plays about twice as often as in Java. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - A bee's falling nectar is drawn as a tiny hanging drop, unlike falling_nectar.
-- Falling fluid beside frosted ice is treated as against a solid face.
+- Falling fluid beside frosted ice is treated as against a solid face. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
 - The fifth pip of the level V ominous bottle is drawn outside the bottle.
 - Copper bulb windows are flat because the glass shading thresholds are never crossed.
 - A resource pack with a selector, score, nbt or object description isn't listed. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
@@ -237,8 +237,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Spear hits on the ender dragon bypass the player.attack mod event.
 - A UUID part too long for 64 bits silently becomes zeros. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Hopper minecarts fill matching stacks before earlier empty slots. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
-- The struck face is taken from the full cell cube instead of the bell's shape.
-- Bells rung by redstone, mobs or wind always swing as if they faced north.
+- The struck face is taken from the full cell cube instead of the bell's shape. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
+- Bells rung by redstone, mobs or wind always swing as if they faced north. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
 - Brown mushrooms and brewing stands give off no light (Java: 1).
 - Generated bubble columns are missing when the magma or soul sand is in the top layer of a 32-block chunk.
 - Replacing a command block with another kind keeps the old block's command and settings. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
