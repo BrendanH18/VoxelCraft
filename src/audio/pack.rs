@@ -59,6 +59,12 @@ pub fn own(event: &str) -> Option<Sound> {
                 out.entry(event).or_insert(sound);
             }
         }
+        // LivingEntity and Player use different event names for small and
+        // big falls. Give both our synthesized landings, letting a pack
+        // replace each event independently.
+        out.entry("entity.generic.big_fall".into()).or_insert(Sound::Land);
+        out.entry("entity.generic.small_fall".into())
+            .or_insert(Sound::Event(voxelcraft::event_cues::Cue::PlayerSmallFall));
         out
     });
     let java = event.strip_prefix("minecraft:")?;

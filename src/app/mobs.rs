@@ -1644,11 +1644,12 @@ impl Game {
                             continue;
                         }
                         // v1.0 second gap round R3: attack, shield and equip sounds.
-                        MobSound::Named(event) => {
+                        MobSound::Named(event) | MobSound::NamedNeutral(event) => {
                             // Everyone near enough hears it by name, as
                             // `/playsound` plays it.
-                            let players = SOUND_SOURCES.iter().position(|s| *s == "player").unwrap_or(0);
-                            let sound = NamedSound::new(event, players);
+                            let channel = if matches!(sound, MobSound::NamedNeutral(_)) { "neutral" } else { "player" };
+                            let source = SOUND_SOURCES.iter().position(|s| *s == channel).unwrap_or(0);
+                            let sound = NamedSound::new(event, source);
                             let _ = self.play_named_sound(None, Some((self.dimension, pos)), &sound);
                             continue;
                         }

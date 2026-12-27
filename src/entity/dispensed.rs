@@ -8,10 +8,11 @@
 //!
 //! Java finds its targets with `getEntitiesOfClass(..., new AABB(front))`
 //! and takes the first in its section lists. Here mobs come first (through
-//! the mob index, so a dispense never walks every mob), then armour stands,
-//! then players; within each, the first whose box overlaps the cell.
+//! the mob index, so a dispense never walks every mob), then armour stands
+//! and mannequins, then players; within each, the first eligible target.
 use glam::{DVec3, IVec3};
 
+use super::decor::{Decor, Kind};
 use super::equipment::Slot;
 use super::{Entities, MobKind};
 use crate::inventory::Stack;
@@ -37,14 +38,37 @@ fn overlaps((min, max): (DVec3, DVec3), cell: IVec3) -> bool {
     min.cmplt(hi).all() && max.cmpgt(lo).all()
 }
 
-fn armor_index(slot: Slot) -> Option<usize> {
-    Some(match slot {
-        Slot::Head => 0,
-        Slot::Chest => 1,
-        Slot::Legs => 2,
-        Slot::Feet => 3,
-        _ => return None,
-    })
+impl Decor {
+    /// Java 26.4.1 `ArmorStand.canUseSlot` checks only the base filter
+    /// bits. The higher groups (take and put) apply in `swapItem` only.
+    fn dispenser_slot(&mut self, gear: dispensing::Equippable) -> Option<&mut Option<Stack>> {
+        let id = match self.kind {
+            Kind::Stand if !self.settings().marker => "armor_stand",
+            Kind::Mannequin => "mannequin",
+            _ => return None,
+        };
+        if self.health <= 0. || !gear.allowed.admits_type(id) {
+            return None;
+        }
+        let slot = gear.slot;
+        if let Some(piece) = slot.piece() {
+            let index = piece as usize;
+            if self.settings().disabled_slots & (1 << (4 - index)) != 0 {
+                return None;
+            }
+            return Some(&mut self.armor[index]);
+        }
+        let bit = match slot {
+            Slot::MainHand => 0,
+            Slot::OffHand => 5,
+            _ => return None,
+        };
+        if self.kind == Kind::Stand && (!self.settings().show_arms || self.settings().disabled_slots & (1 << bit) != 0)
+        {
+            return None;
+        }
+        Some(&mut self.settings_mut().hands[slot.index()])
+    }
 }
 
 impl Entities {
@@ -108,14 +132,14 @@ impl Entities {
             m.persistent = true;
             return true;
         }
-        // `ArmorStand.canUseSlot`: no body or saddle slot. VoxelCraft's
-        // stands hold the four armour pieces only.
-        if let Some(index) = armor_index(e.slot).filter(|_| e.allowed.admits_type("armor_stand")) {
-            for d in &mut self.decor {
-                if !d.is_hanging() && !d.settings().marker && overlaps(d.aabb(), cell) && d.armor[index].is_none() {
-                    d.armor[index] = Some(one);
-                    return true;
-                }
+        for d in &mut self.decor {
+            if !d.is_hanging()
+                && overlaps(d.aabb(), cell)
+                && let Some(slot) = d.dispenser_slot(e)
+                && slot.is_none()
+            {
+                *slot = Some(one);
+                return true;
             }
         }
         if !e.allowed.admits_type("player") {
@@ -129,8 +153,8 @@ impl Entities {
             if !p.can_equip || !overlaps((min, max), cell) {
                 continue;
             }
-            let slot = match (armor_index(e.slot), e.slot) {
-                (Some(i), _) => &mut p.armor[i],
+            let slot = match (e.slot.piece(), e.slot) {
+                (Some(piece), _) => &mut p.armor[piece as usize],
                 (None, Slot::OffHand) => &mut *p.offhand,
                 _ => continue,
             };

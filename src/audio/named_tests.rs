@@ -464,6 +464,21 @@ fn a_packs_event_plays_its_entries_by_weight_with_their_volume_and_pitch() {
 }
 
 #[test]
+fn mannequin_falls_reach_the_neutral_channel_without_a_pack() {
+    let mut audio = Audio::silent();
+    let ear = Ear::new(&mut audio, None);
+    for (event, sound) in [
+        ("entity.generic.big_fall", Sound::Land),
+        ("entity.generic.small_fall", Sound::Event(voxelcraft::event_cues::Cue::PlayerSmallFall)),
+    ] {
+        audio.play_named(SoundSource::Neutral, event, Some(AT), 1., 1.);
+        let heard = ear.heard();
+        assert_eq!(heard.len(), 1);
+        assert_eq!((heard[0].source, heard[0].sound), (SoundSource::Neutral, Some(sound)));
+    }
+}
+
+#[test]
 fn the_games_own_sounds_follow_the_commands_volume_and_pitch() {
     let mut a = Audio::silent();
     let ear = Ear::new(&mut a, None);

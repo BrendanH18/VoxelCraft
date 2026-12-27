@@ -814,7 +814,7 @@ impl Entities {
         if breaks_blocks {
             self.blast_carts(world, center, power, None);
         }
-        self.blast_decor(center, power);
+        self.blast_decor(world, center, power, breaks_blocks);
         if let Some(fight) = &mut self.fight {
             fight.explode(world, center, power);
         }

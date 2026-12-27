@@ -68,7 +68,7 @@ pub(crate) enum Stabbed {
     Dragon(crate::entity::dragon::Hit),
 }
 
-/// v1.0 gap Track 2c: a non-living entity a mob's stab hurt.
+/// Other targets hit during a mob's stab pass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Other {
     Cart(u32),
@@ -344,12 +344,18 @@ impl Entities {
                     }
                 }
                 for (k, d) in self.decor.iter().enumerate() {
+                    // PiercingWeapon.canHitEntity runs before the spear
+                    // remembers a contact, even one that would do no damage.
+                    if d.settings().marker || d.map_data.has(crate::entity::flags::Flag::Invulnerable) {
+                        continue;
+                    }
                     let (min, max) = d.aabb();
                     let key = Stabbed::Decor((d.pos * 16.0).floor().as_ivec3().to_array());
                     if !crosses(min, max) || !fresh(&mut charge, key) {
                         continue;
                     }
-                    let Some(contact) = kinetic.contact(used, along, 0.0, base, false) else { continue };
+                    let speed = body.dot(d.vel) * TICK_RATE;
+                    let Some(contact) = kinetic.contact(used, along, speed, base, false) else { continue };
                     affected |= contact.damage || contact.knockback;
                     if contact.damage {
                         others.push((Other::Decor(k), contact.amount + sharpness));
@@ -413,14 +419,14 @@ impl Entities {
         }
     }
 
-    /// v1.0 gap Track 2c: `hurtServer` on the non-living entities mob
+    /// v1.0 gap Track 2c: `hurtServer` on the other entities mob
     /// `attacker`'s stab damaged: a vehicle (`VehicleEntity.hurtServer`, ten
     /// times the damage, breaking past 40), a decoration
     /// (`Entities::mob_hurt_decor`) and an End crystal (any blow but the
     /// dragon's sets it off).
     fn stab_others(&mut self, attacker: u32, hits: Vec<(Other, f32)>) {
         let source = crate::world::vibration::EventSource::mob(attacker);
-        let mut decor: Vec<usize> = Vec::new();
+        let mut decor = Vec::new();
         for (hit, damage) in hits {
             match hit {
                 Other::Cart(id) => {
@@ -429,7 +435,7 @@ impl Entities {
                     }
                     self.shoot_cart(id, damage, false, false, false, DVec3::ZERO);
                 }
-                Other::Decor(k) => decor.push(k),
+                Other::Decor(k) => decor.push((k, damage)),
                 Other::Crystal(id) => {
                     self.crystals.hit(id, crate::entity::crystal::Blow::Other);
                 }
@@ -439,10 +445,10 @@ impl Entities {
             }
         }
         // Highest index first, so a removal never moves one still to come.
-        decor.sort_unstable_by(|a, b| b.cmp(a));
-        decor.dedup();
-        for k in decor {
-            self.mob_hurt_decor(k, source);
+        decor.sort_unstable_by_key(|&(k, _)| std::cmp::Reverse(k));
+        decor.dedup_by_key(|hit| hit.0);
+        for (k, damage) in decor {
+            self.mob_hurt_decor(k, damage, source);
         }
     }
 }

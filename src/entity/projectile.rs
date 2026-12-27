@@ -123,11 +123,11 @@ pub enum Struck {
     Decor(usize),
 }
 
-/// A non-living entity's box for arrows this tick. `mob_proof`: it takes no
+/// A vehicle or decoration's box for arrows this tick. `mob_proof`: it takes no
 /// harm from a mob's arrow (paintings, item frames and armor stands with
 /// mobGriefing off), which bounces back off it.
-#[derive(Clone, Copy, Debug)]
-pub struct ArrowTarget {
+#[derive(Clone, Debug)]
+pub(super) struct ArrowTarget {
     pub struck: Struck,
     /// Stays the same from tick to tick, for piercing arrows.
     pub key: u64,
@@ -136,6 +136,28 @@ pub struct ArrowTarget {
     pub min: DVec3,
     pub max: DVec3,
     pub mob_proof: bool,
+    pub mannequin: Option<MannequinHits>,
+}
+
+/// Decoration damage is committed after the projectile pass. Remember
+/// each accepted hit here so later arrows in the same tick can bounce.
+#[derive(Clone, Debug)]
+pub(super) struct MannequinHits {
+    pub invulnerable: bool,
+    pub last_hurt: std::cell::Cell<Option<f32>>,
+}
+
+impl MannequinHits {
+    fn accepts(&self, amount: f32, cause: crate::simulation::damage::Cause) -> bool {
+        use crate::simulation::damage::DamageTag;
+        if self.invulnerable && !cause.creative_player && !cause.is(DamageTag::BypassesInvulnerability)
+            || self.last_hurt.get().is_some_and(|last| amount <= last) && !cause.is(DamageTag::BypassesCooldown)
+        {
+            return false;
+        }
+        self.last_hurt.set(Some(amount));
+        true
+    }
 }
 
 impl Arrow {
@@ -558,13 +580,20 @@ impl Arrow {
                         } else {
                             self.hit_damage(self.vel.length(), rng)
                         };
+                        let owner = if self.from_player { self.owner } else { None };
+                        if let Some(hits) = &o.mannequin
+                            && !hits.accepts(damage, arrow_cause(owner, ctx))
+                        {
+                            self.pos = from;
+                            return self.bounce(rng, events);
+                        }
                         events.push(EntityEvent::EntityShot {
                             struck: o.struck,
                             pos: from + step * t,
                             damage,
                             burning: self.burning(),
                             arrow: true,
-                            owner: if self.from_player { self.owner } else { None },
+                            owner,
                             motion: self.vel,
                         });
                         // v1.1 Track 3: `onHitEntity`'s `playSound(soundEvent, ..)`.
@@ -1142,6 +1171,7 @@ pub(super) fn reverse_turn(rng: &mut Rng) -> f32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Touched {
     pub fire: bool,
+    pub soul_fire: bool,
     pub lava: bool,
     pub water: bool,
 }
@@ -1252,6 +1282,7 @@ pub(super) fn touched_blocks<W: BlockSource + ?Sized>(
                 for x in lo.x..=hi.x {
                     let Some(b) = world.block(glam::IVec3::new(x, y, z)) else { continue };
                     out.fire |= b.is_fire();
+                    out.soul_fire |= b == crate::world::nether_biome_blocks::SOUL_FIRE;
                     out.lava |= b.is_lava();
                     out.water |= b.holds_water();
                 }
@@ -1925,6 +1956,7 @@ mod tests {
             min: DVec3::new(4.0, 49.0, 0.0),
             max: DVec3::new(4.1, 51.0, 1.0),
             mob_proof: true,
+            mannequin: None,
         };
         let cause = crate::simulation::damage::Cause::SKELETON_ARROW;
         let (mut rng, mut events) = (Rng::new(3), Vec::new());
@@ -1934,7 +1966,7 @@ mod tests {
             before = a.velocity();
             assert!(a.update(
                 &mut ProjectileTick::at(&world, &sky_ctx(), &mut mobs, &Default::default(), &mut rng, &mut events),
-                &[painting],
+                std::slice::from_ref(&painting),
                 None
             ));
             if a.velocity().x < 0.0 {

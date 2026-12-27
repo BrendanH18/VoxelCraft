@@ -238,6 +238,26 @@ fn mob_spears_stab_mobs_in_the_way_but_not_their_mount() {
     assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::MobStab(_))), "{events:?}");
 }
 
+#[test]
+fn a_mob_stab_passes_its_damage_to_a_mannequin_even_without_griefing() {
+    use crate::entity::decor::{Decor, Kind};
+    let world = Grid::flat(0);
+    let c = ctx(Vec::new(), Dimension::Overworld);
+    for griefing in [true, false] {
+        let mut e = Entities::new(4);
+        e.villager_griefing = griefing;
+        let mut d = Decor::new(Kind::Mannequin, glam::IVec3::new(2, 0, 0), glam::IVec3::Y);
+        d.map_data.flags.set(crate::entity::flags::Flag::Invulnerable, true);
+        charging_zombie(&mut e, d.pos + DVec3::Y * 1.6);
+        e.decor.push(d);
+        e.mob_spear_stabs(&world, &c, &mut Vec::new());
+        assert_eq!(e.decor[0].health, 20.);
+        e.decor[0].map_data.flags.set(crate::entity::flags::Flag::Invulnerable, false);
+        e.mob_spear_stabs(&world, &c, &mut Vec::new());
+        assert_eq!(e.decor[0].health, 14., "base 3 plus the charge's 3");
+    }
+}
+
 /// A contact whose relative speed is too low to hurt but whose attacker is
 /// fast enough to knock back and dismount: no damage, the 0.4 push along
 /// the mob's facing, and the target off its vehicle (a player gets

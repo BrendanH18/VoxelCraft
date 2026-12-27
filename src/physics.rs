@@ -182,7 +182,8 @@ impl Shape {
     }
 }
 
-const EPS: f64 = 1e-5;
+/// Separation left between a moving box and the face it collided with.
+pub(crate) const EPS: f64 = 1e-5;
 
 /// Which axes were blocked by a [`move_box`] call.
 #[derive(Clone, Copy, Default, Debug)]

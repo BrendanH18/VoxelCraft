@@ -250,7 +250,7 @@ fn silent_frames_still_turn_and_invisible_stands_refuse_ordinary_damage() {
     assert_eq!(e.decor[0].pos, AT);
     assert!(e.decor_ray(eye, dir, 4.).is_some());
     assert!(e.hurt_decor(eye, dir, 4., true).is_none());
-    e.blast_decor(AT, 4.);
+    e.explode(&Grid::flat(0), AT, 4.);
     assert_eq!(e.decor.len(), 1);
 }
 

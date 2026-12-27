@@ -362,6 +362,8 @@ pub enum MobSound {
     /// player's sound category; silent where neither the game nor a pack
     /// has it.
     Named(&'static str),
+    /// A named event from a neutral entity, including a mannequin's fall.
+    NamedNeutral(&'static str),
     /// v1.0 second gap round R3: a mob's equip sound (`onEquipItem`), in
     /// its category: hostile for monsters, neutral for animals.
     MobEquip(crate::combat_cues::Cue, bool),
@@ -2723,7 +2725,7 @@ impl Entities {
         // this blast breaks or kills are spared.
         self.blast_drops(world, center, power, breaks_blocks);
         self.blast_carts(world, center, power, by);
-        self.blast_decor(center, power);
+        self.blast_decor(world, center, power, breaks_blocks);
         if let Some(fight) = &mut self.fight {
             fight.explode(world, center, power);
         }

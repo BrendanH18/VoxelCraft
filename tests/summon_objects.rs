@@ -896,6 +896,39 @@ fn never_despawn_and_never_pick_up_are_distinct_item_settings() {
 }
 
 #[test]
+fn dispensers_skip_a_locked_stand_and_the_equipped_shield_survives_reload() {
+    use voxelcraft::world::redstone_blocks as r;
+    let mut g = Game::new();
+    g.ok("summon armor_stand ~ ~ ~ {ShowArms:1b,DisabledSlots:32}");
+    g.ok("summon armor_stand ~ ~ ~ {ShowArms:1b,DisabledSlots:2097152}");
+    let dispenser = FEET.floor().as_ivec3() - IVec3::X;
+    g.world.set_block(dispenser, r::dispenser(2, false)); // east
+    let shield = Stack::new(Item::SHIELD, 1);
+    // The first pulse equips the second stand. Once its off hand is
+    // occupied, the next shield must come out as a dropped item.
+    for dropped in [0, 1] {
+        g.world.chest_mut(dispenser).unwrap().slots[0] = Some(shield);
+        g.world.set_block(dispenser - IVec3::Z, r::REDSTONE_BLOCK);
+        for _ in 0..5 {
+            g.world.tick_redstone();
+            g.world.tick_automation_entities_with(&mut g.entities, &mut []);
+        }
+        assert_eq!(g.world.chest(dispenser).unwrap().slots[0], None);
+        assert_eq!(g.entities.items.len(), dropped);
+        g.world.set_block(dispenser - IVec3::Z, Block::AIR);
+        g.world.tick_redstone();
+    }
+    assert_eq!(g.entities.items[0].stack, shield);
+    g.reload();
+    let hand = |bits| {
+        let stand = g.entities.decor.iter().find(|d| d.settings().disabled_slots == bits).unwrap();
+        stand.settings().hands[1]
+    };
+    assert_eq!(hand(1 << 5), None);
+    assert_eq!(hand(1 << (5 + 16)), Some(shield));
+}
+
+#[test]
 fn mannequin_pose_and_equipment_affect_the_hit_box_and_survive_real_hits() {
     let mut g = Game::new();
     g.ok("summon mannequin ~ ~ ~ {pose:'crouching',main_hand:'left',immovable:1b,description:'A, B; C',Rotation:[45f,-10f],hidden_layers:['jacket','hat'],Health:3f,equipment:{offhand:{id:'minecraft:bread'}}}");
@@ -925,12 +958,17 @@ fn mannequin_pose_and_equipment_affect_the_hit_box_and_survive_real_hits() {
     for _ in 0..2 {
         let (_, hit) = g.entities.hurt_decor(high, DVec3::NEG_Z, 4., false).unwrap();
         assert_eq!(hit, Effect::HurtMannequin);
+        // Like any LivingEntity, a mannequin refuses an equal hit for ten ticks.
+        assert_eq!(g.entities.hurt_decor(high, DVec3::NEG_Z, 4., false).unwrap().1, Effect::Refused);
+        for _ in 0..10 {
+            g.tick();
+        }
     }
     g.check("mannequin", "Health", "1.0f");
     let (_, hit) = g.entities.hurt_decor(high, DVec3::NEG_Z, 4., false).unwrap();
     assert_eq!(hit, Effect::Broken(DecorKind::Mannequin));
     assert!(g.entities.decor.is_empty());
-    assert!(g.entities.items.iter().all(|i| i.stack.item != Item::ARMOR_STAND));
+    assert!(g.entities.items.is_empty(), "LivingEntity.dropEquipment is empty for a mannequin");
 }
 
 #[test]
