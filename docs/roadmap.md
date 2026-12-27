@@ -90,16 +90,21 @@ still name items (several of them owner decisions, listed with the
 round), and BLD-05c is no longer Partial. The owner accepted the 62
 known gaps for [1.0](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0).
 
-**1.15 includes all three parts of [Worlds made by players](#v115-proposal).**
+**1.15 was tagged on 2026-12-27 UTC.** The owner asked to keep the
+[release](delivery-records.md#115-release-preparation) as a private draft
+for review. The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.15)
+at `00372d2b5` includes all three parts of [Worlds made by players](#v115-proposal)
+and the eleven fixes from the [initial code audit](verification/2026-12-26-code-audit.md).
 [Try a workshop or a moonlit observatory](custom-dimensions.md)
 to explore a new level. The [combined checks](verification/2026-12-25-v1.15-integration.md#combined-results)
 cover input, travel, rendering and saves. [Checks during review](verification/2026-12-25-v1.15-integration.md#checks-during-pr-review)
 also cover silent goat jumps, the view through barriers and personal respawns.
-This build is unreleased. Owner play remains open.
+Owner play remains open.
 
-**A code audit on 2026-12-26** fixed eleven bugs and removed about 50,000
-lines of unused data and code. The [record](verification/2026-12-26-code-audit.md)
-flagged 182 more possible bugs. The [1.15 follow-up](verification/2026-12-26-v1.15-reliability.md)
+The December 26 audit removed about 50,000 lines of unused code and
+data. It also flagged 182 more possible bugs.
+
+**Changes beyond the 1.15 tag.** The [first follow-up](verification/2026-12-26-v1.15-reliability.md)
 addresses 41 of them in saved worlds, map data and play across levels.
 Those fixes keep nearby golems and trader llamas distinct on reload,
 preserve a dragon's flight and scheduled sculk updates, and prevent
@@ -133,7 +138,8 @@ All 182 [sampled outputs](verification/2026-12-27-v1.15-audit.md#output-digests)
 matched the updated expectations. The [targeted Linux runs](verification/2026-12-27-v1.15-audit.md#combined-checks)
 passed 6,751 client tests and 5,401 headless tests, with Clippy
 clean in both configurations. The [screenshots](verification/2026-12-27-v1.15-audit.md#screenshots)
-use software rendering. Full CI and owner play remain open.
+use software rendering. [Full CI](https://github.com/BrendanH18/VoxelCraft/actions/runs/52135377501)
+passed on `e3efcf9a7`. Owner play remains open.
 
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`
@@ -960,7 +966,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 and [1.12](delivery-records.md#published-updates) shipped on 2026-12-24 UTC |
 | v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fifteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | Implemented, unverified (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the [design](mods.md). All fifteen tracks merged and integrated, with two reviews ([record](verification/2026-12-22-v1.13-integration.md)); version 1.13.0, LAN protocol 23. Included in the [1.14 tag](delivery-records.md#114-release-preparation) |
 | v1.14 | Everyday Java, world types and textured mobs | Post-1.0 | What the [gap audit](verification/2026-12-22-gap-audit.md) found missing in ordinary play: torches on walls, leaves that stay, cactus, suffocation, the void, Java's bed rules, attribute tooltips, held-item poses, particles, screenshots and the F3 keys; World Type (Superflat, Large Biomes, Amplified, Single Biome, Debug Mode), Generate Structures and Bonus Chest; textures for the 45 mob kinds, the dragon and the boats that were still plain boxes, and for everything else that flies, rolls or stands, in twenty tracks. See the [v1.14 plan](#v114-plan-2026-12-22) | Implemented, unverified (2026-12-23): all twenty tracks merged and integrated ([record](verification/2026-12-23-v1.14-integration.md)); version 1.14.0, LAN protocol 24. Tagged [1.14](delivery-records.md#114-release-preparation) at `9ae5c4f8` on 2026-12-24 with v1.13. Publication and the owner's play remain separate |
-| v1.15 | Worlds made by players | Post-1.0 | [Custom dimensions](custom-dimensions.md) for packs and mods, [map-making tools](map-making.md), entities and independent levels for local controllers and CLI players. See the [plan](#v115-proposal). | Implemented, unverified. Version 1.15.0, LAN protocol 25. [Integration record](verification/2026-12-24-v1.15-integration.md) and [combined results](verification/2026-12-25-v1.15-integration.md#combined-results). DEF-03 and DEF-05 remain Partial. |
+| v1.15 | Worlds made by players | Post-1.0 | [Custom dimensions](custom-dimensions.md) for packs and mods, [map-making tools](map-making.md), entities and independent levels for local controllers and CLI players. See the [plan](#v115-proposal). | Implemented, unverified. Version 1.15.0, LAN protocol 25. [Integration record](verification/2026-12-24-v1.15-integration.md) and [combined results](verification/2026-12-25-v1.15-integration.md#combined-results). Tagged [1.15](delivery-records.md#115-release-preparation) at `00372d2b5` for private review. DEF-03 and DEF-05 remain Partial. |
 
 Notes:
 

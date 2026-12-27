@@ -23,6 +23,53 @@ requirement's current state.
 - [Release plan status of v0.8 to v0.13](#release-plan-status-of-v08-to-v013),
   as the roadmap's table recorded it before the cells were shortened.
 
+## 1.15 release preparation
+
+The owner asked to keep 1.15 as a private draft for review. The
+[1.15 tag](https://github.com/BrendanH18/VoxelCraft/tree/1.15) points to
+`00372d2b5` on `main` (2026-12-27 UTC). It includes
+[custom dimensions, map making and independent travel in split screen](verification/2026-12-25-v1.15-integration.md)
+and the [eleven fixes from the code audit](verification/2026-12-26-code-audit.md).
+The [release notes](https://github.com/BrendanH18/VoxelCraft/blob/1.15/packaging/RELEASE-NOTES.md)
+also cover the changes in 1.13 and 1.14 for players upgrading from 1.12.
+Back up the whole world, including its packs and dimension folders.
+Hosts, guests and dedicated servers need to update together for protocol 25.
+
+The clean checkout passed the version check for 1.15.0.
+[CI](https://github.com/BrendanH18/VoxelCraft/actions/runs/52041370969)
+and [CodeQL](https://github.com/BrendanH18/VoxelCraft/actions/runs/52041370974)
+passed on that commit. On Boat, 10 save compatibility tests and 40
+application and updater tests passed, including editing and reopening
+the [published 1.12 server save](../tests/fixtures/saves/1.12/manifest.json).
+
+In the first [live save check](../tools/save_fixtures/cycle-current.sh),
+`wait 40` timed out. The game rejected commands while the wait was still
+running, so the test player never filled the chest. The same script and
+build passed on rerun. The player filled the chest, the game saved 101
+placed blocks and reopened all 85 saved chunks, and the inventory checks
+passed.
+
+The [two-player upgrade check](../tools/save_fixtures/cycle-levels.sh)
+started with a world saved by the 1.14 tag. After upgrading and reopening
+in 1.15, both players returned to their own custom dimensions with their
+inventories intact. The Overworld build and Superflat settings survived.
+Both backups matched the saves they came from.
+
+The [package workflow](https://github.com/BrendanH18/VoxelCraft/actions/runs/52044680929)
+created the draft after both native test suites and package checks passed.
+[Windows](https://github.com/BrendanH18/VoxelCraft/actions/runs/52044680929/job/160921365250)
+preserved saves through installation, reinstallation, update, rollback and
+uninstall. [macOS](https://github.com/BrendanH18/VoxelCraft/actions/runs/52044680929/job/160921365594)
+verified the Apple Silicon disk image and app integrity signatures.
+Both platforms launched the game and its command-line client.
+
+The draft notes matched the tag. On Boat, all four downloaded files
+matched GitHub's sizes and SHA-256 digests. The [game's verifier](../src/update/verify.rs)
+accepted both packages against the signed checksums. OpenSSL independently
+verified the Ed25519 signature with the [trusted update key](../packaging/update-keys.txt).
+The updater rejected the draft and still offered [1.12](#published-updates).
+The 1.14 draft was left unchanged.
+
 ## 1.14 release preparation
 
 On 2026-12-24 the owner asked for a new release. The [1.14 tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14)

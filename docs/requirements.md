@@ -307,15 +307,20 @@ profiles in a different order. Commands and data packs still cover
 part of the reference. Recounting the 134 rows left the totals
 unchanged. Owner play remains open.
 
-**Updated 2026-12-26.** The [1.15 follow-up](verification/2026-12-26-v1.15-reliability.md)
-adds regression coverage for recovery, player data and custom levels.
-No requirement changed state.
+**Refreshed 2026-12-27 UTC** for the [1.15 tag](delivery-records.md#115-release-preparation)
+at `00372d2b5`. The [audit fixes](verification/2026-12-26-code-audit.md)
+and release checks add evidence to existing rows. Recounting all 134
+rows confirmed the totals below. DEF-03 (commands) and DEF-05 (packs)
+remain Partial. The owner requested a private draft and has not reported
+play on this build.
 
-**Updated 2026-12-27.** The [audit results](verification/2026-12-27-v1.15-audit.md)
+**Changes beyond the 1.15 tag.** The [December 26 follow-up](verification/2026-12-26-v1.15-reliability.md)
+adds regression coverage for recovery, player data and custom levels.
+The [December 27 audit results](verification/2026-12-27-v1.15-audit.md)
 add evidence for combat, player input, packs, multiplayer, world
 generation and saves. The enchanting table retains original words
-and lettering. Recounting the 134 requirements left their states
-unchanged. The audit counts individual findings separately.
+and lettering. The audit counts individual findings separately.
+All 134 requirements kept their previous states.
 
 | State | Rows |
 |---|---|
