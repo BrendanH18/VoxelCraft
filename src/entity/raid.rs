@@ -1101,6 +1101,7 @@ impl Entities {
             }
         });
         v.homes.sort_unstable_by_key(|p| p.to_array());
+        v.homes.dedup();
         self.raids.villages = v;
     }
 

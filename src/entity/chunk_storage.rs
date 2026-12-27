@@ -184,16 +184,6 @@ impl EntityStorage {
         self.jobs.contains_key(&p) || self.disk.jobs.contains_key(&p)
     }
 
-    /// Every bed stored villagers have claimed.
-    pub(super) fn claimed_beds(&self) -> impl Iterator<Item = IVec3> + '_ {
-        self.beds.keys().chain(self.disk.beds.keys()).copied()
-    }
-
-    /// Every job site stored villagers have claimed.
-    pub(super) fn claimed_jobs(&self) -> impl Iterator<Item = IVec3> + '_ {
-        self.jobs.keys().chain(self.disk.jobs.keys()).copied()
-    }
-
     /// R13b: the tickets stored villagers (in memory and in records) hold
     /// in other dimensions.
     pub(super) fn away_claims(&self) -> impl Iterator<Item = Away> + '_ {

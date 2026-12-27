@@ -5,7 +5,6 @@ use crate::world::{
     terrain::Dimension,
 };
 use glam::{DVec3, IVec3};
-use rustc_hash::FxHashSet;
 
 pub const DELAY_TICKS: u32 = 1200;
 pub const MIN_BEDS: usize = 5;
@@ -87,50 +86,27 @@ impl Entities {
         let p = player.pos.floor().as_ivec3() + IVec3::new(offset(), 0, offset());
         self.try_cat_spawn(w, p);
     }
-    fn occupied_pois<W: MobWorld + ?Sized>(&self, w: &W) -> (Vec<IVec3>, Vec<IVec3>) {
-        // Stored villagers' claims count too, wherever they are stored.
-        let claimed: FxHashSet<_> = self
-            .mobs
-            .iter()
-            .filter(|m| m.kind == MobKind::Villager && m.alive())
-            .filter_map(|m| m.villager.as_ref()?.home)
-            .chain(self.storage.claimed_beds())
-            .collect();
-        let jobs: FxHashSet<_> = self
-            .mobs
-            .iter()
-            .filter(|m| m.kind == MobKind::Villager && m.alive())
-            .filter_map(|m| m.villager.as_ref()?.job)
-            .chain(self.storage.claimed_jobs())
-            .collect();
-        let mut homes = Vec::new();
-        let mut centers = Vec::new();
-        w.village_pois(&mut |p, b| {
-            if b.is_bed_head() && claimed.contains(&p) {
-                homes.push(p);
-                centers.push(p);
-            }
-            if jobs.contains(&p) {
-                centers.push(p);
-            }
-        });
-        homes.sort_unstable_by_key(|p| p.to_array());
-        homes.dedup();
-        (homes, centers)
-    }
     pub(super) fn try_cat_spawn<W: MobWorld + ?Sized>(&mut self, w: &W, p: IVec3) -> bool {
         if ![-10, 10].into_iter().all(|x| [-10, 10].into_iter().all(|z| w.loaded(p + IVec3::new(x, 0, z))))
             || !placement(w, p)
         {
             return false;
         }
-        let (homes, centers) = self.occupied_pois(w);
-        let section = p.div_euclid(IVec3::splat(16));
-        let near_village = centers.iter().any(|h| (h.div_euclid(IVec3::splat(16)) - section).abs().max_element() <= 2);
+        // Use the same level's occupied POIs as raids. A villager's
+        // current location need not be the dimension of its home.
+        self.refresh_villages(w, true);
+        let villages = &self.raids.villages;
+        let near_village = villages.close_to_village(p, 2);
         // Village cats despawn like other creatures; a swamp hut's cat persists.
         let persistent = !near_village;
         if near_village {
-            if homes.iter().filter(|h| h.as_dvec3().distance_squared(p.as_dvec3()) <= 48.0 * 48.0).count() < MIN_BEDS
+            if villages
+                .homes
+                .iter()
+                .filter(|h| h.as_dvec3().distance_squared(p.as_dvec3()) <= 48.0 * 48.0 && self.bed_claimed(**h))
+                .take(MIN_BEDS)
+                .count()
+                < MIN_BEDS
                 || self.mobs.iter().filter(|m| m.kind == MobKind::Cat && in_box(m, p, 48.0)).count() >= VILLAGE_CAP
             {
                 return false;

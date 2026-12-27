@@ -79,6 +79,24 @@ fn cat_spawner_requires_five_occupied_beds_and_caps_at_five_even_with_thirty() {
     );
 }
 #[test]
+fn village_cats_count_the_dimension_of_the_bed_even_when_the_villager_travels() {
+    let mut e = Entities::new(71);
+    let mut w = world();
+    village(&mut e, &mut w, 5);
+    let p = IVec3::new(10, 1, 10);
+    let visitor = e.mobs.last_mut().unwrap().villager.as_mut().unwrap();
+    visitor.tag_memories(Dimension::Nether);
+    assert!(!e.try_cat_spawn(&w, p), "the fifth bed is in another dimension");
+
+    // A villager stored elsewhere still holds the local bed (4, 1, 0).
+    let mut nether = Entities::new(73);
+    nether.dimension = Dimension::Nether;
+    nether.load_stored_index("A0,0,4,1,0x1");
+    e.set_foreign_claims(nether.away_claims().into_iter().map(|(_, claim)| claim));
+    assert!(e.try_cat_spawn(&w, p));
+}
+
+#[test]
 fn cat_spawner_uses_player_height_checks_the_loaded_window_and_has_no_animal_light_gate() {
     let mut e = Entities::new(8);
     let mut w = world();
