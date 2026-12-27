@@ -389,6 +389,17 @@ impl Entities {
         self.loot_level = crate::datapack::active::has_loot_tables().then(|| LootLevel::new(world));
     }
 
+    /// Let `/fillbiome` mutate the level's map in place. Keeping the loot
+    /// snapshot through the first write would copy every block edit. Even
+    /// a filtered fill that changes nothing must leave a view for later
+    /// deaths and gifts in this tick.
+    pub(crate) fn edit_biomes(&mut self, world: &mut World, edit: impl FnOnce(&mut World) -> u32) -> u32 {
+        self.loot_level = None;
+        let changed = edit(world);
+        self.set_loot_level(world);
+        changed
+    }
+
     /// Rolls a pack's table for a death (`ENTITY`) with `death`'s
     /// parameters, from the world's sequences while the entities hold
     /// them (`getLootTableSeed` 0: the table's own sequence).
@@ -485,4 +496,20 @@ impl Entities {
             }
         }))
     }
+}
+
+#[test]
+fn biome_fill_releases_the_loot_snapshot_before_writing() {
+    let mut world = World::new_headless(Arc::new(Generator::new(1)), Default::default(), 1);
+    let at = glam::IVec3::new(1, 65, 1);
+    assert!(world.biome_edits.set_block(at, "plains"));
+    let mut entities = Entities::new(1);
+    // Stand in for an installed table without changing process-wide packs.
+    entities.loot_level = Some(LootLevel::new(&world));
+    assert!(world.biome_edits.blocks_shared());
+    let changed = entities.edit_biomes(&mut world, |world| {
+        assert!(!world.biome_edits.blocks_shared());
+        world.fill_biome(at, at, "desert", |_| true)
+    });
+    assert_eq!(changed, 1);
 }

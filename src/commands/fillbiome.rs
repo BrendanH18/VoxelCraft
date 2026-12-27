@@ -110,7 +110,8 @@ impl Server<'_> {
             return Err(format!("Too many blocks in the specified volume (maximum {limit}, but specified {volume})"));
         }
         self.spend(super::run::block_cost(volume))?;
-        let world = &mut *self.levels[level].world;
+        let level = &mut self.levels[level];
+        let world = &mut *level.world;
         // Every chunk the box touches must be loaded.
         for cz in (min.z >> 4)..=(max.z >> 4) {
             for cx in (min.x >> 4)..=(max.x >> 4) {
@@ -124,11 +125,11 @@ impl Server<'_> {
         let changed = if lo.y > hi.y {
             0
         } else {
-            match &cmd.filter {
+            level.entities.edit_biomes(world, |world| match &cmd.filter {
                 BiomeFilter::Any => world.fill_biome(lo, hi, cmd.biome, |_| true),
                 BiomeFilter::Biome(only) => world.fill_biome(lo, hi, cmd.biome, |b| b == *only),
                 BiomeFilter::Tag(tag) => world.fill_biome(lo, hi, cmd.biome, |b| tagged(tag, b)),
-            }
+            })
         };
         if changed == 0 {
             return Err("No biome entries were changed".into());

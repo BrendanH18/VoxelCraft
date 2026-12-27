@@ -46,6 +46,11 @@ pub fn intern(name: &str) -> Option<&'static str> {
 }
 
 impl BiomeEdits {
+    #[cfg(test)]
+    pub(crate) fn blocks_shared(&self) -> bool {
+        Arc::strong_count(&self.blocks) > 1
+    }
+
     /// The biome set for block `p`, or for its cell.
     pub fn get(&self, p: IVec3) -> Option<&'static str> {
         if self.cells.is_empty() && self.blocks.is_empty() {
