@@ -26,6 +26,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from extract_java_item_fixtures import SERVER_SHA1
@@ -56,6 +57,7 @@ class Server:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            errors="replace",
             bufsize=1,
         )
         self.lines = queue.Queue()
@@ -68,11 +70,15 @@ class Server:
         self.marker = 0
 
     def _read(self):
-        with self.process.stdout as stream:
-            for raw in stream:
-                match = LINE.match(raw.rstrip("\n"))
-                self.lines.put(match[1] if match else raw.rstrip("\n"))
-        self.lines.put(None)
+        try:
+            with self.process.stdout as stream:
+                for raw in stream:
+                    match = LINE.match(raw.rstrip("\n"))
+                    self.lines.put(match[1] if match else raw.rstrip("\n"))
+        except OSError as error:
+            self.lines.put(f"reading server output failed: {error}")
+        finally:
+            self.lines.put(None)
 
     def wait_for(self, done, timeout):
         seen = []
@@ -100,15 +106,23 @@ class Server:
 
     def _close(self):
         if self.process.poll() is None:
-            self.process.kill()
+            with suppress(ProcessLookupError):
+                self.process.kill()
             self.process.wait()
-        self.process.stdin.close()
+        # Closing a buffered pipe can retry a failed write. Preserve the
+        # diagnostics already collected from the server.
+        with suppress(OSError):
+            self.process.stdin.close()
 
     def stop(self):
         try:
             if self.process.poll() is None:
-                self.process.stdin.write("stop\n")
-                self.process.stdin.flush()
+                try:
+                    self.process.stdin.write("stop\n")
+                    self.process.stdin.flush()
+                except OSError:
+                    # The JVM may close the pipe before poll sees its exit.
+                    return
                 self.process.wait(timeout=120)
         finally:
             self._close()

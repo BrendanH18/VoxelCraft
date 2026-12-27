@@ -44,6 +44,22 @@ class ServerTrace(unittest.TestCase):
                     trace.Server(Path("server.jar"), Path(scratch))
         process.stdin.close.assert_called_once()
 
+    def test_shutdown_cannot_mask_a_server_error_during_a_trace(self):
+        process = Mock(stdout=io.StringIO("Done (1s)\ntrace-mark-1\nServer crashed during setup\n"))
+        process.poll.return_value = None
+
+        def write(line):
+            if line == "stop\n":
+                raise BrokenPipeError
+
+        process.stdin.write.side_effect = write
+        process.stdin.close.side_effect = BrokenPipeError
+        with patch.object(trace.subprocess, "Popen", return_value=process):
+            with self.assertRaisesRegex(RuntimeError, "Server crashed during setup"):
+                list(trace.trace(Path("server.jar"), {"setup": ["time query time"], "ticks": 0}))
+        process.stdin.close.assert_called_once()
+        process.wait.assert_called_once_with()
+
 
 if __name__ == "__main__":
     unittest.main()
