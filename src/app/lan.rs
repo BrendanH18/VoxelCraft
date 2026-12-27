@@ -58,12 +58,42 @@ use voxelcraft::lan::maps;
 struct LanUse {
     eating: bool,
     drawing: bool,
-    /// A raised shield, brush or off-hand item slowing movement.
-    other_slow: bool,
+    hold: Option<LanHold>,
     /// v1.0 gap track 6: a bundle being emptied by holding use.
     bundle: bool,
     /// v1.0 final Track F4: a blown goat horn held up.
     horn: bool,
+}
+
+/// An ongoing use without its own guest clock. A spyglass occupies a hand
+/// just as a shield does, even though only the shield slows movement.
+#[derive(Clone, Copy, Debug)]
+struct LanHold {
+    selected: usize,
+    hand: Hand,
+    animation: UseAnimation,
+}
+
+impl LanHold {
+    fn new(selected: usize, hand: Hand, animation: UseAnimation) -> Option<Self> {
+        use UseAnimation::*;
+        let tracked = match animation {
+            Block | Brush | Spyglass | Spear => true,
+            Bow | Crossbow | TootHorn => hand == Hand::Off,
+            _ => false,
+        };
+        tracked.then_some(Self { selected, hand, animation })
+    }
+
+    fn continues(self, selected: usize) -> bool {
+        // The host checks the stack in the used hand. Brushing also
+        // remembers the selected slot, even for an off-hand brush.
+        self.selected == selected || self.hand == Hand::Off && self.animation != UseAnimation::Brush
+    }
+
+    fn slows(self) -> bool {
+        !matches!(self.animation, UseAnimation::Spyglass | UseAnimation::Spear)
+    }
 }
 
 /// Largest view distance (in 32-block chunks) a LAN host streams to clients.
@@ -495,9 +525,7 @@ pub(super) struct Lan {
     predicted_draw: Option<usize>,
     /// The selected slot and the hand taking the current bite.
     predicted_eating: Option<(usize, Hand)>,
-    /// Other active uses without a client clock, as (slot, slows movement).
-    /// A spyglass or a spear occupies a hand even at full movement speed.
-    predicted_hold: Option<(usize, bool)>,
+    predicted_hold: Option<LanHold>,
     /// Mirrors `Body::main_used` for this press, even if the item was spent.
     predicted_main_used: bool,
     /// v1.0 gap track 6: a bundle in use predicted for the selected slot,
@@ -508,11 +536,8 @@ pub(super) struct Lan {
     /// client predicts it (`InstrumentItem.use`).
     predicted_horn: Option<(usize, u32)>,
     horn_cooldown: u32,
-    /// Whether the use button was held on the last client tick.
+    /// Whether the last button edge or sampled movement held use.
     use_was_held: bool,
-    /// Use was pressed since the last client tick (it may also have been
-    /// released and pressed again in between).
-    use_pressed: bool,
     /// The input sequence of the latest use press or release: a snapshot
     /// acknowledging it settles predicted item use.
     use_edge_sequence: u32,
@@ -576,20 +601,6 @@ impl Lan {
         }
     }
 
-    /// The guest has a displayed use, not the host's running hand state.
-    /// Keep these uses until release, a slot change or a host correction.
-    /// The other draws, bundles and horns have their own prediction below.
-    fn other_hold(slot: usize, off: bool, animation: UseAnimation) -> Option<(usize, bool)> {
-        use UseAnimation::*;
-        let slower = match animation {
-            Block | Brush => true,
-            Spyglass | Spear => false,
-            Bow | Crossbow | TootHorn if off => true,
-            _ => return Option::None,
-        };
-        Some((slot, slower))
-    }
-
     /// Resolve a new bite against this input's view, or check the hand
     /// already eating. This part of use prediction runs during replay too.
     fn sample_eating(
@@ -605,7 +616,7 @@ impl Lan {
             self.predicted_main_used = false;
         }
         let slot = usize::from(input.selected).min(8);
-        self.predicted_hold = self.predicted_hold.filter(|&(s, _)| held && !pressed && s == slot);
+        self.predicted_hold = self.predicted_hold.filter(|h| held && !pressed && h.continues(slot));
         // An active draw lasts even when it could no longer start (a
         // Riptide trident leaving rain). Replay supplies the sampled timers.
         if !held || other_use || self.predicted_hold.is_some() {
@@ -620,7 +631,7 @@ impl Lan {
                 if !matches!(animation, UseAnimation::Bow | UseAnimation::Crossbow)
                     || off && session.can_draw(voxelcraft::inventory::OFFHAND, world)
                 {
-                    self.predicted_hold = Self::other_hold(slot, off, animation);
+                    self.predicted_hold = LanHold::new(slot, hand, animation);
                 }
                 None
             }
@@ -644,8 +655,8 @@ impl Lan {
         self.predicted_eating.is_some()
     }
 
-    /// Advance item use once per client tick. Replaying a sampled input
-    /// must not run the bundle, horn or cooldown clocks a second time.
+    /// Start or end use on a button edge. Only the following movement
+    /// ticks advance a held bundle or horn, and replay never ticks them.
     fn sample_use(
         &mut self,
         session: &voxelcraft::session::PlayerSession,
@@ -653,12 +664,20 @@ impl Lan {
         input: &Input,
         pressed: bool,
     ) -> LanUse {
+        use voxelcraft::content::{bundle::is_bundle, goat_horn};
         let slot = usize::from(input.selected).min(8);
+        let main = session.inventory.get(slot);
+        let held = input.buttons & 16 != 0;
+        let drawable =
+            main.is_some_and(|s| matches!(s.item, Item::BOW | Item::CROSSBOW | voxelcraft::weapons::TRIDENT));
+        self.predicted_draw = match self.predicted_draw {
+            Some(drawn) if held && !pressed && drawn == slot && drawable => Some(drawn),
+            _ if held && pressed && drawable && session.can_draw(slot, world) => Some(slot),
+            _ => None,
+        };
+        let sneaking = input.buttons & 2 != 0;
         // Only a new press chooses a hand. A main-hand cooldown ending
         // doesn't interrupt the off-hand bundle already being emptied.
-        use voxelcraft::content::bundle::is_bundle;
-        let main = session.inventory.get(slot);
-        let sneaking = input.buttons & 2 != 0;
         let holds_bundle = if pressed {
             session.bundle_hand(slot, world).is_some_and(|(hand, _)| {
                 hand == Hand::Main || session.use_swing_hand(slot, world, sneaking) == Some(Hand::Off)
@@ -667,7 +686,7 @@ impl Lan {
             [main, session.inventory.offhand].into_iter().flatten().any(|s| is_bundle(s.item))
         };
         self.predicted_bundle = match self.predicted_bundle {
-            _ if input.buttons & 16 == 0 || !holds_bundle => None,
+            _ if !held || !holds_bundle => None,
             Some((s, ticks)) if !pressed && s == slot => {
                 (ticks + 1 < voxelcraft::session::bundles::USE_TICKS).then_some((slot, ticks + 1))
             }
@@ -677,11 +696,9 @@ impl Lan {
         let bundle = self.predicted_bundle.is_some();
         // v1.0 final Track F4: `InstrumentItem.use` holds the horn up for
         // its 140-tick use, and the press starts the item's cooldown.
-        use voxelcraft::content::goat_horn;
-        self.horn_cooldown = self.horn_cooldown.saturating_sub(1);
         let holds_horn = main.is_some_and(|s| goat_horn::instrument(s.item).is_some());
         self.predicted_horn = match self.predicted_horn {
-            _ if input.buttons & 16 == 0 || !holds_horn => None,
+            _ if !held || !holds_horn => None,
             Some((s, ticks)) if !pressed && s == slot => {
                 (ticks + 1 < goat_horn::USE_TICKS).then_some((slot, ticks + 1))
             }
@@ -698,8 +715,7 @@ impl Lan {
         let horn = self.predicted_horn.is_some();
         let drawing = self.predicted_draw == Some(slot);
         let eating = self.sample_eating(session, world, input, pressed, drawing || bundle || horn);
-        let other_slow = self.predicted_hold == Some((slot, true));
-        LanUse { eating, drawing, other_slow, bundle, horn }
+        LanUse { eating, drawing, hold: self.predicted_hold, bundle, horn }
     }
 
     /// The world's remembered session rules, `cheats,pvp` as `0` or `1`.
@@ -3731,7 +3747,7 @@ impl Game {
         self.lan.predicted_bundle = None;
         self.lan.predicted_horn = None;
         self.lan.predicted_draw = None;
-        self.lan.use_pressed = false;
+        self.lan.use_was_held = false;
         self.lan.lectern = None;
         self.lan.ready = false;
         if let Some(maps) = maps {
@@ -3788,11 +3804,18 @@ impl Game {
     }
 
     pub(super) fn lan_button_edge(&mut self, attack: bool, pressed: bool) {
-        if !attack && pressed {
-            // The host sees every press; remember one between client ticks.
-            self.lan.use_pressed = true;
-        }
         let input = self.sample_lan_input();
+        if !attack {
+            // The host can acknowledge this very packet before our next
+            // movement tick. Resolve the press now, with the hand and
+            // cooldowns at the click, and don't start it again next tick.
+            self.lan.use_edge_sequence = input.sequence;
+            self.lan.use_was_held = input.buttons & 16 != 0;
+            if self.lan.ready {
+                self.session.sync_gear(usize::from(input.selected).min(8));
+                self.lan.sample_use(&self.session, &self.world, &input, pressed);
+            }
+        }
         self.lan_send(Packet::Input(input));
         self.lan_command(match (attack, pressed) {
             (true, true) => "attack_down",
@@ -3802,14 +3825,17 @@ impl Game {
         });
     }
     /// The movement a LAN client predicts for one of its inputs: the host
-    /// blocks sprinting by hunger and blindness. The guest predicts the
-    /// slow-down for a meal, draw, bundle or horn without running the
-    /// host's consumption clock (Java's `isUsingItem`).
+    /// blocks sprinting by hunger and blindness. Uses slow movement as
+    /// in `PlayerSession::using_item`, without running the host's clocks.
     fn lan_movement(&self, input: &Input, use_state: LanUse) -> voxelcraft::player::MoveInput {
         voxelcraft::player::MoveInput {
             sprint_blocked: !self.session.vitals.may_sprint(self.session.mode.invulnerable()),
             using_item: input.buttons & 16 != 0
-                && (use_state.eating || use_state.drawing || use_state.other_slow || use_state.bundle || use_state.horn),
+                && (use_state.eating
+                    || use_state.drawing
+                    || use_state.hold.is_some_and(LanHold::slows)
+                    || use_state.bundle
+                    || use_state.horn),
             ..input.movement()
         }
     }
@@ -3846,28 +3872,15 @@ impl Game {
         let slot = usize::from(input.selected).min(8);
         self.session.sync_gear(slot);
         let use_held = input.buttons & 16 != 0;
-        let drawable = self
-            .session
-            .inventory
-            .get(slot)
-            .is_some_and(|s| matches!(s.item, Item::BOW | Item::CROSSBOW | voxelcraft::weapons::TRIDENT));
-        // The host starts a draw on the press of use (`Hands::use_button`),
-        // then keeps it while use stays held on the same weapon.
-        // A press since the last tick means use was released first, which
-        // ends any draw; the press then starts a new one only if it can.
-        let repressed = self.lan.use_pressed;
-        let pressed = use_held && (!self.lan.use_was_held || repressed);
-        if use_held != self.lan.use_was_held || repressed {
+        // A change without a button packet (for example, opening a
+        // screen) still reaches the host through this movement input.
+        let pressed = use_held && !self.lan.use_was_held;
+        if use_held != self.lan.use_was_held {
             self.lan.use_edge_sequence = input.sequence;
         }
         self.lan.use_was_held = use_held;
-        self.lan.use_pressed = false;
         let use_state = if self.lan.ready {
-            self.lan.predicted_draw = match self.lan.predicted_draw {
-                Some(drawn) if use_held && !repressed && drawn == slot && drawable => Some(drawn),
-                _ if pressed && drawable && self.session.can_draw(slot, &self.world) => Some(slot),
-                _ => None,
-            };
+            self.lan.horn_cooldown = self.lan.horn_cooldown.saturating_sub(1);
             self.lan.sample_use(&self.session, &self.world, &input, pressed)
         } else {
             LanUse::default()
@@ -3993,12 +4006,9 @@ impl Game {
         // v1.10 Track 6: a host from before v1.10 sends none (full F3).
         let reduced = if snapshot["reduced_debug_info"] == true { "true" } else { "false" };
         let _ = self.gamerules.set("reduced_debug_info", reduced);
-        // The host's draw is authoritative (a charged crossbow fired and
-        // reloading, say) once it has seen this client's latest use press or
-        // release; until then the local prediction stands.
         // Once the host has seen the latest use press or release, every
-        // queued input belongs to the hold it reports, so its draw state
-        // (a crossbow finishing loading, say) also overrides theirs.
+        // queued input belongs to the hold it reports. Older replies must
+        // not revive an item the guest has already released.
         let settled = sequence >= self.lan.use_edge_sequence;
         let shown = own.session.using(own.selected);
         if settled {
@@ -4008,7 +4018,7 @@ impl Game {
             self.lan.predicted_eating = (snapshot["self"]["consuming"] == true).then_some((own.selected, hand));
             self.lan.predicted_hold = shown
                 .filter(|_| self.lan.predicted_eating.is_none())
-                .and_then(|u| Lan::other_hold(own.selected, u.off, u.animation));
+                .and_then(|u| LanHold::new(own.selected, hand, u.animation));
         }
         // The client owns its look, except that a respawn faces the host's
         // respawn angle (Java's respawn transition sets the rotation).
@@ -4074,10 +4084,6 @@ impl Game {
         self.weather.thunder = snapshot["thunder_strength"].as_f64().unwrap_or(0.0) as f32;
         self.update_level_environment();
         let seated = self.session.player.vehicle.is_some() || self.session.camera.is_some();
-        // Carry the host's draw through the queue: with every use press
-        // acknowledged, a queued input can only end it (use released or
-        // another slot selected), never start one.
-        let mut running = self.lan.predicted_draw;
         let mut predictions = std::mem::take(&mut self.lan.predictions);
         for (input, sampled) in predictions.iter_mut().filter(|_| !seated) {
             let input = *input;
@@ -4089,11 +4095,11 @@ impl Game {
             // the use state is the sampled one, unless settled above.
             let slot = usize::from(input.selected).min(8);
             self.session.sync_gear(slot);
-            if running.is_some_and(|drawn| drawn != slot || input.buttons & 16 == 0) {
-                running = None;
-            }
-            let drawing = if settled { running == Some(slot) } else { sampled.drawing };
             if settled {
+                // Once the press is acknowledged, a pending input can
+                // end the host's draw but cannot start another one.
+                self.lan.predicted_draw = self.lan.predicted_draw.filter(|&s| s == slot && input.buttons & 16 != 0);
+                sampled.drawing = self.lan.predicted_draw.is_some();
                 // Food can start again during the same hold after looking
                 // away from a statue. Recheck each replayed view from the
                 // host's consumption state, rather than copying one snapshot
@@ -4103,18 +4109,15 @@ impl Game {
                     &self.world,
                     &input,
                     false,
-                    drawing || sampled.bundle || sampled.horn,
+                    sampled.drawing || sampled.bundle || sampled.horn,
                 );
-                sampled.other_slow = self.lan.predicted_hold == Some((slot, true));
+                sampled.hold = self.lan.predicted_hold;
             }
-            let movement = self.lan_movement(&input, LanUse { drawing, ..*sampled });
+            let movement = self.lan_movement(&input, *sampled);
             self.session.player.solid_entities = self.mobs.entities.solid_boxes_for(&self.session.player);
             self.session.player.tick(movement, &self.world);
         }
         self.lan.predictions = predictions;
-        if settled && !seated {
-            self.lan.predicted_draw = running;
-        }
         self.session.player.yaw = yaw;
         self.session.player.pitch = pitch;
         self.lan.ready = true;

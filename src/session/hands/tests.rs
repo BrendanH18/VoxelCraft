@@ -790,6 +790,33 @@ fn each_hand_checks_its_own_cooldown_before_starting_use() {
 }
 
 #[test]
+fn a_ready_meal_cannot_take_over_the_hand_already_in_use() {
+    let w = world();
+    let main = give("golden_apple");
+    for item in [Item::SHIELD, Item::SPYGLASS] {
+        let mut s = session();
+        s.inventory.slots[0] = Some(main);
+        s.inventory.offhand = Some(Stack::new(item, 1));
+        s.vitals.cooldowns.start(&main, 1);
+        let held = PredictedUse::Hold { hand: Hand::Off, animation: UseAnimation::of(item) };
+        assert_eq!(s.predict_use(0, &w, false, None), held);
+        if item == Item::SHIELD {
+            assert!(s.start_blocking(0, &w));
+        } else {
+            assert!(s.start_scoping(0, &w));
+        }
+        s.vitals.cooldowns.tick(0.05);
+        assert!(!s.item_cooling_down(0));
+        assert_eq!(s.predict_use(0, &w, false, None), held);
+        assert_eq!(s.using_item(), item == Item::SHIELD);
+        assert!(s.using(0).unwrap().off);
+        s.tick_blocking(0, false);
+        s.tick_scoping(0, false);
+        assert_eq!(s.predict_use(0, &w, false, None), PredictedUse::Eat { hand: Hand::Main, drink: false });
+    }
+}
+
+#[test]
 fn a_failed_held_use_neither_swings_nor_hides_an_offhand_action() {
     let mut w = world();
     w.set_block(P + IVec3::new(2, 1, 0), Block::STONE);

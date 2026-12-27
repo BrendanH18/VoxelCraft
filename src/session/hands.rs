@@ -731,7 +731,10 @@ impl PlayerSession {
 
     /// Whether either hand would start holding up an item (`CONSUME`).
     pub fn held_up_by_use(&self, selected: usize, world: &World, sneaking: bool) -> bool {
-        matches!(self.predict_use(selected, world, sneaking, None), PredictedUse::Hold { .. } | PredictedUse::Eat { .. })
+        matches!(
+            self.predict_use(selected, world, sneaking, None),
+            PredictedUse::Hold { .. } | PredictedUse::Eat { .. }
+        )
     }
 
     /// The guest predicts the swing before the host answers. Locally, use
@@ -750,13 +753,25 @@ impl PlayerSession {
         self.hands.cooldown = ticks;
     }
 
-    /// The same choice for a guest's arm and movement. A bite already in
-    /// progress keeps its own hand even if the other hand becomes ready.
+    /// The same choice for a guest's arm and movement. An active use keeps
+    /// its hand even if the other hand becomes ready.
     pub fn predict_use(&self, selected: usize, world: &World, sneaking: bool, eating: Option<Hand>) -> PredictedUse {
         if self.player.hands_busy || self.vitals.is_dead() || self.sleeping.is_some() || !self.mode.can_interact() {
             return PredictedUse::Unavailable;
         }
         let bite = |hand| self.held_meal(selected, hand).ok().map(|meal| PredictedUse::Eat { hand, drink: meal.drink });
+        // Only a locally running use owns the hand here. A guest's shown
+        // pose can predate a release and a new press, so the guest tracks
+        // the acknowledged use and subsequent inputs itself.
+        if self.has_active_use() {
+            let Some(active) = self.using(selected) else { return PredictedUse::Unavailable };
+            let hand = if active.off { Hand::Off } else { Hand::Main };
+            return if self.consuming() {
+                bite(hand).unwrap_or(PredictedUse::Unavailable)
+            } else {
+                PredictedUse::Hold { hand, animation: active.animation }
+            };
+        }
         if let Some(hand) = eating {
             return bite(hand).unwrap_or(PredictedUse::Unavailable);
         }
@@ -784,7 +799,8 @@ impl PlayerSession {
                 fallback = PredictedUse::Unavailable;
             }
             if self.stack_holds_use(slot, &stack, world, sneaking) {
-                return bite(hand).unwrap_or_else(|| PredictedUse::Hold { hand, animation: UseAnimation::of_stack(&stack) });
+                return bite(hand)
+                    .unwrap_or_else(|| PredictedUse::Hold { hand, animation: UseAnimation::of_stack(&stack) });
             }
             // Full hunger, a trident that cannot charge, or a brush
             // without a target all pass without a swing of their own.

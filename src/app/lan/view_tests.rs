@@ -129,6 +129,17 @@ fn replay_held_item(item: Item) {
     }
     guest.tick_lan_client();
     check(&guest, 3);
+    // A release and a new press between movement ticks cost no time.
+    // The bundle starts over, while the horn must wait out its cooldown.
+    guest.use_button(false);
+    assert!(guest.lan.predicted_horn.is_none() && guest.lan.predicted_bundle.is_none());
+    guest.use_button(true);
+    if item == Item::GOAT_HORN {
+        assert!(guest.lan.predicted_horn.is_none());
+        assert_eq!(guest.lan.horn_cooldown, goat_horn::USE_TICKS - 3);
+    } else {
+        assert_eq!(guest.lan.predicted_bundle, Some((0, 0)));
+    }
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -143,20 +154,186 @@ fn replaying_a_hold_does_not_tick_the_bundle_again() {
     replay_held_item(voxelcraft::content::bundle::BUNDLE);
 }
 
-#[test]
-fn replay_does_not_start_an_offhand_meal_after_the_last_snowball() {
-    let (dir, mut host, mut guest) = pair("view-snowball-replay");
+/// The press can reach the host before the first movement tick, or the
+/// guest can already be moving when the host acknowledges it.
+fn hold_offhand_across_meal_cooldown(off: Item, early_reply: bool) {
+    use crate::app::keys::Action;
+    use voxelcraft::content::chorus::CHORUS_FRUIT;
+
+    let (dir, mut host, mut guest) = pair(&format!("view-{}-early-{early_reply}", off.name()));
+    host.world.load_test_column(glam::IVec2::ZERO, 199);
     let s = session(&mut host);
     s.set_mode(GameMode::Survival);
-    s.inventory.slots[0] = Some(Stack::new(Item::SNOWBALL, 1));
-    s.inventory.offhand = Some(Stack::new(Item::GOLDEN_APPLE, 1));
+    s.player.pos = DVec3::new(8.5, 200., 8.5);
+    s.inventory.slots[0] = Some(Stack::new(CHORUS_FRUIT, 1));
+    s.inventory.slots[1] = Some(Stack::new(Item::GOLDEN_APPLE, 1));
+    s.inventory.offhand = Some(Stack::new(off, 1));
+    s.vitals.chorus_cooldown = 0.05;
+    settle(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.settings.toggle_sprint = false;
+    for key in [Action::Forward, Action::Sprint] {
+        guest.keys.insert(guest.settings.keys.get(key));
+    }
+    let slows = off == Item::SHIELD;
+    let check = |guest: &Game| {
+        assert_eq!(guest.lan.predicted_eating, None, "{off:?} should still be in use");
+        assert_eq!(guest.session.player.sprinting, !slows, "{off:?}");
+        for (input, sampled) in &guest.lan.predictions {
+            assert!(!sampled.eating, "{off:?} was replaced by a meal");
+            assert_eq!(sampled.hold.map(|h| (h.hand, h.animation)), Some((Hand::Off, UseAnimation::of(off))));
+            assert_eq!(guest.lan_movement(input, *sampled).using_item, slows, "{off:?}");
+        }
+    };
+    guest.use_button(true);
+    if !early_reply {
+        guest.tick_lan_client();
+        check(&guest);
+    }
+    settle(&mut host, &mut guest);
+    host.drive_lan(0.05);
+    host.tick_agents();
+    let s = session(&mut host);
+    assert!(!s.item_cooling_down(0));
+    assert_eq!(s.using(0).map(|u| (u.off, u.animation)), Some((true, UseAnimation::of(off))));
+    assert_eq!(s.using_item(), slows);
+    if early_reply {
+        send(&mut host, &mut guest);
+        assert!(!guest.session.item_cooling_down(0));
+    }
+    guest.tick_lan_client();
+    check(&guest);
+    // Selecting a different meal doesn't change the stack in the off-hand.
+    guest.select(1);
+    guest.tick_lan_client();
+    check(&guest);
+    for _ in 0..2 {
+        send(&mut host, &mut guest);
+        assert_eq!(guest.lan.predictions.len(), 2);
+        assert!(!guest.session.item_cooling_down(0));
+        assert_eq!(guest.session.using(0), session(&mut host).using(0));
+        check(&guest);
+    }
+    settle(&mut host, &mut guest);
+    host.drive_lan(0.05);
+    send(&mut host, &mut guest);
+    assert!(guest.lan.predictions.is_empty());
+    assert!(session(&mut host).using(1).unwrap().off);
+    guest.select(0);
+    guest.tick_lan_client();
+    check(&guest);
+    guest.use_button(false);
+    guest.tick_lan_client();
+    let (input, released) = guest.lan.predictions.back().unwrap();
+    assert!(!guest.lan_movement(input, *released).using_item);
+    assert!(guest.lan.predicted_hold.is_none());
+    // The stale snapshot still shows the old off-hand use. A fresh press
+    // must nevertheless start the now-ready main-hand meal.
+    guest.use_button(true);
+    guest.tick_lan_client();
+    send(&mut host, &mut guest);
+    assert_eq!(guest.lan.predicted_eating, Some((0, Hand::Main)));
+    settle(&mut host, &mut guest);
+    host.drive_lan(0.05);
+    let s = session(&mut host);
+    assert!(s.consuming() && !s.consuming_offhand());
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn replay_keeps_a_raised_shield_and_its_slowdown_when_a_meal_becomes_ready() {
+    for early in [false, true] {
+        hold_offhand_across_meal_cooldown(Item::SHIELD, early);
+    }
+}
+
+#[test]
+fn replay_keeps_a_spyglass_at_full_speed_when_a_meal_becomes_ready() {
+    for early in [false, true] {
+        hold_offhand_across_meal_cooldown(Item::SPYGLASS, early);
+    }
+}
+
+#[test]
+fn a_host_correction_replaces_a_pending_bite_and_ends_when_the_spyglass_is_lost() {
+    let (dir, mut host, mut guest) = pair("view-correct-use");
+    let main = Stack::new(Item::GOLDEN_APPLE, 1);
+    let s = session(&mut host);
+    s.set_mode(GameMode::Survival);
+    s.inventory.slots[0] = Some(main);
+    s.inventory.offhand = Some(Stack::new(Item::SPYGLASS, 1));
     settle(&mut host, &mut guest);
     guest.mouse_grabbed = true;
     guest.use_button(true);
     guest.tick_lan_client();
-    assert!(!guest.lan.predictions.back().unwrap().1.eating);
     settle(&mut host, &mut guest);
+    // A cooldown the guest never sees changes which hand actually starts.
+    session(&mut host).vitals.cooldowns.start(&main, 1);
     host.drive_lan(0.05);
+    host.tick_agents();
+    assert!(session(&mut host).scoping());
+    guest.tick_lan_client();
+    assert!(guest.lan.predictions.back().unwrap().1.eating);
+    for _ in 0..2 {
+        // Deliver the queued movement, but don't apply it until the
+        // next drive. Both replies still acknowledge the same input.
+        settle(&mut host, &mut guest);
+        assert!(!guest.session.item_cooling_down(0));
+        assert_eq!(guest.lan.predictions.len(), 1);
+        let (input, sampled) = &guest.lan.predictions[0];
+        assert_eq!(sampled.hold.map(|h| (h.hand, h.animation)), Some((Hand::Off, UseAnimation::Spyglass)));
+        assert!(!sampled.eating && !guest.lan_movement(input, *sampled).using_item);
+    }
+    // The host loses the scope during the same hold and starts eating.
+    session(&mut host).inventory.offhand = None;
+    host.drive_lan(0.05);
+    assert!(session(&mut host).consuming());
+    guest.tick_lan_client();
+    send(&mut host, &mut guest);
+    assert_eq!(guest.lan.predictions.len(), 1);
+    let (input, sampled) = &guest.lan.predictions[0];
+    assert!(sampled.hold.is_none() && sampled.eating && guest.lan_movement(input, *sampled).using_item);
+    assert_eq!(guest.lan.predicted_eating, Some((0, Hand::Main)));
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Holding use repeats a placement, while a second snowball requires a
+/// second click. Either way the last item owns its press after it is gone.
+fn replay_after_last_main_use(item: Item) {
+    let (dir, mut host, mut guest) = pair(&format!("view-{}-replay", item.name()));
+    let target = IVec3::new(12, 201, 8);
+    host.world.load_test_column(glam::IVec2::ZERO, 199);
+    assert!(host.world.set_block(target, Block::DIRT));
+    let s = session(&mut host);
+    s.set_mode(GameMode::Survival);
+    s.player.pos = DVec3::new(8.5, 200., 8.5);
+    s.inventory.slots[0] = Some(Stack::new(item, 2));
+    s.inventory.offhand = Some(Stack::new(Item::GOLDEN_APPLE, 1));
+    settle(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    (guest.session.player.yaw, guest.session.player.pitch) = (0., 0.);
+    guest.use_button(true);
+    for tick in 0..6 {
+        guest.tick_lan_client();
+        assert!(!guest.lan.predictions.back().unwrap().1.eating);
+        settle(&mut host, &mut guest);
+        host.drive_lan(0.05);
+        if tick == 0 {
+            assert_eq!(session(&mut host).inventory.get(0), Some(Stack::new(item, 1)));
+        }
+    }
+    if item == Item::SNOWBALL {
+        assert_eq!(session(&mut host).inventory.get(0), Some(Stack::new(item, 1)));
+        guest.use_button(false);
+        guest.use_button(true);
+        settle(&mut host, &mut guest);
+        host.drive_lan(0.05);
+    } else {
+        assert_eq!(host.world.get_block(target - IVec3::X), Some(Block::STONE));
+        assert_eq!(host.world.get_block(target - 2 * IVec3::X), Some(Block::STONE));
+    }
     assert_eq!(session(&mut host).inventory.get(0), None);
     assert!(!session(&mut host).consuming());
     guest.tick_lan_client();
@@ -178,6 +355,16 @@ fn replay_does_not_start_an_offhand_meal_after_the_last_snowball() {
     assert!(session(&mut host).consuming_offhand());
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn replay_does_not_start_an_offhand_meal_after_the_last_snowball() {
+    replay_after_last_main_use(Item::SNOWBALL);
+}
+
+#[test]
+fn replay_does_not_start_an_offhand_meal_after_repeated_placement() {
+    replay_after_last_main_use(Item::from_block(Block::STONE));
 }
 
 #[test]
