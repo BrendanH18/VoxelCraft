@@ -241,11 +241,12 @@ impl EntityStorage {
 /// v1.0 round 2 R1: the projectiles and primed TNT
 /// ([`super::saved_projectiles::KEYS`]) too, as Java's `EntityStorage`
 /// writes every saved entity of the chunk.
-pub const RECORD_KEYS: [&str; 29] = [
+pub const RECORD_KEYS: [&str; 30] = [
     "potion_clouds",
     "items",
     "orbs",
     "minecarts",
+    super::portal_travel::PORTAL_BOAT_LEASHES_KEY,
     "decor",
     "displays",
     "villagers",
@@ -992,6 +993,43 @@ mod tests {
         assert!(damage.is_empty());
         w.attach_regions(store, Some(Default::default()), 0, true);
         w
+    }
+
+    #[test]
+    fn a_boats_pending_lead_follows_it_into_a_region_and_back() {
+        use crate::entity::portal_travel::PORTAL_BOAT_LEASHES_KEY;
+        let dir = std::env::temp_dir().join(format!("voxelcraft-portal-boat-regions-{}", std::process::id()));
+        let column = IVec2::new(2, 0);
+        let mut w = region_world(&dir, [IVec2::ZERO, column]);
+        let mut from = Entities::new(1);
+        let id = from.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::ZERO);
+        let fence = IVec3::new(66, GROUND + 1, 9);
+        from.cart_mut(id).unwrap().leash = Some(Leash::Fence(fence));
+        let crossing = from.take_vehicle(id).unwrap();
+        let mut e = Entities::new(2);
+        let id = e.arrive(&crossing.batch, at(65.5, 9.5), None, 0., false).unwrap();
+        let mut props = BTreeMap::new();
+        e.save_props(&mut props);
+        assert!(props.contains_key(PORTAL_BOAT_LEASHES_KEY));
+        assert!(crate::optimize::STATE_KEYS.contains(&PORTAL_BOAT_LEASHES_KEY));
+        e.sync_chunk_entities(&mut w);
+        w.unload_test_column(column);
+        e.sync_chunk_entities(&mut w);
+        w.flush_regions().unwrap();
+        e.save_props(&mut props);
+        assert!(!props.contains_key(PORTAL_BOAT_LEASHES_KEY));
+        assert!(e.minecarts.is_empty() && e.stored_entities() == 0);
+
+        w.load_test_column(column, GROUND);
+        e.sync_chunk_entities(&mut w);
+        assert_eq!(e.cart(id).unwrap().leash, None);
+        w.set_block(fence, Block::OAK_FENCE);
+        e.tick_boat_leashes(0.05, &w, &Ctx::overworld(Vec::new(), 1.));
+        assert_eq!(e.cart(id).unwrap().leash, Some(Leash::Fence(fence)));
+        e.save_props(&mut props);
+        assert!(!props.contains_key(PORTAL_BOAT_LEASHES_KEY));
+        drop(w);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

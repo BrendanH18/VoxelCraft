@@ -72,7 +72,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
 /// they are; and the projectiles `Entities::save_props` writes). They are
 /// dropped before [`state_props`] writes them, so a key a save leaves out
 /// when it has nothing to say doesn't keep its old value.
-pub const STATE_KEYS: [&str; 59] = [
+pub const STATE_KEYS: [&str; 60] = [
     "furnaces",
     "chests",
     "items",
@@ -83,6 +83,7 @@ pub const STATE_KEYS: [&str; 59] = [
     "redstone",
     "automation",
     "minecarts",
+    crate::entity::portal_travel::PORTAL_BOAT_LEASHES_KEY,
     "decor",
     "displays",
     "nether_mobs",
