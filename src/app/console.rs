@@ -693,6 +693,7 @@ impl Game {
             Command::Time(time) => {
                 let clock = self.command_clock()?;
                 let ticks = self.set_command_time(clock, time)?;
+                self.update_all_level_environments();
                 return Ok(format!("Set time to {ticks}"));
             }
             Command::TimeAdd(ticks) => {
@@ -702,6 +703,7 @@ impl Game {
                 } else {
                     self.apply_clock_ticks(clock, self.command_clock_ticks(clock).saturating_add(ticks).max(0));
                 }
+                self.update_all_level_environments();
                 return Ok(format!("Added {ticks} ticks"));
             }
             // Game time counts server ticks independently of the level's clock.
@@ -856,9 +858,7 @@ impl Game {
     fn command_clock_ticks(&self, clock: WorldClock) -> i64 {
         match clock {
             WorldClock::End => self.end_clock,
-            WorldClock::Overworld => {
-                self.day_count.saturating_mul(24_000).saturating_add((self.day_time * 24_000.0).round() as i64)
-            }
+            WorldClock::Overworld => self.day_ticks(),
         }
     }
 

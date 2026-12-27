@@ -694,7 +694,7 @@ fn roll_items_dyn(
 
 /// The structure table's map and item handling with the caller's actual
 /// loot context, including the opener and the container's position.
-pub(super) fn roll_items_in(
+pub(crate) fn roll_items_in(
     name: &str,
     ctx: &mut crate::loot_data::Ctx,
     active: Option<&crate::datapack::active::Active>,

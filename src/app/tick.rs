@@ -397,6 +397,9 @@ impl Game {
         self.tick_particles();
         (self.day_time, self.day_count) =
             crate::simulation::advance_day(self.day_time, self.day_count, dt, &self.gamerules);
+        // A function or a guest in another level can roll loot before
+        // the next host tick, including across a change of moon phase.
+        self.update_all_level_environments();
     }
 
     /// Handle portals before movement and before ticking either level.

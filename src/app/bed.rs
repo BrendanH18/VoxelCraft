@@ -380,6 +380,7 @@ impl Game {
         if moves && self.day_tick() != 0 {
             self.day_time = 0.0;
             self.day_count = self.day_count.saturating_add(1);
+            self.update_all_level_environments();
         }
         let gift_chance = self.dimension.cat_gift_chance(self.day_tick());
         if gift_chance > 0.0 {

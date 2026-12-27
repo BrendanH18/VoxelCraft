@@ -713,6 +713,7 @@ impl Game {
                 Change::DayTime(ticks) => {
                     self.day_count = ticks.div_euclid(24_000);
                     self.day_time = ticks.rem_euclid(24_000) as f64 / 24_000.0;
+                    self.update_all_level_environments();
                 }
                 Change::Weather(rain, thunder, ticks) => self.weather.command(rain, thunder, ticks),
                 Change::Rules => {

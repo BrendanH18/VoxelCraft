@@ -720,6 +720,7 @@ impl Game {
     /// Sets up a freshly loaded dimension's containers and items.
     pub(super) fn restore_dimension(&mut self, props: &BTreeMap<String, String>, resume_host: bool) {
         restore_contents(&mut self.world, &mut self.mobs.entities, &mut self.tickets, props, &self.mods.server);
+        self.update_level_environment();
         self.restore_rides(resume_host);
     }
 
@@ -794,6 +795,7 @@ impl Game {
             log::info!("travelling to the {}, which runs in the background", to.name());
             let mut level = self.levels.remove(i);
             self.swap_level(&mut level);
+            self.update_level_environment();
             // The other players stay in the level left.
             self.part_players(&mut level.players, from, to, keep);
             level.set_viewed(self.split.views_level(&level.players));

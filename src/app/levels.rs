@@ -100,10 +100,58 @@ impl Level {
     }
 }
 
+/// A command can open a dimension and use its loot tables before the
+/// level has ever ticked. Carry the same clock and faded weather into it
+/// that the other running levels see.
+#[derive(Clone, Copy)]
+struct LevelEnvironment {
+    day_ticks: i64,
+    raining: bool,
+    rain: f32,
+    thunder: f32,
+}
+
+impl LevelEnvironment {
+    fn current(game: &Game) -> Self {
+        Self {
+            day_ticks: game.day_ticks(),
+            raining: game.weather.is_raining(),
+            rain: game.weather.rain_level(),
+            thunder: game.weather.thunder_level(),
+        }
+    }
+
+    fn apply(self, world: &mut World, entities: &mut crate::entity::Entities) {
+        let weather = world.generator.dimension.can_have_weather();
+        world.raining = weather && self.raining;
+        world.rain_level = if weather { self.rain } else { 0.0 };
+        world.thunder_level = if weather { self.thunder } else { 0.0 };
+        world.loot_day_time = Some(self.day_ticks);
+        entities.set_loot_level(world);
+    }
+}
+
+impl Game {
+    pub(super) fn update_level_environment(&mut self) {
+        LevelEnvironment::current(self).apply(&mut self.world, &mut self.mobs.entities);
+    }
+
+    /// Immediate changes such as /time and /reload also reach the levels
+    /// held aside during a guest's command. They may be frozen indefinitely.
+    pub(super) fn update_all_level_environments(&mut self) {
+        let environment = LevelEnvironment::current(self);
+        environment.apply(&mut self.world, &mut self.mobs.entities);
+        for level in self.levels.iter_mut().chain(&mut self.across.held) {
+            environment.apply(&mut level.world, &mut level.entities);
+        }
+    }
+}
+
 /// Inputs needed to open another level without borrowing any player, or
 /// the current world's mutable state. A command may need these while it
 /// already holds both.
 pub(super) struct Loader {
+    environment: LevelEnvironment,
     source: crate::world::LevelSource,
     riders: Vec<(crate::entity::PlayerId, Dimension)>,
     mods: voxelcraft::mods::Mods,
@@ -115,6 +163,7 @@ pub(super) struct Loader {
 impl Loader {
     pub(super) fn new(game: &Game) -> Self {
         Self {
+            environment: LevelEnvironment::current(game),
             source: game.world.level_source(),
             riders: game.living_riders(),
             mods: game.mods.server.clone(),
@@ -139,6 +188,7 @@ impl Loader {
         let mut entities = crate::entity::Entities::new(world.generator.seed);
         let mut tickets = Tickets::default();
         dimension::restore_contents(&mut world, &mut entities, &mut tickets, &props, &self.mods);
+        self.environment.apply(&mut world, &mut entities);
         dimension::reconcile_rides(&mut entities, d, &self.riders, offline, None);
         let level = Level::new(d, world, entities, tickets, EmptyTime::default());
         log::info!("the {} runs in the background", d.name());
@@ -476,6 +526,7 @@ impl Game {
         let dt = crate::simulation::TICK_SECONDS;
         let frozen = !self.tick_rate.runs_normally();
         self.set_interaction_rules();
+        self.update_level_environment();
         if frozen {
             // New arrivals and forced chunks still need terrain. Do not
             // age the level's timed tickets until simulation resumes.
@@ -540,7 +591,6 @@ impl Game {
         }
         // `hasActiveTickets`, then `emptyTime`.
         let running = self.empty_time.tick(self.tickets.keep_active() || attended);
-        self.update_level_environment();
         if attended {
             self.tick_level_players(dt);
         }

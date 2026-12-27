@@ -273,7 +273,7 @@ impl Game {
             rain: self.weather.rain_level(),
             thunder: self.weather.thunder_level(),
         });
-        server.loot.thundering = self.weather.thundering;
+        server.loot.thundering = self.weather.is_thundering();
         // v1.13 Track 7.
         server.mods = self.mods.server.clone();
         server.mod_view = view;
@@ -332,6 +332,7 @@ impl Game {
         // `#minecraft:load` runs again on the next tick.
         self.functions.replace_library(resources.functions);
         self.loot_registries = resources.loot;
+        self.update_all_level_environments();
         self.dialogs.registry = resources.dialogs;
         self.toasts.forget_advancements();
         for toasts in self.split.toasts.values_mut() {
@@ -877,6 +878,7 @@ mod tests {
             return;
         }
         let (mut game, dir) = open_test_server("loot-environment");
+        assert_eq!(game.world.loot_day_time, Some(game.day_ticks()));
         let pack = game.data_packs.dir().unwrap().join("test");
         let write = |name: &str, data: &str| {
             let file = pack.join(name);
@@ -888,6 +890,7 @@ mod tests {
             "data/demo/predicate/moon.json",
             r#"{"type":"environment_attribute_check","attribute":"visual/moon_phase","value":"third_quarter"}"#,
         );
+        write("data/demo/predicate/storm.json", r#"{"type":"weather_check","thundering":true}"#);
         write(
             "data/minecraft/loot_table/blocks/dirt.json",
             r##"{"type":"block","pools":[{"rolls":1,"condition":"demo:moon","entries":[
@@ -898,7 +901,7 @@ mod tests {
         write(gift, r#"{"values":["mending"]}"#);
         assert_eq!(game.run_console_command("reload"), ["Reloading!"]);
         let check = |game: &mut Game, expected| {
-            game.update_level_environment();
+            assert_eq!(game.world.loot_day_time, Some(game.day_ticks()));
             let reply = game.run_console_command("execute if predicate demo:moon");
             let items = game.world.pack_block_drops(game.world_spawn, Block::DIRT, Default::default()).unwrap();
             if let Some(enchantment) = expected {
@@ -910,10 +913,34 @@ mod tests {
                 assert!(items.is_empty());
             }
         };
-        game.day_count = 1;
-        game.day_time = 0.25;
+        game.run_console_command("tick freeze");
+        game.run_console_command("time set 6000");
+        game.run_console_command("time add 24000");
+        assert_eq!(game.day_ticks(), 30_000);
         check(&mut game, None);
-        game.day_count = 2;
+        // A command opens the Nether and uses it before any player
+        // gets a tick there. A new level must inherit the current day.
+        assert!(game.level_index(Dimension::Nether).is_none());
+        game.run_console_command("execute in the_nether run forceload add 0 0");
+        let i = game.level_index(Dimension::Nether).unwrap();
+        assert_eq!(game.levels[i].world.loot_day_time, Some(30_000));
+        game.run_console_command("time add 24000");
+        assert_eq!(game.levels[i].world.loot_day_time, Some(54_000));
+        game.levels[i].world.loot_day_time = None;
+        game.weather.strength = 0.75;
+        game.weather.thundering = true;
+        game.weather.thunder = 1.;
+        game.tick();
+        assert_eq!(game.world.rain_level, 0.75);
+        assert!(game.world.raining);
+        assert_eq!(game.levels[i].world.loot_day_time, Some(54_000));
+        assert!(!game.levels[i].world.raining);
+        assert_eq!(game.levels[i].world.rain_level, 0.0);
+        assert_eq!(game.run_console_command("execute if predicate demo:storm"), ["Test failed"]);
+        game.weather.strength = 1.;
+        game.tick();
+        assert_eq!(game.run_console_command("execute if predicate demo:storm"), ["Test passed"]);
+        assert_eq!(game.run_console_command("execute in the_nether if predicate demo:storm"), ["Test failed"]);
         check(&mut game, Some(Mending));
         write(gift, r#"{"values":["silk_touch"]}"#);
         assert_eq!(game.run_console_command("reload"), ["Reloading!"]);

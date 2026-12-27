@@ -345,12 +345,21 @@ impl Server<'_> {
             return Ok(caught.into_iter().collect());
         }
         if let Some(key) = crate::world::loot::builtin_table_key(id) {
-            // The random sequence belongs to the server's main level.
-            // Conditions and maps belong to the command's source level.
+            // The server keeps the sequence and map numbers on its active
+            // world. Explorer searches and conditions use the source level.
             let level = self.level_of(source.dimension).unwrap_or(active);
             let seed = self.levels[active].world.generator.seed;
             let mut rng = *self.levels[active].world.loot_sequences.get(seed, id);
-            let items = self.levels[level].world.roll_level_items(&key, &mut rng, Some(roll.origin.floor().as_ivec3()));
+            let mut maps = std::mem::take(&mut self.levels[active].world.maps);
+            let packs = crate::datapack::active::active();
+            let items = self.with_roll_context(source, &roll, &mut rng, |ctx| {
+                let generator = &self.levels[level].world.generator;
+                let at = roll.origin.floor().as_ivec3();
+                crate::world::loot::roll_items_in(&key, ctx, packs.as_deref(), &mut |s| {
+                    maps.explorer_stack(generator, at, s, 50)
+                })
+            });
+            self.levels[active].world.maps = maps;
             *self.levels[active].world.loot_sequences.get(seed, id) = rng;
             return Ok(items);
         }

@@ -148,17 +148,6 @@ impl Breaks {
 }
 
 impl Game {
-    /// Publish the clock and faded weather before player actions, block
-    /// drops and the mob pass, in the focused level and background levels.
-    pub(super) fn update_level_environment(&mut self) {
-        let weather = self.dimension.can_have_weather();
-        self.world.raining = weather && self.weather.is_raining();
-        self.world.rain_level = if weather { self.weather.rain_level() } else { 0.0 };
-        self.world.thunder_level = if weather { self.weather.thunder_level() } else { 0.0 };
-        self.world.loot_day_time = Some(self.day_ticks());
-        self.mobs.entities.set_loot_level(&self.world);
-    }
-
     /// Game loot runs inside the world or entities' mutable tick, where
     /// lending them the command server would alias the same level. Share
     /// one read-only view after the tick functions have run.

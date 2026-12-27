@@ -233,6 +233,58 @@ fn pack_conditions_follow_the_loaded_dimension_clock_and_edited_origin() {
 }
 
 #[test]
+fn a_builtin_chests_children_see_the_commands_clock_player_and_exact_position() {
+    use voxelcraft::agent::PermissionLevel;
+    use voxelcraft::datapack::game_loot;
+
+    let _held = lock();
+    let dir = world_dir("pack-context", "command-child");
+    let child = table(&[
+        pool(
+            Item::DIAMOND,
+            r#"{"type":"environment_attribute_check","attribute":"visual/moon_phase","value":"third_quarter"}"#,
+        ),
+        pool(Item::EMERALD, r#"{"type":"location_check","predicate":{"position":{"x":1.25,"y":129.0,"z":1.75}}}"#),
+        pool(
+            Item::IRON_INGOT,
+            r#"{"type":"entity_properties","entity":"this","predicate":{"minecraft:entity_type":"minecraft:player"}}"#,
+        ),
+    ]);
+    pack(
+        &dir,
+        "children",
+        &[
+            ("data/minecraft/loot_table/chests/trial_chambers/reward_common.json", &child),
+            ("data/minecraft/loot_table/chests/trial_chambers/reward_rare.json", &child),
+            ("data/minecraft/loot_table/chests/trial_chambers/reward_unique.json", &child),
+        ],
+    );
+    let _manager = install(&dir);
+    let loot = game_loot::registries().unwrap();
+    assert!(loot.errors.is_empty(), "{:?}", loot.errors);
+    let mut w = world();
+    w.loot_day_time = Some(0);
+    let mut entities = Entities::new(3);
+    let mut s = PlayerSession::new(PlayerId::HOST, DVec3::new(1.25, 129., 1.75));
+    let rules = GameRules::default();
+    let mut server = Server::new(
+        vec![PlayerRef { name: "Ada".into(), selected: 0, session: &mut s }],
+        Dimension::Overworld,
+        vec![LevelRef { dimension: Dimension::Overworld, world: &mut w, entities: &mut entities }],
+        &rules,
+        4,
+    );
+    server.loot.registries = Some(&loot);
+    server.loot.day_time = Some(54_000);
+    let report = server.run(0, PermissionLevel::Owners, "loot give @s loot minecraft:chests/trial_chambers/reward");
+    assert!(report.errors.is_empty(), "{report:?}");
+    for item in [Item::DIAMOND, Item::EMERALD, Item::IRON_INGOT] {
+        assert!(s.inventory.slots.iter().flatten().any(|stack| stack.item == item), "{item:?} {report:?}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn nether_environment_uses_registry_defaults_only_for_missing_positions() {
     use serde_json::json;
     use voxelcraft::datapack::game_loot::WorldEnv;

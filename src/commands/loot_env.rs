@@ -212,7 +212,7 @@ impl Env for LevelEnv<'_, '_> {
     }
 
     fn thundering(&self) -> bool {
-        self.server.loot.thundering
+        self.dimension.can_have_weather() && self.server.loot.thundering
     }
 
     fn clock(&self, clock: &str) -> Option<i64> {
@@ -384,43 +384,52 @@ impl<'a> Server<'a> {
             let world = &mut *self.levels[active].world;
             *world.loot_sequences.get(world.generator.seed, key)
         });
-        let items = {
-            let env = LevelEnv::new(self, source.dimension);
-            let view = |t: Option<Target>| t.filter(|&t| self.exists(t)).map(|t| env.view(t));
-            let this = view(roll.this);
-            let killer = view(roll.killer);
-            let player = view(roll.killer.filter(|t| matches!(t, Target::Player(_))));
+        let items = if let Some(s) = sequence.as_mut() {
+            self.with_roll_context(source, roll, s, |ctx| table.roll(ctx))
+        } else {
             let mut level_rng = self.loot.rng.borrow_mut();
-            let mut fallback = RngRandom(&mut level_rng);
-            let random: &mut dyn Random = match sequence.as_mut() {
-                Some(s) => s,
-                None => &mut fallback,
-            };
-            let mut ctx = Ctx::new(&env, random);
-            ctx.registries = self.loot.registries;
-            ctx.this = this.as_ref();
-            ctx.origin = Some(roll.origin);
-            ctx.tool = roll.tool;
-            ctx.block_state = roll.block.and_then(|p| env.block(p));
-            ctx.block_entity = roll.block;
-            if roll.kill {
-                ctx.attacker = killer.as_ref();
-                ctx.direct_attacker = killer.as_ref();
-                ctx.attacking_player = player.as_ref();
-                ctx.damage = Some(loot_data::DamageView {
-                    kind: "minecraft:magic".into(),
-                    direct: None,
-                    source: None,
-                    position: None,
-                });
-            }
-            table.roll(&mut ctx)
+            self.with_roll_context(source, roll, &mut RngRandom(&mut level_rng), |ctx| table.roll(ctx))
         };
         if let (Some(key), Some(s)) = (&table.random_sequence, sequence) {
             let world = &mut *self.levels[active].world;
             *world.loot_sequences.get(world.generator.seed, key) = s;
         }
         items
+    }
+
+    /// A child supplied by a pack inherits the same command parameters
+    /// whether the outer table came from the pack or a built-in chest.
+    pub(super) fn with_roll_context<T>(
+        &self,
+        source: &Source,
+        roll: &PackRoll,
+        random: &mut dyn Random,
+        f: impl FnOnce(&mut Ctx) -> T,
+    ) -> T {
+        let env = LevelEnv::new(self, source.dimension);
+        let view = |t: Option<Target>| t.filter(|&t| self.exists(t)).map(|t| env.view(t));
+        let this = view(roll.this);
+        let killer = view(roll.killer);
+        let player = view(roll.killer.filter(|t| matches!(t, Target::Player(_))));
+        let mut ctx = Ctx::new(&env, random);
+        ctx.registries = self.loot.registries;
+        ctx.this = this.as_ref();
+        ctx.origin = Some(roll.origin);
+        ctx.tool = roll.tool;
+        ctx.block_state = roll.block.and_then(|p| env.block(p));
+        ctx.block_entity = roll.block;
+        if roll.kill {
+            ctx.attacker = killer.as_ref();
+            ctx.direct_attacker = killer.as_ref();
+            ctx.attacking_player = player.as_ref();
+            ctx.damage = Some(loot_data::DamageView {
+                kind: "minecraft:magic".into(),
+                direct: None,
+                source: None,
+                position: None,
+            });
+        }
+        f(&mut ctx)
     }
 }
 
