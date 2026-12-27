@@ -370,6 +370,150 @@ fn a_failed_write_is_retried_before_the_level_file_is_written() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn a_partial_patch_retries_a_failed_read_without_overwriting_the_record() {
+    let dir = temp("patch-read");
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    let pos = IVec3::new(3, -1, 4);
+    store.queue([(pos, Patch { generation: 1, ..Patch::replace(full(pos)) })]);
+    store.flush().unwrap();
+    let path = dir.join(file_name(region_of(pos)));
+    let before = fs::read(&path).unwrap();
+
+    // The record is intact and the file can still be written, but a read
+    // through the store's handle now gets a real I/O error.
+    let file = lock(&store.shared.files).open[&region_of(pos)].clone();
+    let mut write_only = OpenOptions::new().write(true).open(&path).unwrap();
+    let read_error = write_only.read_exact(&mut [0]).unwrap_err();
+    lock(&file).file = write_only;
+    let late = props(&[("items", "late")]);
+    store.queue([(pos, Patch { append: vec![late.clone()], generation: 2, ..Default::default() })]);
+    let level = dir.join("level.txt");
+    let save = |store: &RegionStore| {
+        let level = level.clone();
+        store.after_writes(move || fs::write(level, "save_generation=2\n"));
+    };
+    save(&store);
+    let result = store.flush();
+    assert!(fs::read(&path).unwrap() == before, "the original record, table and save generation must stay intact");
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("r.0.0.vxr") && error.contains(&pos.to_string()), "{error}");
+    assert!(error.contains(&read_error.to_string()), "{error}");
+    assert!(!level.exists());
+    assert_eq!(store.stats().0, 1, "the append waits for retry");
+    assert_eq!(store.stats().1, 1, "only the original record was written");
+    assert!(store.read(pos).is_none(), "an append alone isn't the saved chunk");
+    assert_eq!(store.take_notices().len(), 1);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "an I/O error isn't damage");
+
+    lock(&file).file = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+    drop(file);
+    let mut expected = full(pos);
+    expected.entities.push(late);
+    same(&store.read(pos).unwrap(), &expected);
+    save(&store);
+    store.flush().unwrap();
+    assert!(level.exists());
+    assert_eq!(store.stats().0, 0);
+    drop(store);
+    let (store, damage) = RegionStore::open(&dir, true).unwrap();
+    assert!(damage.is_empty());
+    assert_eq!(store.generation(), 2);
+    same(&store.read(pos).unwrap(), &expected);
+    drop(store);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_partial_patch_requires_a_decodable_record_but_a_replacement_does_not() {
+    let dir = temp("patch-decode");
+    fs::create_dir_all(&dir).unwrap();
+    let pos = IVec3::new(1, 2, 3);
+    let path = dir.join(file_name(region_of(pos)));
+    let (mut file, _) = RegionFile::open(&path, true).unwrap().unwrap();
+    let mut newer = encode(pos, &full(pos));
+    newer[0] = NAMED_VERSION + 1;
+    file.write(slot_of(pos), Some(&newer)).unwrap(); // valid framing and checksum
+    drop(file);
+    let before = fs::read(&path).unwrap();
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    store.queue([(pos, Patch { blocks: Some(None), ..Default::default() })]);
+    let error = store.flush().unwrap_err().to_string();
+    assert!(error.contains("newer version"), "{error}");
+    assert!(fs::read(&path).unwrap() == before, "clearing blocks must not delete the entire record");
+    assert_eq!(store.stats(), (1, 0, 0));
+    store.queue([(pos, Patch::replace(full(pos)))]);
+    store.flush().unwrap();
+    drop(store);
+    let (store, damage) = RegionStore::open(&dir, true).unwrap();
+    assert!(damage.is_empty());
+    same(&store.read(pos).unwrap(), &full(pos));
+    drop(store);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_bad_checksum_blocks_the_partial_patch_but_not_its_neighbor() {
+    let dir = temp("patch-checksum");
+    fs::create_dir_all(&dir).unwrap();
+    let (a, b) = (IVec3::ZERO, IVec3::X);
+    let path = dir.join(file_name(region_of(a)));
+    let (mut file, _) = RegionFile::open(&path, true).unwrap().unwrap();
+    file.write(slot_of(a), Some(&encode(a, &full(a)))).unwrap();
+    let entry = file.table[slot_of(a)];
+    // Change the payload's version byte without updating the checksum.
+    file.file.seek(SeekFrom::Start(u64::from(entry.0) * SECTOR + 16)).unwrap();
+    file.file.write_all(&[0]).unwrap();
+    drop(file);
+
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    store.queue([
+        (a, Patch { blocks: Some(None), generation: 2, ..Default::default() }),
+        (b, Patch { generation: 1, ..Patch::replace(full(b)) }),
+    ]);
+    let error = store.flush().unwrap_err().to_string();
+    assert!(error.contains("a chunk record is damaged"), "{error}");
+    assert_eq!(store.stats().0, 1);
+    drop(store);
+
+    let (mut file, damage) = RegionFile::open(&path, false).unwrap().unwrap();
+    assert!(damage.is_none());
+    assert_eq!(file.generation, 1, "only the neighbor's generation was written");
+    assert_eq!(file.table[slot_of(a)], entry);
+    assert_eq!(file.read(slot_of(a)).unwrap_err().kind(), io::ErrorKind::InvalidData);
+    same(&decode(b, &file.read(slot_of(b)).unwrap().unwrap()).unwrap(), &full(b));
+    drop(file);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_partial_patch_distinguishes_an_inaccessible_region_from_a_missing_record() {
+    let dir = temp("patch-missing");
+    let pos = IVec3::new(1, 2, 3);
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    let blocker = dir.join(file_name(region_of(pos)));
+    fs::create_dir_all(&blocker).unwrap();
+    let batch = props(&[("items", "first")]);
+    store.queue([(pos, Patch { append: vec![batch.clone()], ..Default::default() })]);
+    assert!(store.flush().is_err());
+    assert!(store.read(pos).is_none(), "the store can't tell whether a record exists");
+
+    // Once the path is accessible, the missing slot really is empty.
+    fs::remove_dir(&blocker).unwrap();
+    let expected = ChunkRecord { entities: vec![batch], ..Default::default() };
+    same(&store.read(pos).unwrap(), &expected);
+    store.after_writes(|| Ok(()));
+    store.flush().unwrap();
+    same(&store.read(pos).unwrap(), &expected);
+    store.queue([(pos, Patch { entities: Some(Vec::new()), ..Default::default() })]);
+    store.flush().unwrap();
+    drop(store);
+    let (store, damage) = RegionStore::open(&dir, true).unwrap();
+    assert!(damage.is_empty() && store.stored_at_open().is_empty());
+    drop(store);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Review fix S4: one region file that can't be opened is moved aside and
 /// regenerates; the dimension's other regions load.
 #[test]

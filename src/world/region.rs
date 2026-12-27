@@ -584,7 +584,9 @@ impl RegionFile {
         let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
         self.file.seek(SeekFrom::Start(u64::from(off) * SECTOR))?;
         let mut frame = vec![0u8; size as usize];
-        self.file.read_exact(&mut frame).map_err(|_| bad("it is cut off"))?;
+        // Only a short read is evidence of truncation. Keep other I/O
+        // errors distinct so a reader won't discard a healthy slot.
+        self.file.read_exact(&mut frame)?;
         if frame.len() < 16 || &frame[..4] != RECORD_MAGIC {
             return Err(bad("a chunk record is malformed"));
         }
@@ -1147,6 +1149,9 @@ impl RegionReader {
                         .notices
                         .push(format!("A region file couldn't be read ({e}); its chunks regenerate."));
                     drop(files);
+                    if !patch.is_total() {
+                        return None;
+                    }
                 }
                 Ok(Some(region_file)) => {
                     drop(files);
@@ -1172,7 +1177,8 @@ impl RegionReader {
                                     lock(&shared.queue)
                                         .notices
                                         .push(format!("A saved chunk couldn't be read ({e}); it regenerates."));
-                                    None
+                                    // A queued partial patch isn't a complete record.
+                                    return None;
                                 }
                             }
                         }
@@ -1330,21 +1336,28 @@ fn write_loop(shared: &Shared) {
     }
 }
 
+/// Only a missing slot or a complete replacement can start from an empty
+/// record. Decode and encode outside the file lock, as on the read path.
+fn patched_payload(file: &Mutex<RegionFile>, pos: IVec3, patch: &Patch) -> io::Result<Option<Vec<u8>>> {
+    let base = if patch.is_total() { None } else { lock(file).read(slot_of(pos))? };
+    let mut record = match base {
+        Some(payload) => decode(pos, &payload).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?,
+        None => ChunkRecord::default(),
+    };
+    patch.apply(&mut record);
+    Ok((!record.is_empty()).then(|| encode(pos, &record)))
+}
+
 /// Writes one region's patches; whether all of them are on disk. Those that
 /// failed go back to the queue's failed patches.
 fn write_region(shared: &Shared, region: IVec2, patches: &[(IVec3, Arc<Patch>)]) -> bool {
     let mut errors = Vec::new();
-    let generation = patches.iter().map(|(_, p)| p.generation).max().unwrap_or(0);
     let file = {
         let mut files = lock(&shared.files);
         files
             .get(&shared.dir, region, true)
             .and_then(|file| file.ok_or_else(|| io::Error::other("region files are created on write")))
-    }
-    .and_then(|file| {
-        lock(&file).mark(generation)?;
-        Ok(file)
-    });
+    };
     let file = match file {
         Ok(file) => file,
         Err(e) => {
@@ -1361,31 +1374,25 @@ fn write_region(shared: &Shared, region: IVec2, patches: &[(IVec3, Arc<Patch>)])
         }
     };
     for (pos, patch) in patches {
-        let mut record = ChunkRecord::default();
-        if !patch.is_total() {
-            // A partial patch builds on the record on disk; one that
-            // doesn't read is replaced (the reader already said so).
-            let read = lock(&file).read(slot_of(*pos));
-            if let Ok(Some(payload)) = read
-                && let Ok(r) = decode(*pos, &payload)
-            {
-                record = r;
-            }
-        }
-        patch.apply(&mut record);
-        let payload = (!record.is_empty()).then(|| encode(*pos, &record));
+        let payload = patched_payload(&file, *pos, patch);
         let mut file = lock(&file);
-        let result = file.write(slot_of(*pos), payload.as_deref());
+        let result = payload.and_then(|payload| {
+            // A failed read must not make an old record look newer than
+            // the level file during recovery.
+            file.mark(patch.generation)?;
+            file.write(slot_of(*pos), payload.as_deref())?;
+            Ok(payload.map_or(0, |p| p.len() as u64))
+        });
         let mut q = lock(&shared.queue);
         q.writing.remove(pos);
         match result {
-            Ok(()) => {
+            Ok(bytes) => {
                 q.written += 1;
-                q.bytes += payload.map_or(0, |p| p.len() as u64);
+                q.bytes += bytes;
             }
             Err(e) => {
                 q.failed.insert(*pos, (**patch).clone());
-                errors.push(format!("{}: {e}", file_name(region)));
+                errors.push(format!("{} (chunk {pos}): {e}", file_name(region)));
             }
         }
     }
