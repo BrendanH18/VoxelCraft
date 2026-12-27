@@ -1726,6 +1726,12 @@ impl World {
                             // v0.16 Track A: unsupported chorus breaking.
                             || family == i64::from(super::end_blocks::CHORUS_PLANT.0)
                             || family == i64::from(super::end_blocks::CHORUS_FLOWER.0)
+                            // Sculk phase changes, shrieks and blooms are keyed by
+                            // the listener's base block, independent of its state.
+                            || family == i64::from(super::cave_blocks::SCULK_SENSOR.0)
+                            || family == i64::from(super::cave_blocks::CALIBRATED_SCULK_SENSOR.0)
+                            || family == i64::from(super::cave_blocks::SCULK_SHRIEKER.0)
+                            || family == i64::from(super::cave_blocks::SCULK_CATALYST.0)
                             // A lectern's page-turn pulse (`LecternBlock.tick`).
                             || family == i64::from(Block::LECTERN.0)
                             || family == i64::from(super::eyeblossom::OPEN.0)

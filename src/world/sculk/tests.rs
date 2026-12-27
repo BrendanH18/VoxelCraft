@@ -1,8 +1,11 @@
 use super::*;
 use crate::world::{
+    GENERATION_KEY, REGION_KEY,
     block::Facing,
     chunk::ChunkData,
     overworld_blocks::AMETHYST_BLOCK,
+    region::RegionStore,
+    storage::{LevelInfo, Storage},
     terrain::Generator,
     vibration::{EventSource, GameEvent},
 };
@@ -316,6 +319,162 @@ fn listener_state_saves_and_reloads() {
     assert_eq!(other.sculk.entities[&shrieker.to_array()].warning, 2);
     assert_eq!(other.sculk.entities[&catalyst.to_array()].cursors.len(), 1);
     assert_eq!(SculkEntity::load(&w.sculk_entity(P).unwrap().save()).vibration, saved);
+}
+
+fn regions(disk: &Storage) -> RegionStore {
+    let (store, damage) = RegionStore::open_for(disk, true).unwrap();
+    assert!(damage.is_empty());
+    store
+}
+
+fn restart(mut w: World, disk: &Storage) -> World {
+    w.save_records(Vec::new());
+    w.flush_regions().unwrap();
+    let props = [
+        (REGION_KEY.into(), w.region_chunks_to_string()),
+        (GENERATION_KEY.into(), w.save_generation().to_string()),
+        ("redstone".into(), w.redstone_to_string()),
+        ("sculk".into(), w.sculk_to_string()),
+    ]
+    .into();
+    disk.save_level(&LevelInfo { seed: w.generator.seed, player: None, props }).unwrap();
+    drop(w);
+
+    let level = disk.load_level().unwrap();
+    let props = level.props;
+    let mut w = World::new_headless(Arc::new(Generator::new(level.seed)), Default::default(), 2);
+    let owned = World::parse_region_chunks(&props[REGION_KEY]);
+    w.attach_regions(regions(disk), Some(owned), props[GENERATION_KEY].parse().unwrap(), true);
+    w.load_redstone(&props["redstone"]);
+    w.load_sculk(&props["sculk"]);
+    // SavedTick.unpack counts the remaining delay from the chunk's return.
+    tick(&mut w, 100);
+    assert!(w.load_chunk_now(chunk_of(P)));
+    w
+}
+
+#[test]
+fn sculk_ticks_resume_after_saving_loaded_and_unloaded_listeners() {
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("voxelcraft-sculk-ticks-{}-{nonce}", std::process::id()));
+    let disk = Storage::new(&dir);
+    let mut w = world();
+    w.attach_regions(regions(&disk), Some(Default::default()), 0, true);
+    let calibrated = P + IVec3::X * 4;
+    let shrieker = P + IVec3::Z * 12;
+    let catalyst = P - IVec3::Z * 12;
+    w.set_block(P, cb::SCULK_SENSOR);
+    w.set_block(calibrated, cb::calibrated_sensor(Facing::West, Phase::Inactive, true));
+    w.set_block(shrieker, cb::sculk_shrieker(false, true, true));
+    w.set_block(catalyst, cb::SCULK_CATALYST);
+    let event = center(P + IVec3::X * 2);
+    w.emit_game_event(event, GameEvent::BlockPlace, player(), Some(Block::STONE));
+    tick(&mut w, 2);
+    w.try_shriek(shrieker, PlayerId(3));
+    let mut tracker = WardenSpawnTracker::default();
+    let mut players = [ShriekPlayer {
+        id: PlayerId(3),
+        pos: center(shrieker),
+        alive: true,
+        spectator: false,
+        untargetable: false,
+        tracker: &mut tracker,
+    }];
+    w.resolve_shrieks(&mut players, |_| false);
+    assert!(w.sculk_catalyst_death(center(catalyst), 0));
+
+    // A strict template can paste these same states without a timer.
+    let idle = [P, calibrated, shrieker, catalyst].map(|p| {
+        let block = w.get_block(p).unwrap();
+        let copy = p + IVec3::X * 8;
+        assert!(w.place_template_block(copy, block, true, true));
+        (copy, block)
+    });
+
+    // All four started together. Save with them loaded, then unload during
+    // the bloom and again during the calibrated sensor's cooldown. Only
+    // the listener data moves to the region. Timers stay in the level file.
+    tick(&mut w, 3);
+    w = restart(w, &disk);
+    for age in 3..=91 {
+        if matches!(age, 5 | 15) {
+            w.unload_test_column(glam::IVec2::ZERO);
+            assert!(w.get_block(P).is_none());
+            assert!(w.sculk_entity(P).is_none());
+            tick(&mut w, 100);
+            w = restart(w, &disk);
+        }
+        // Java 26.4.1 SculkSensorBlock.tick and the calibrated sensor's
+        // shorter getActiveTicks, counting only ticks with the chunk loaded.
+        let expected = |active| {
+            if age < active {
+                Phase::Active
+            } else if age < active + 10 {
+                Phase::Cooldown
+            } else {
+                Phase::Inactive
+            }
+        };
+        assert_eq!(phase(&w, P), expected(30), "sensor at {age}");
+        assert_eq!(w.redstone_power(P + IVec3::Z), if age < 30 { 12 } else { 0 });
+        assert_eq!(w.container_signal(P), Some(if age < 30 { 13 } else { 0 }));
+        assert_eq!(
+            w.get_block(calibrated),
+            Some(cb::calibrated_sensor(Facing::West, expected(10), true)),
+            "calibrated sensor at {age}"
+        );
+        assert_eq!(w.redstone_power(calibrated + IVec3::Z), if age < 10 { 14 } else { 0 });
+        assert_eq!(w.get_block(catalyst), Some(cb::sculk_catalyst(age < 8)), "bloom at {age}");
+        assert_eq!(w.get_block(shrieker), Some(cb::sculk_shrieker(age < 90, true, true)), "shriek at {age}");
+        let reply = (age == 90).then_some(ShriekerResponse { pos: shrieker, warning: 1 });
+        assert_eq!(w.take_shrieker_responses(), reply.as_slice(), "response at {age}");
+        tick(&mut w, 1);
+    }
+    for (copy, block) in idle {
+        assert_eq!(w.get_block(copy), Some(block), "a strict paste stays idle");
+        assert!(!w.redstone_tick_scheduled(copy));
+    }
+    // All the listeners can start again. With warnings disabled, the
+    // second shriek must not replay the saved response.
+    w.emit_game_event(event, GameEvent::Step, player(), None);
+    w.rules.spawn_wardens = false;
+    w.try_shriek(shrieker, PlayerId(3));
+    assert!(w.sculk_catalyst_death(center(catalyst), 0));
+    tick(&mut w, 2);
+    assert_eq!(phase(&w, P), Phase::Active);
+    assert_eq!(phase(&w, calibrated), Phase::Active);
+    assert_eq!(w.container_signal(P), Some(1));
+    assert_eq!(w.get_block(shrieker), Some(cb::sculk_shrieker(true, true, true)));
+    assert_eq!(w.get_block(catalyst), Some(cb::sculk_catalyst(true)));
+    tick(&mut w, 88);
+    assert_eq!(w.get_block(shrieker), Some(cb::sculk_shrieker(false, true, true)));
+    assert_eq!(w.get_block(catalyst), Some(cb::SCULK_CATALYST));
+    assert!(w.take_shrieker_responses().is_empty());
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn legacy_sculk_ticks_only_accept_the_four_saved_block_families() {
+    let mut w = world();
+    // The old records use the default block ID even for wet, directed
+    // or active variants. Neither state IDs nor other cave blocks qualify.
+    for id in [11265, 11268, 11276, 11520] {
+        let entry = format!("t,16,140,16,7,0,1,{id}");
+        w.load_redstone(&format!("v1,80,1|{entry}"));
+        assert_eq!(w.redstone_to_string(), format!("v2,80,1|{entry}"));
+    }
+    for id in [11264, 11266, 11267, 11269, 11278, 11521, 11544, 11268 + 65536] {
+        w.load_redstone(&format!("v2,80,1|t,16,140,16,7,0,1,{id}"));
+        assert_eq!(w.redstone_to_string(), "v2,80,1", "invalid family {id}");
+    }
+
+    // A newer region record can already hold a different listener at P.
+    // A sensor tick must never end a catalyst's bloom.
+    w.set_block(P, cb::sculk_catalyst(true));
+    w.load_redstone("v2,80,1|t,16,140,16,1,0,1,11268");
+    tick(&mut w, 1);
+    assert_eq!(w.get_block(P), Some(cb::sculk_catalyst(true)));
 }
 
 #[test]
