@@ -1279,8 +1279,7 @@ impl Mob {
             return false;
         }
         let speed = self.goal_speed(melee_traits(self.kind).0);
-        self.walk_to(world, v.pos.floor().as_ivec3(), 0, speed, true)
-            || crate::entity::endermite::within_melee(self.pos, self.shape(), v.pos, v.shape)
+        self.walk_to(world, v.pos.floor().as_ivec3(), 0, speed, true) || self.in_melee_reach(v.pos, v.shape)
     }
 
     /// `MeleeAttackGoal.canContinueToUse`; the spider's `SpiderAttackGoal`
@@ -1341,8 +1340,7 @@ impl Mob {
         let wish = self.pursue(world, v.pos, speed, sees || unseen, true, rng);
         let h = self.hostile_goals_mut();
         h.next_attack = (h.next_attack - 1).max(0);
-        if h.next_attack <= 0 && crate::entity::endermite::within_melee(self.pos, self.shape(), v.pos, v.shape) && sees
-        {
+        if h.next_attack <= 0 && sees && self.in_melee_reach(v.pos, v.shape) {
             self.hostile_goals_mut().next_attack = melee_interval(self.kind);
             self.attack_cooldown = 1.0;
             // v1.2 Track 2: `IronGolem.doHurtTarget`.

@@ -3069,10 +3069,10 @@ impl Mob {
             if outcome.heal > 0.0 {
                 self.health = (self.health + outcome.heal).min(self.max_health());
             }
-            // `onAttributeUpdated(MAX_HEALTH)` when Health Boost runs out.
+            // `LivingEntity.onAttributeUpdated(MAX_HEALTH)` also runs when
+            // a weaker hidden boost takes over. Its modifier is already live.
             if self.effects.max_health_bonus() < boosted {
-                let base = self.mount.as_ref().map_or(self.max_health(), |s| s.max_health);
-                self.health = self.health.min(base + self.effects.max_health_bonus());
+                self.health = self.health.min(self.max_health());
             }
             // v1.0 gap Track 8d: each effect hurts on its own
             // (`hurtServer(magic, 1)`, `hurtServer(wither, 1)`), so the hurt
@@ -3397,11 +3397,6 @@ impl Mob {
                 p.reset_fall();
             }
             self.honey_sliding = true;
-        }
-        let wolf_fall = self.wolf_armor.as_mut().map_or(0.0, |s| std::mem::take(&mut s.pending_fall));
-        if wolf_fall > 0.0 {
-            let cause = std::mem::replace(&mut self.pending_fall_cause, Cause::FALL);
-            self.damage_from(wolf_fall, cause, rng);
         }
         self.take_fall(rng);
         // R11: `FarmlandBlock.fallOn` for a landing mob (the world applies
@@ -4212,14 +4207,19 @@ impl Mob {
         let goal = self.hunt?;
         let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
         let dist = flat.length();
+        let eye = goal + DVec3::Y * self.hunt_eye;
+        let can_strike = self.attack_cooldown <= 0.0
+            && self.kind.is_zombie()
+            && self.zombie_goals().and_then(|g| g.villager).is_some_and(|(_, shape)| self.in_melee_reach(goal, shape));
+        let sees = (can_strike || dist > 0.9) && line_of_sight(world, self.look_eye(), eye);
+        if can_strike && sees {
+            self.attack_cooldown = ATTACK_COOLDOWN;
+            self.attack_anim = 0.4;
+            self.strike = true;
+        }
         if dist > 1e-4 {
             // `MeleeAttackGoal.tick`: `setLookAt(target, 30, 30)`.
-            self.set_look_at(goal + DVec3::Y * self.hunt_eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
-            if dist <= 1.5 && self.attack_cooldown <= 0.0 && self.kind.is_zombie() {
-                self.attack_cooldown = ATTACK_COOLDOWN;
-                self.attack_anim = 0.4;
-                self.strike = true;
-            }
+            self.set_look_at(eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
             if dist <= 0.9 {
                 return Some((None, 0.0));
             }
@@ -4229,7 +4229,6 @@ impl Mob {
             } else {
                 self.kind.chase_speed()
             };
-            let sees = line_of_sight(world, self.look_eye(), goal + DVec3::Y * self.hunt_eye);
             return Some((self.pursue(world, goal, speed, sees, true, rng), speed));
         }
         None
@@ -4695,7 +4694,7 @@ impl Mob {
         self.burn_timer += dt;
         if self.burn_timer >= 1.0 && self.alive() {
             self.burn_timer -= 1.0;
-            self.damage_from(if sunburn { 2.0 } else { 1.0 }, Cause::ON_FIRE, rng);
+            self.damage_from(1.0, Cause::ON_FIRE, rng);
         }
     }
 }

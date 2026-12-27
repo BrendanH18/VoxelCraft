@@ -260,6 +260,10 @@ impl Mob {
             .kind
             .nav_caps((shape.half_width * 2.0) as f32, shape.height as f32)
             .follow_range(self.follow_range() as f32);
+        // `WalkNodeEvaluator` plans steps with the same attribute as movement.
+        if let Some(step) = self.changed_attribute("step_height") {
+            caps.step = step as f32;
+        }
         // R10 (MOB-02b): `Bee.createNavigation`'s `setRequiredPathLength(48)`
         // (`getMaxPathLength` is the larger of it and the follow range).
         if self.kind == MobKind::Bee {

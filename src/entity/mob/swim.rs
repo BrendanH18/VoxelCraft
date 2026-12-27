@@ -345,8 +345,14 @@ impl Mob {
     pub(crate) fn step_height(&self) -> f64 {
         // v1.8 Track 6: with `/attribute`'s changes.
         let own = match self.kind {
-            // R12e: `Drowned.createAttributes`' 1.0 too.
-            MobKind::Turtle | MobKind::Axolotl | MobKind::Frog | MobKind::Drowned => 1.0,
+            // Java 26.4.1: `Ravager` and `CopperGolem` also set a base of
+            // one in `createAttributes`, before any command modifiers.
+            MobKind::Turtle
+            | MobKind::Axolotl
+            | MobKind::Frog
+            | MobKind::Drowned
+            | MobKind::Ravager
+            | MobKind::CopperGolem => 1.0,
             // `AbstractHorse.createBaseHorseAttributes` (v1.0 Track 7);
             // camels set 1.5.
             k if super::super::mounts::camel_like(k) => 1.5,

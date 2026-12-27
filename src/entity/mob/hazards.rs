@@ -348,20 +348,25 @@ impl Mob {
         if landed {
             let distance = std::mem::take(&mut self.fall_distance);
             let below = world.block(super::super::item::below_pos(self.pos));
-            self.note_landing(below, distance);
-            // `Entity.checkFallDamage` calls `fallOn` only after a fall.
-            if distance > 0.0
-                && let Some(l) = landing(below)
-            {
-                let fallen = l.fallen(distance);
-                let damage = self.fall_damage(fallen, l.modifier);
-                if damage > 0.0 {
-                    self.pending_fall += damage;
-                    self.pending_fall_cause = l.cause;
-                }
-                if self.kind == MobKind::Creeper {
-                    self.fuse = creeper_fall_fuse(self.fuse, fallen);
-                }
+            self.land_after_fall(below, distance);
+        }
+    }
+
+    /// `Entity.checkFallDamage` for the ordinary and wolf fall trackers.
+    /// Both queue the hit for `take_fall`, including the landing block's cause.
+    pub(in crate::entity) fn land_after_fall(&mut self, below: Option<Block>, distance: f64) {
+        self.note_landing(below, distance);
+        if distance > 0.0
+            && let Some(l) = landing(below)
+        {
+            let fallen = l.fallen(distance);
+            let damage = self.fall_damage(fallen, l.modifier);
+            if damage > 0.0 {
+                self.pending_fall += damage;
+                self.pending_fall_cause = l.cause;
+            }
+            if self.kind == MobKind::Creeper {
+                self.fuse = creeper_fall_fuse(self.fuse, fallen);
             }
         }
     }
@@ -829,6 +834,24 @@ mod tests {
         mob.was_in_powder_snow = false;
         world.set(glam::IVec3::Y, crate::world::scaffolding::POWDER_SNOW);
         assert!(!burns(&world, &c, &mut mob));
+    }
+
+    /// Java 26.4.1: `Mob.burnUndead` only ignites. `Entity.baseTick` deals
+    /// the same one point of on-fire damage in sunlight and in shade.
+    #[test]
+    fn sunlight_uses_ordinary_burning_damage() {
+        let world = Grid::flat(1);
+        let mut m = Mob::new(MobKind::Zombie, DVec3::new(0.5, 1.0, 0.5), 0.0);
+        let mut rng = Rng::new(42);
+        let mut events = Vec::new();
+        for (daylight, health) in [(1.0, 19.0), (1.0, 18.0), (0.0, 17.0)] {
+            let ctx = crate::entity::Ctx::overworld(vec![], daylight);
+            for _ in 0..20 {
+                m.update(0.05, &world, &ctx, &mut rng, &mut events);
+            }
+            assert!(m.burning);
+            assert_eq!(m.health, health);
+        }
     }
 
     /// `Mob.burnUndead`: a helmet keeps the sun off and wears instead.

@@ -411,6 +411,65 @@ fn mobs_have_javas_default_attributes() {
     assert!(g.ok(&format!("attribute {zombie} minecraft:knockback_resistance get")).ends_with(" is 0.75"));
 }
 
+/// Java 26.4.1: a step modifier and both fall attributes still apply on
+/// the first move after saving beside a ledge or in midair.
+#[test]
+fn mob_movement_attributes_act_after_reloading() {
+    use voxelcraft::entity::{Ctx, MobKind};
+    use voxelcraft::simulation::lighting::SpawnLight;
+    let mut g = Game::new();
+    for (kind, z) in [(MobKind::Ravager, 4), (MobKind::CopperGolem, 8)] {
+        let ledge = IVec3::new(13, 150, z);
+        for dx in -3..=0 {
+            g.world.set_block(ledge + IVec3::new(dx, -1, 0), Block::STONE);
+        }
+        g.world.set_block(ledge, Block::STONE);
+        g.world.set_block(ledge + IVec3::Y, Block::STONE);
+        let feet = ledge.as_dvec3() + DVec3::new(-kind.shape().half_width - 0.1, 0.0, 0.5);
+        g.entities.spawn(kind, feet);
+        let m = g.entities.mobs.last_mut().unwrap();
+        m.persistent = true;
+        m.on_ground = true;
+        m.vel = DVec3::new(6.0, -1.568, 0.0);
+        let target = format!("@e[type={},limit=1]", kind.name());
+        g.ok(&format!("attribute {target} step_height modifier add test:step 1 add_value"));
+    }
+    for (kind, z) in [(MobKind::Frog, 12), (MobKind::Wolf, 16)] {
+        let cell = IVec3::new(13, 150, z);
+        g.world.set_block(cell - IVec3::Y, Block::STONE);
+        g.entities.spawn(kind, cell.as_dvec3() + DVec3::new(0.5, 0.25, 0.5));
+        let m = g.entities.mobs.last_mut().unwrap();
+        m.persistent = true;
+        m.on_ground = false;
+        m.vel.y = -10.0;
+        m.restore_fall_distance(10.0);
+        let target = format!("@e[type={},limit=1]", kind.name());
+        g.ok(&format!("attribute {target} safe_fall_distance base set 7"));
+        g.ok(&format!("attribute {target} fall_damage_multiplier base set 2"));
+    }
+    let mut back = Entities::new(3);
+    back.load_nether_mobs(&g.entities.nether_mobs_to_string());
+    let ctx = Ctx {
+        players: vec![],
+        daylight: 0.0,
+        spawn_light: SpawnLight::NIGHT,
+        spawning: false,
+        raining: false,
+        dimension: g.dimension,
+    };
+    back.update(0.05, &g.world, &ctx);
+    assert_eq!(back.mobs.len(), 4);
+    for m in &back.mobs {
+        match m.kind {
+            MobKind::Ravager | MobKind::CopperGolem => assert_eq!(m.pos.y, 152.0, "{:?}", m.kind),
+            // floor((10.25 - 7) * 2) = 6. A frog then takes five less.
+            MobKind::Frog => assert_eq!(m.health, m.max_health() - 1.0),
+            MobKind::Wolf => assert_eq!(m.health, m.max_health() - 6.0),
+            _ => unreachable!(),
+        }
+    }
+}
+
 /// DEF-03: `/compute` as the 26.3 jar's `ComputeCommand` defines it:
 /// `default`, `block` and `entity` contexts, `float <provider> [scale]`
 /// floored, `integer <provider>`, a data pack's provider by id, and

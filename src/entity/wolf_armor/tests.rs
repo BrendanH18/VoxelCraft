@@ -122,6 +122,38 @@ fn wolf_armor_uses_full_melee_damage_in_26_3_and_magic_status_bypasses_it() {
     assert_eq!(e.mobs[0].wolf_armor.as_ref().unwrap().armor.unwrap().damage, 0);
     assert_eq!((cracks(3), cracks(4), cracks(19), cracks(20), cracks(43), cracks(44)), (0, 1, 1, 2, 2, 3));
 }
+
+/// Java 26.4.1: the wolf's armor absorbs the result of
+/// `LivingEntity.calculateFallDamage`, including the wolf's attributes.
+#[test]
+fn a_wolfs_fall_attributes_apply_after_reloading_midair() {
+    use crate::entity::attributes::by_id;
+    use crate::entity::nether::{load_mob, save_mob};
+    let w = Flat(Grid::flat(1));
+    for armored in [false, true] {
+        let mut e = Entities::new(4);
+        wolf(&mut e);
+        if armored {
+            equip(&mut e, Stack::new(Item::WOLF_ARMOR, 1));
+        }
+        let m = &mut e.mobs[0];
+        let a = m.attributes.get_or_insert_with(Default::default);
+        a.set_base(by_id("safe_fall_distance").unwrap(), 6.0);
+        a.set_base(by_id("fall_damage_multiplier").unwrap(), 0.5);
+        m.restore_fall_distance(12.0);
+        m.pos.y = 1.25;
+        m.vel.y = -10.0;
+        m.on_ground = false;
+        *m = load_mob(&save_mob(m)).unwrap();
+        e.update(0.05, &w, &ctx());
+        let m = &e.mobs[0];
+        assert!(m.on_ground);
+        assert_eq!(m.saved_fall_distance(), 0.0);
+        assert_eq!(m.health, if armored { 40.0 } else { 37.0 });
+        assert_eq!(m.wolf_armor.as_ref().unwrap().armor.map(|s| s.damage), armored.then_some(3));
+    }
+}
+
 #[test]
 fn wolf_armor_absorbs_fall_damage_while_an_unarmored_wolf_loses_health() {
     let w = Flat(Grid::flat(1));

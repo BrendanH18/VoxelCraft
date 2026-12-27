@@ -35,8 +35,9 @@ fn feet(x: f64, z: f64) -> DVec3 {
 fn warden(e: &mut Entities, at: DVec3) -> usize {
     e.spawn(MobKind::Warden, at);
     e.ensure_mob_ids();
-    e.mobs[0].on_ground = true;
-    e.mobs.len() - 1
+    let i = e.mobs.len() - 1;
+    e.mobs[i].on_ground = true;
+    i
 }
 
 fn run(e: &mut Entities, w: &mut World, c: &Ctx, ticks: u32) -> Vec<EntityEvent> {
@@ -228,6 +229,29 @@ fn a_minute_undisturbed_and_it_digs_away_without_loot() {
     run(&mut e, &mut w, &c, u32::from(DIG_TICKS) + 2);
     assert_eq!(e.count(MobKind::Warden), 0);
     assert!(e.items.is_empty() && e.orbs_to_string().len() <= 2, "no loot or experience");
+}
+
+/// Java 26.4.1: `Digging.stop` discards its own warden. The other
+/// entries in `EntityTickList.forEach` still get their turn, once each.
+#[test]
+fn digging_wardens_leave_every_other_warden_its_tick() {
+    let mut w = world();
+    let mut e = Entities::new(14);
+    for x in [2.5, 7.5, 12.5, 17.5, 22.5] {
+        warden(&mut e, feet(x, 10.5));
+    }
+    for i in [0, 1, 4] {
+        let s = e.mobs[i].warden.as_mut().unwrap();
+        s.pose = DIGGING;
+        s.action = Some((Action::Dig, DIG_TICKS - 1));
+    }
+    let survivors = [e.mobs[2].uid, e.mobs[3].uid];
+    e.tick_wardens(0.05, &mut w, &ctx(Vec::new()));
+    assert_eq!(e.mobs.len(), survivors.len());
+    for m in &e.mobs {
+        assert!(survivors.contains(&m.uid));
+        assert_eq!(m.warden.as_ref().unwrap().ticks, 1);
+    }
 }
 
 #[test]

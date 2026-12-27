@@ -1664,6 +1664,7 @@ impl crate::entity::Entities {
     /// mobs, and the eye of every mob being looked at.
     pub(crate) fn sense_looks<W: MobWorld + ?Sized>(&mut self, world: &W) {
         use crate::entity::mounts::MOB_VEHICLE;
+        use glam::Vec3Swizzles;
         let mut by_uid: rustc_hash::FxHashMap<u32, usize> = rustc_hash::FxHashMap::default();
         for (i, m) in self.mobs.iter().enumerate() {
             by_uid.insert(m.uid, i);
@@ -1685,9 +1686,19 @@ impl crate::entity::Entities {
         for i in 0..self.mobs.len() {
             self.mobs[i].head.carrying_mob = carrying[i];
             self.mobs[i].head.carrying_raider = raider[i];
-            let cart = self.mobs[i].riding.filter(|v| v & MOB_VEHICLE == 0);
-            self.mobs[i].head.in_boat =
-                cart.is_some_and(|id| self.minecarts.iter().any(|c| c.id == id && c.kind.boat().is_some()));
+            // Snapshot the same vehicle the rider is seated on, before
+            // either can move. A missing vehicle gives no extra reach.
+            let riding = self.mobs[i].riding;
+            let (boat, bounds) = match riding {
+                Some(id) if id & MOB_VEHICLE != 0 => {
+                    let mount = by_uid.get(&(id & !MOB_VEHICLE)).map(|&j| &self.mobs[j]);
+                    (false, mount.filter(|m| m.alive()).map(Mob::aabb))
+                }
+                Some(id) => self.cart(id).map_or((false, None), |c| (c.kind.boat().is_some(), Some(c.aabb()))),
+                None => (false, None),
+            };
+            self.mobs[i].head.in_boat = boat;
+            self.mobs[i].melee.vehicle = riding.zip(bounds).map(|(id, (min, max))| (id, min.xz(), max.xz()));
             let m = &self.mobs[i];
             if !m.simulation_active || !m.alive() || !senses_mobs(m.kind) {
                 continue;

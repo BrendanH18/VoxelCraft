@@ -213,35 +213,48 @@ impl Entities {
                             !ctx.nearest_target(pos)
                                 .is_some_and(|p| p.pos.distance_squared(pos) < self.mobs[j].pos.distance_squared(pos))
                         })
-                        .map(|j| (self.mobs[j].pos, self.mobs[j].eye_height())),
+                        .map(|j| {
+                            // A newly spawned villager may still have uid 0.
+                            // Keep the same identity through the later senses
+                            // and any deaths that rearrange the mob list.
+                            if self.mobs[j].uid == 0 {
+                                self.ensure_mob_ids();
+                            }
+                            let v = &self.mobs[j];
+                            (v.pos, v.eye_height(), (v.uid, v.shape()))
+                        }),
                     // Wandering traders flee through `AvoidEntityGoal` (`mob::goals`).
                     // Java creepers do not flee golems (they flee cats/ocelots).
                     _ => None,
                 }
             };
-            self.mobs[i].hunt = hunt.map(|h| h.0);
-            self.mobs[i].hunt_eye = hunt.map_or(1.0, |h| h.1);
-            self.mobs[i].strike = false;
+            let m = &mut self.mobs[i];
+            m.hunt = hunt.map(|h| h.0);
+            m.hunt_eye = hunt.map_or(1.0, |h| h.1);
+            if hunt.is_some() || m.zombie_goals().is_some() {
+                m.zombie_goals_mut().villager = hunt.map(|h| h.2);
+            }
+            m.strike = false;
         }
     }
 
     /// Land the swings `think` asked for (v1.2 Track 2: an iron golem's
     /// hits are its `MeleeAttackGoal`'s, `mob::hostile::golem`).
     pub(super) fn resolve_strikes(&mut self, _ctx: &Ctx, events: &mut Vec<EntityEvent>) {
-        let n = self.mobs.len();
-        for i in 0..n {
+        for i in 0..self.mobs.len() {
             if !self.mobs[i].strike || !self.mobs[i].alive() {
                 continue;
             }
             self.mobs[i].strike = false;
-            let pos = self.mobs[i].pos;
-            let kind = self.mobs[i].kind;
-            if kind.is_zombie() {
-                let bitten = self.mob_index.nearest(&self.mobs, pos, 1.5, |m| m.kind == MobKind::Villager);
-                if let Some(j) = bitten {
-                    self.infect_or_hit(i, j, events);
-                }
-                continue;
+            // The villager may have moved since the swing. Recheck that
+            // target against the zombie's attack box, including its mount.
+            let zombie = &self.mobs[i];
+            let Some((uid, _)) = zombie.zombie_goals().and_then(|g| g.villager) else { continue };
+            let bitten = self.mob_index.nearest(&self.mobs, zombie.pos, GOLEM_RANGE, |m| {
+                m.uid == uid && m.kind == MobKind::Villager && zombie.in_melee_reach(m.pos, m.shape())
+            });
+            if let Some(j) = bitten {
+                self.infect_or_hit(i, j, events);
             }
         }
     }
@@ -848,10 +861,11 @@ mod tests {
         e.mobs[1].villager.as_mut().unwrap().set_profession(Profession::Farmer);
         let offers = e.mobs[1].villager.as_ref().unwrap().offers;
         e.mobs[1].health = 1.0;
+        let c = ctx(DVec3::new(40.0, 1.0, 0.5), false);
+        e.assign_hunts(&c);
         e.mobs[0].strike = true;
         let mut events = Vec::new();
-        e.mob_index.rebuild(&e.mobs);
-        e.resolve_strikes(&ctx(DVec3::new(40.0, 1.0, 0.5), false), &mut events);
+        e.resolve_strikes(&c, &mut events);
         assert_eq!(e.mobs[1].kind, MobKind::ZombieVillager);
         assert_eq!(e.mobs[1].health, MobKind::ZombieVillager.max_health());
         assert_eq!(e.mobs[1].villager.as_ref().unwrap().profession, Profession::Farmer);
@@ -861,10 +875,10 @@ mod tests {
         e.mobs[1].kind = MobKind::Villager;
         e.mobs[1].health = 1.0;
         e.mobs[0].difficulty = Difficulty::Easy;
+        e.assign_hunts(&c);
         e.mobs[0].strike = true;
         events.clear();
-        e.mob_index.rebuild(&e.mobs);
-        e.resolve_strikes(&ctx(DVec3::new(40.0, 1.0, 0.5), false), &mut events);
+        e.resolve_strikes(&c, &mut events);
         assert_eq!(e.mobs[1].kind, MobKind::Villager);
         assert!(events.iter().any(|ev| matches!(ev, EntityEvent::MobKilled { .. })));
     }

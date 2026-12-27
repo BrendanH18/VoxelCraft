@@ -261,6 +261,32 @@ fn a_walker_jumps_for_a_node_a_block_up_and_steps_onto_slabs() {
     assert_eq!(m.move_ctl.ground.no_jump_delay, JUMP_DELAY);
 }
 
+/// Java 26.4.1: these walkers default to a full block, but both
+/// `Entity.collide` and `WalkNodeEvaluator` read the current `maxUpStep`.
+#[test]
+fn ravagers_and_copper_golems_walk_up_only_their_current_step_height() {
+    use crate::entity::attributes::by_id;
+    for kind in [MobKind::Ravager, MobKind::CopperGolem] {
+        for (base, height, climbs) in [(None, 1, true), (Some(0.5), 1, false), (Some(2.0), 2, true)] {
+            let mut w = flat();
+            for dy in 0..height {
+                w.0.insert(IVec3::new(2, 100 + dy, 0), Block::STONE);
+            }
+            let mut m = standing(kind, &w);
+            if let Some(step) = base {
+                m.attributes.get_or_insert_with(Default::default).set_base(by_id("step_height").unwrap(), step);
+            }
+            // Drift into the ledge with no jump input.
+            m.pos.x = 2.0 - m.shape().half_width - 0.1;
+            m.vel.x = 6.0;
+            m.ground_tick(&w, None, 0.0, false);
+            let rise = if climbs { f64::from(height) } else { 0.0 };
+            assert_eq!(m.pos.y, 100.0 + rise, "{kind:?}, {base:?}");
+            assert_eq!(m.caps(false).step, base.unwrap_or(1.0) as f32, "{kind:?}");
+        }
+    }
+}
+
 #[test]
 fn spiders_climb_walls_at_java_s_rate() {
     // `Spider.onClimbable` is last tick's wall: then 0.2 up, less gravity,
