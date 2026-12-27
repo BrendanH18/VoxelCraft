@@ -33,6 +33,115 @@ fn check_new_gateway(game: &Game) -> DVec3 {
     landing
 }
 
+fn save_during_first_pearl_trip(game: &mut Game) {
+    let from = ENTRY.as_dvec3() + DVec3::new(-0.5, 0.6, 0.5);
+    game.mobs.entities.throw_pearl(PlayerId::HOST, from, DVec3::X, DVec3::ZERO);
+    game.update_mobs(0.05);
+    assert!(game.mobs.entities.pearls.is_empty());
+    assert!(game.mobs.entities.gateways().cooling(ENTRY));
+    assert!(game.update_arrival());
+    assert_eq!(game.session.player.pos, VOID_EXIT.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+    game.save();
+    assert_eq!(game.save_error, None);
+}
+
+#[test]
+fn a_mounted_hosts_pearl_resumes_over_the_void_without_bringing_the_boat() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("first-gateway-mounted-pearl");
+    let mut game = first_gateway(&f);
+    let here = game.session.player.pos - DVec3::X * 3.0;
+    let boat = game.mobs.entities.spawn_cart(CartKind::Boat { wood: 0, chest: false }, here);
+    game.mobs.entities.cart_mut(boat).unwrap().rider = Some(PlayerId::HOST);
+    game.session.player.vehicle = Some(boat);
+    save_during_first_pearl_trip(&mut game);
+    drop(game);
+    let saved = Storage::new(f.0.join("world")).load_level().unwrap();
+    assert!(saved.props.contains_key("host_gateway"));
+    assert!(!saved.props.contains_key("portal_arrivals"));
+
+    let mut game = open(&f, &[], false, Arc::new(Installed::none()));
+    assert_eq!(game.session.player.vehicle, None);
+    assert!(game.carried_vehicle.is_none());
+    assert!(game.update_arrival());
+    game.world.load_ground_now(VOID_EXIT, 16);
+    assert!(!game.update_arrival());
+    assert_eq!(game.session.player.pos, check_new_gateway(&game));
+    game.world.load_ground_now(ENTRY, 1);
+    game.mobs.entities.sync_chunk_entities(&mut game.world);
+    let boat = game.mobs.entities.cart(boat).unwrap();
+    assert_eq!(boat.pos, here);
+    assert!(!boat.occupied());
+}
+
+#[test]
+fn a_legacy_pearl_trip_on_foot_recovers_the_island_without_a_player_portal_cooldown() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("first-gateway-legacy-pearl");
+    let mut game = first_gateway(&f);
+    game.session.player.pos -= DVec3::X * 3.0;
+    save_during_first_pearl_trip(&mut game);
+    drop(game);
+
+    // Before host_gateway, a pearl skipped the player's portal processor.
+    let root = Storage::new(f.0.join("world"));
+    let mut level = root.load_level().unwrap();
+    assert_eq!(level.props["portal_cooldown"], "0");
+    assert!(level.props.remove("host_gateway").is_some());
+    root.save_level(&level).unwrap();
+
+    let mut game = open(&f, &[], false, Arc::new(Installed::none()));
+    assert!(game.update_arrival());
+    game.world.load_ground_now(VOID_EXIT, 16);
+    assert!(!game.update_arrival());
+    assert_eq!(game.session.player.pos, check_new_gateway(&game));
+    assert_eq!(game.portal_cooldown, PORTAL_COOLDOWN);
+}
+
+#[test]
+fn legacy_gateway_recovery_requires_one_cooling_entry_and_the_exact_loading_position() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("first-gateway-ambiguous");
+    let mut game = first_gateway(&f);
+    let here = game.session.player.pos;
+    let target = VOID_EXIT.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+    game.session.player.pos = target;
+    game.restore_host_gateway(None);
+    assert!(game.arrival.is_none(), "no cooling entry");
+
+    // The loading position could belong to another traveller in the queue.
+    game.mobs.entities.spawn_cart(CartKind::Rideable, here);
+    game.entity_portals();
+    assert_eq!(game.portal_arrivals.len(), 1);
+    assert!(game.mobs.entities.gateways().cooling(ENTRY));
+    game.restore_host_gateway(None);
+    assert!(game.arrival.is_none(), "waiting cart");
+    game.portal_arrivals.clear();
+    for offset in [DVec3::X * 0.125, DVec3::Y] {
+        game.session.player.pos = target + offset;
+        game.restore_host_gateway(None);
+        assert!(game.arrival.is_none(), "wrong position by {offset}");
+    }
+
+    // Both entries have the same direction, so both searches would match.
+    game.session.player.pos = target;
+    game.mobs.entities.gateways_mut().trigger(ENTRY + IVec3::Y * 5);
+    game.restore_host_gateway(None);
+    assert!(game.arrival.is_none(), "two cooling entries");
+
+    let gateways = game.mobs.entities.gateways_mut();
+    gateways.list.retain(|g| g.pos == ENTRY);
+    gateways.link(ENTRY, VOID_EXIT);
+    game.restore_host_gateway(None);
+    assert!(game.arrival.is_none(), "already linked");
+}
+
 #[test]
 fn the_hosts_boat_resumes_the_first_gateway_trip_over_the_void() {
     if crate::app::isolated_pack_test() {

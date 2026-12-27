@@ -1964,8 +1964,11 @@ impl Game {
                 }
                 EntityEvent::PearlGateway { owner, cell, .. } => {
                     if owner == PlayerId::HOST {
-                        if !self.session.vitals.is_dead() && self.session.sleeping.is_none() {
-                            self.enter_gateway(cell);
+                        if !self.session.vitals.is_dead() && self.session.sleeping.is_none() && self.enter_gateway(cell) {
+                            // Java 26.4.1: ThrownEnderpearl.onHit teleports the
+                            // owner as a non-passenger. Release the seat before
+                            // the host can save while the destination loads.
+                            self.session.stop_riding(&mut self.mobs.entities);
                         }
                     } else if let Some(name) =
                         self.agents.players.iter().find(|(_, bot)| bot.id == owner).map(|(name, _)| name.clone())

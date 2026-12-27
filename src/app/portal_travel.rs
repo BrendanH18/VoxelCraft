@@ -257,10 +257,10 @@ impl Game {
             return;
         }
         let Some(text) = text else {
-            // Before host_gateway, only the loading position survived.
-            // An ordinary save on an already-linked island must not replay.
-            if self.portal_cooldown > 0.0
-                && !self.portal_arrivals.iter().any(|a| a.to == self.dimension)
+            // Before host_gateway, a pearl left only the loading position
+            // and the block's cooldown. It bypassed the player's portal
+            // processor. Never replay a trip to an already-linked island.
+            if !self.portal_arrivals.iter().any(|a| a.to == self.dimension)
                 && let Some((exit, kind @ GatewayKind::New { .. })) = self.legacy_gateway(self.session.player.pos, None)
             {
                 self.arrival = Some(Arrival::Gateway { exit, kind, vel: DVec3::ZERO });
@@ -348,7 +348,9 @@ impl Game {
     /// block above it, and neither entry nor island. Only recover from a
     /// single cooling gateway whose search gives that exact destination.
     fn legacy_gateway(&self, pos: DVec3, vehicle: Option<(DVec3, DVec3)>) -> Option<(IVec3, GatewayKind)> {
-        if self.dimension != Dimension::End {
+        // Reject ordinary positions before running the terrain search.
+        let loading_cell = pos.floor();
+        if self.dimension != Dimension::End || pos != loading_cell + DVec3::new(0.5, 0.0, 0.5) {
             return None;
         }
         let mut candidates = self.mobs.entities.gateways().list.iter().filter(|g| {
@@ -361,8 +363,8 @@ impl Game {
             return None;
         }
         let (exit, kind) = self.gateway_target(entry)?;
-        let height = if vehicle.is_some() { 1.0 } else { 0.0 };
-        (pos == exit.as_dvec3() + DVec3::new(0.5, height, 0.5)).then_some((exit, kind))
+        let expected = if vehicle.is_some() { loading_cell - DVec3::Y } else { loading_cell };
+        (exit.as_dvec3() == expected).then_some((exit, kind))
     }
 
     /// The first passenger sets the vehicle's delay. Restore both ends of

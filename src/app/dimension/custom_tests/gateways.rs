@@ -281,6 +281,44 @@ fn an_unlinked_custom_gateway_leaves_the_original_cart_on_cooldown() {
 }
 
 #[test]
+fn the_hosts_pearl_leaves_the_boat_behind_only_at_a_gateway_with_an_exit() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    use crate::entity::{PlayerId, minecart::CartKind};
+    let f = Folder::new("gateway-mounted-pearl");
+    let mut game = gateway_room(&f, false);
+    game.world.load_ground_now(EXIT, 0);
+    let here = game.session.player.pos - DVec3::X * 4.0;
+    let boat = game.mobs.entities.spawn_cart(CartKind::Boat { wood: 0, chest: false }, here);
+    game.mobs.entities.cart_mut(boat).unwrap().rider = Some(PlayerId::HOST);
+    game.session.player.vehicle = Some(boat);
+
+    // The same pearl flies through a block with no destination first.
+    let unlinked = GATEWAY - IVec3::X * 2;
+    assert!(game.world.set_block(unlinked, Block::END_GATEWAY));
+    let from = unlinked.as_dvec3() + DVec3::new(-0.5, 0.6, 0.5);
+    game.mobs.entities.throw_pearl(PlayerId::HOST, from, DVec3::X, DVec3::ZERO);
+    game.update_mobs(0.05);
+    assert!(game.mobs.entities.gateways().cooling(unlinked));
+    assert_eq!(game.mobs.entities.pearls.len(), 1);
+    assert!(game.arrival.is_none());
+    assert_eq!(game.session.player.vehicle, Some(boat));
+    assert_eq!(game.mobs.entities.cart(boat).unwrap().rider, Some(PlayerId::HOST));
+
+    game.update_mobs(0.05);
+    assert!(game.mobs.entities.pearls.is_empty());
+    assert!(game.mobs.entities.gateways().cooling(GATEWAY));
+    assert!(!game.update_arrival());
+    assert_eq!(game.session.player.pos, THERE);
+    assert_eq!(game.mobs.entities.cart(boat).unwrap().pos, here);
+    game.ride_minecarts(Default::default());
+    assert_eq!(game.session.player.pos, THERE, "a seat tick must not pull the host back");
+    assert_eq!(game.session.player.vehicle, None);
+    assert!(!game.mobs.entities.cart(boat).unwrap().occupied());
+}
+
+#[test]
 fn a_guests_pearl_uses_the_custom_return_gateway_and_starts_its_cooldown() {
     if !crate::app::isolated_pack_test() {
         return;

@@ -1315,10 +1315,10 @@ impl Game {
             .find(|&p| self.world.get_block(p).is_some_and(|b| same_block(b, block)))
     }
 
-    /// Takes the player through the End gateway at `cell`: to its known
-    /// exit, or out to the outer islands the first time.
-    pub(super) fn enter_gateway(&mut self, cell: IVec3) {
-        let Some((exit, kind)) = self.gateway_destination(cell) else { return };
+    /// Starts a trip to the gateway's known exit or out to the outer
+    /// islands the first time. Returns false if there is no destination.
+    pub(super) fn enter_gateway(&mut self, cell: IVec3) -> bool {
+        let Some((exit, kind)) = self.gateway_destination(cell) else { return false };
         // `EndGatewayBlock.getPortalDestination`: players keep their motion
         // and facing (`Relative.DELTA`, `ROTATION`).
         let vel = self.session.player.vel;
@@ -1326,6 +1326,7 @@ impl Game {
         self.arrival = Some(Arrival::Gateway { exit, kind, vel });
         self.session.player.vel = DVec3::ZERO;
         self.session.vitals.reset_fall();
+        true
     }
 
     /// Whether the player overlaps a `portal` block's slice from `bottom`
@@ -1460,7 +1461,9 @@ impl Game {
             // `EndGatewayBlock.getPortalDestination`: nothing if the
             // gateway at the entry has gone.
             PortalKind::Gateway => {
-                self.enter_gateway(entry);
+                if !self.enter_gateway(entry) {
+                    return false;
+                }
                 // Only take the vehicle out of the level once there is
                 // somewhere for it to go. It carries its own motion through.
                 if let Some(Arrival::Gateway { vel, .. }) = &mut self.arrival
