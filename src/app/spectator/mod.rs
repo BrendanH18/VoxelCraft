@@ -374,28 +374,17 @@ impl Game {
         if session.mode != GameMode::Spectator {
             return false;
         }
-        match self.spectator_sees(session, who) {
+        match self.entity_before_block(session, who) {
             Some(Seen::Player(()) | Seen::TooFar) => true,
             Some(Seen::Entity(_)) => false,
             None => self.spectator_click_portal(who),
         }
     }
 
-    /// The entity or player `session`'s crosshair is on; `me` is `None`
-    /// for the keyboard player.
-    fn spectator_sees(&self, session: &PlayerSession, me: Option<&str>) -> Option<Seen<()>> {
-        let host = (self.host_present() && me.is_some()).then_some(&self.session);
-        let agents = self.agents.players.iter().filter(|(n, b)| b.active && Some(n.as_str()) != me);
-        let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session)).map(|s| ((), s));
-        let selected =
-            me.and_then(|n| self.agents.players.get(n)).map_or(self.body.actions.selected, |bot| bot.agent.selected);
-        spectating::seen_with_light(&self.world, &self.mobs.entities, session, others, session.holds_light(selected))
-    }
-
     /// `Hud.canRenderCrosshairForSpectator`: only on something whose
     /// screen a spectator can open.
     pub(super) fn spectator_crosshair(&self, session: &PlayerSession, me: Option<&str>) -> bool {
-        match self.spectator_sees(session, me) {
+        match self.entity_before_block(session, me) {
             Some(Seen::Entity(key)) => spectating::menu_vehicle(&self.mobs.entities, key).is_some(),
             Some(Seen::Player(()) | Seen::TooFar) => false,
             None => self.spectator_block(session),
@@ -406,18 +395,6 @@ impl Game {
     /// portal's.
     pub(super) fn spectator_block(&self, session: &PlayerSession) -> bool {
         session.spectator_opens(&self.world).is_some() || self.spectator_portal(session).is_some()
-    }
-
-    /// `GameRenderer.shouldRenderBlockOutline` for a spectator: on a block
-    /// its click does something to. The view through another player goes by
-    /// that player's `Abilities.mayBuild`, which stays true in a client's
-    /// picture of anybody else, and any other entity's has no outline.
-    pub(super) fn spectator_outline(&self, session: &PlayerSession, me: Option<&str>) -> bool {
-        let aims = match session.camera {
-            None => self.spectator_block(session),
-            Some(camera) => matches!(camera, Camera::Player(_)),
-        };
-        aims && self.spectator_sees(session, me).is_none()
     }
 
     /// `Hud.getPlayerVehicleWithHealth`: what `session` rides, or whoever

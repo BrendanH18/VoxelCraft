@@ -1530,7 +1530,7 @@ pub fn build<'a>(
         if let Some(stack) = villager_outfit::crossed_arms_stack(m) {
             let arms =
                 if m.is_baby() { part(&[], [0.0, 6.5, 0.0], Quat::IDENTITY) } else { posed[villager_outfit::ARMS] };
-            villager_outfit::crossed_arms_item(out, stack, &arms, origin, body, scale, (light, torch));
+            villager_outfit::crossed_arms_item(out, m, stack, &arms, (origin, body, scale), (light, torch));
         }
         // v1.0 gap Track 7f: `FoxHeldItemLayer`, the item in the fox's mouth.
         if m.kind == MobKind::Fox

@@ -13,13 +13,18 @@
 use std::collections::BTreeMap;
 
 use glam::{DVec3, IVec3};
+use voxelcraft::camera::CameraMode;
 use voxelcraft::entity::PlayerId;
 use voxelcraft::entity::holder::Uuid;
+use voxelcraft::knockback::{java_yaw_degrees, wrap_degrees};
+use voxelcraft::session::PlayerSession;
 use voxelcraft::waypoints::{
     self, Camera, ClientWaypoints, Contextual, ExperienceDisplay, Pitch, Receiver, ServerWaypoints, Transmitter,
 };
 
 use super::Game;
+use super::agents::Bot;
+use super::view::View;
 use crate::render::ui::Ui;
 use crate::world::terrain::Dimension;
 
@@ -228,22 +233,32 @@ impl Game {
         self.locator.here.apply(packet);
     }
 
+    /// Java 26.4.1's `LocatorBar.extractRenderState` projects from the
+    /// camera that drew the world, including interpolation and clipping.
+    fn bar_camera(&self, view: &View, session: &PlayerSession, mode: CameraMode) -> Camera {
+        let (pos, forward, fov) = match view.eye.get() {
+            Some(eye) => (eye.camera, eye.forward, eye.fov),
+            // A HUD built before its first frame uses the current tick.
+            None => {
+                let eye = session.player.eye() + DVec3::Y * session.player.camera_eye_offset(1.0);
+                let (pos, forward) = self.camera_pose(session, mode, eye, self.view_look(session, 1.0));
+                (pos, forward, view.drawn_fov.get().unwrap_or(self.settings.fov))
+            }
+        };
+        // Recover the game's angle before converting to Java degrees. A
+        // tiny positive yaw at due south floors a centred dot one pixel left.
+        let yaw = wrap_degrees(java_yaw_degrees(forward.z.atan2(forward.x)));
+        let pitch = (-forward.y).atan2(forward.x.hypot(forward.z)).to_degrees();
+        Camera { pos, yaw, pitch, fov }
+    }
+
     /// The bar's view for this screen's player.
     pub(super) fn host_bar_view(&self) -> BarView<'_> {
         let p = &self.session.player;
-        let (look_pos, _) = self.camera.view(&self.world, p.eye(), p.forward());
-        let (yaw, pitch) = p.java_rotation();
-        let front = self.camera == voxelcraft::camera::CameraMode::Front;
-        let fov = self.view.drawn_fov.get().unwrap_or(self.settings.fov);
         BarView {
             waypoints: &self.locator.here,
             xp: self.locator.xp,
-            camera: Camera {
-                pos: look_pos,
-                yaw: if front { yaw + 180.0 } else { yaw },
-                pitch: if front { -pitch } else { pitch },
-                fov,
-            },
+            camera: self.bar_camera(&self.view, &self.session, self.camera),
             own: self.camera_uuid(&self.lan.profile, &self.session),
             feet: p.pos,
             jumping: self.jump_charging(p.vehicle),
@@ -251,19 +266,14 @@ impl Game {
     }
 
     /// A split-screen player's bar view, `None` without waypoints of its own.
-    pub(super) fn seat_bar_view<'a>(
-        &'a self,
-        name: &str,
-        session: &'a voxelcraft::session::PlayerSession,
-    ) -> Option<BarView<'a>> {
+    pub(super) fn seat_bar_view(&self, name: &str, bot: &Bot) -> Option<BarView<'_>> {
         let waypoints = self.locator.seats.get(name)?;
-        let fov = self.agents.players.get(name).and_then(|b| b.view.drawn_fov.get()).unwrap_or(self.settings.fov);
+        let session = &bot.agent.session;
         let p = &session.player;
-        let (yaw, pitch) = p.java_rotation();
         Some(BarView {
             waypoints,
             xp: self.locator.seat_xp.get(name).copied().unwrap_or_default(),
-            camera: Camera { pos: p.eye(), yaw, pitch, fov },
+            camera: self.bar_camera(&bot.view, session, bot.camera),
             own: self.camera_uuid(name, session),
             feet: p.pos,
             jumping: self.jump_charging(p.vehicle),

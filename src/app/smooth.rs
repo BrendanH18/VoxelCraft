@@ -21,7 +21,8 @@ impl SmoothDouble {
         self.target += turn;
         let mut delta = self.target - self.done;
         let eased = self.last + 0.5 * (delta - self.last);
-        if delta.signum() * delta > delta.signum() * self.last {
+        // Java's Math.signum is zero at rest, even for negative zero.
+        if (delta > 0.0 && delta > self.last) || (delta < 0.0 && delta < self.last) {
             delta = eased;
         }
         self.last = eased;
@@ -109,6 +110,19 @@ mod tests {
         assert_eq!(s.next(0.0, 0.25), 1.390_625);
         // delta 4.234375 is below the last 5.5625, so it is used itself.
         assert_eq!(s.next(0.0, 0.25), 1.058_593_75);
+    }
+
+    /// Java 26.4.1 SmoothDouble keeps easing its history at rest, but
+    /// Math.signum(0) never applies that history to the camera.
+    #[test]
+    fn a_completed_negative_turn_does_not_drift() {
+        let mut s = SmoothDouble::default();
+        assert_eq!(s.next(-8.0, 1.0), -4.0);
+        assert_eq!(s.next(0.0, 1.0), -4.0);
+        assert_eq!(s.next(0.0, 0.5), 0.0);
+        assert_eq!(s.last, -2.0);
+        assert_eq!(s.next(0.0, 0.5), 0.0);
+        assert_eq!(s.done, -8.0);
     }
 
     #[test]

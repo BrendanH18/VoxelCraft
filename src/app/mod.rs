@@ -3478,17 +3478,8 @@ impl Game {
         // v1.0 Track 9: `Camera.alignWithEntity`: the eased eye height and
         // the rider's camera distance.
         let eye = eye + glam::DVec3::Y * self.session.player.camera_eye_offset(alpha as f32);
-        let distance =
-            self.mobs.entities.camera_distance(self.session.player.vehicle, self.session.third_person_distance());
-        let (camera, forward) =
-            match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
-                // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.
-                Some((lift, forward)) => (eye + lift, forward),
-                None => {
-                    let look = self.capture_look(self.view_look(&self.session, alpha as f32), elapsed);
-                    self.camera.view_at(&self.world, eye, look, distance)
-                }
-            };
+        let look = self.capture_look(self.view_look(&self.session, alpha as f32), elapsed);
+        let (camera, forward) = self.camera_pose(&self.session, self.camera, eye, look);
         self.show_scripted();
         // v1.0 second gap round R5: the off-hand's stack and draw; v1.14
         // Track 7: whatever either hand uses.
@@ -3603,7 +3594,7 @@ impl Game {
         );
         let scoping = self.session.view_scoping(self.body.actions.selected);
         crate::entity::model::build_beacon_beams(&self.world, camera, scoping, scene.time, draw, verts);
-        crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, draw, verts);
+        crate::entity::model::build_conduits(&self.world, camera, forward, scene.time, frozen, draw, verts);
         // R15d (AUT-04c): `LecternRenderer`'s book.
         crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
         self.mobs.table_books.build(&self.world, camera, draw, frozen, verts);
@@ -3723,22 +3714,7 @@ impl Game {
             look: Default::default(),
             entity_shadows: self.settings.entity_shadows,
             time: scene.time,
-            // v1.1 Track 5: `GameRenderer.shouldRenderBlockOutline`: an
-            // Adventure player sees the outline only on a block the main
-            // hand may break or be used on.
-            highlight: self
-                .target()
-                .filter(|_| self.mob_target().is_none())
-                // v1.14 Track 9: a spectator only on one it can look into.
-                .filter(|_| self.session.mode != GameMode::Spectator || self.spectator_outline(&self.session, None))
-                .filter(|&(p, _)| {
-                    let hand = self.session.inventory.get(self.body.actions.selected);
-                    self.session.mode != GameMode::Adventure
-                        || (hand.is_some()
-                            && (self.session.may_break_block_at(&self.world, p, hand)
-                                || self.session.may_use_item_on_at(hand, &self.world, p)))
-                })
-                .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p)),
+            highlight: self.block_outline(None),
             cracks: self.cracks_seen_from(eye),
             block_models: {
                 let mut models = self.block_models(frozen, camera, dial, &draw, through);

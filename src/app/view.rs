@@ -9,7 +9,8 @@ use super::distortion::Distortion;
 use crate::inventory::{Inventory, Stack};
 use crate::render::hand::Hand;
 use crate::render::ui::Ui;
-use voxelcraft::camera::{FovModifier, fov_target};
+use glam::{DVec3, Vec3};
+use voxelcraft::camera::{CameraMode, FovModifier, fov_target, sleeping_view};
 use voxelcraft::session::PlayerSession;
 use voxelcraft::text::Text;
 
@@ -110,6 +111,7 @@ impl View {
         self.atmosphere = Default::default();
         self.lightmap = Default::default();
         self.eye.set(None);
+        self.drawn_fov.set(None);
         self.distortion.reset();
         self.portal_cooldown = PORTAL_COOLDOWN;
     }
@@ -293,6 +295,22 @@ impl Activation {
 }
 
 impl Game {
+    /// `Camera.alignWithEntity` for any local view, given its eased eye
+    /// height and look. A sleeper in first person looks along the bed.
+    pub(super) fn camera_pose(
+        &self,
+        session: &PlayerSession,
+        mode: CameraMode,
+        eye: DVec3,
+        look: Vec3,
+    ) -> (DVec3, Vec3) {
+        if let Some((lift, forward)) = sleeping_view(&session.player, mode.first_person()) {
+            return (eye + lift, forward);
+        }
+        let distance = self.mobs.entities.camera_distance(session.player.vehicle, session.third_person_distance());
+        mode.view_at(&self.world, eye, look, distance)
+    }
+
     /// The view tick of the host and of every split-screen player, once
     /// each has had this tick's gameplay.
     pub(super) fn tick_views(&mut self) {

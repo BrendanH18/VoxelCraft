@@ -225,16 +225,19 @@ fn build_active(
 /// cage, wind and eye, an inactive one's shell (v1.2 Track 6). `time` is
 /// the client's seconds, which run the wind's animation as Java's texture
 /// ticker does (a frame every [`crate::world::conduit::WIND_FRAME_TICKS`]
-/// client ticks, the same frame on every conduit; v1.1 Track 7).
+/// client ticks, the same frame on every conduit; v1.1 Track 7). `alpha`
+/// is the world's partial tick, held at 1 when ticks are frozen.
 pub fn build_conduits(
     world: &crate::world::World,
     camera: DVec3,
     forward: Vec3,
     time: f32,
+    alpha: f64,
     view: impl Into<crate::entity::draw_distance::DrawDistance>,
     out: &mut EntityMesh,
 ) {
     let view = view.into();
+    let partial = alpha as f32;
     let frame = crate::world::conduit::wind_frame((time.max(0.0) * 20.0) as u64);
     for (pos, c) in world.loaded_conduits() {
         // `BlockEntityRenderer.shouldRender` measures from the cell's centre.
@@ -246,9 +249,9 @@ pub fn build_conduits(
             build_inactive(out, rel, c.active_rotation(0.0));
             continue;
         }
-        let animation = c.tick_count as f32;
+        let animation = c.tick_count as f32 + partial;
         let phase = c.tick_count / 66 % 3;
-        build_active(out, rel, animation, c.active_rotation(0.0), phase, c.hunting, forward, frame);
+        build_active(out, rel, animation, c.active_rotation(partial), phase, c.hunting, forward, frame);
     }
 }
 
@@ -356,5 +359,47 @@ mod tests {
         let eye: Vec<Vec3> = out[out.len() - 12..].iter().map(|v| Vec3::from(v.pos)).collect();
         let normal = (eye[1] - eye[0]).cross(eye[2] - eye[0]).normalize();
         assert!(normal.x.abs() > 0.99, "{normal}");
+    }
+
+    /// ConduitRenderer.extractRenderState (Java 26.4.1) adds the world's
+    /// partial tick to the bob and spin, but not to the wind's 66-tick phase.
+    #[test]
+    fn an_active_conduit_moves_between_ticks() {
+        use crate::world::{World, block::Block, chunk::ChunkData, conduit, overworld_blocks, terrain::Generator};
+        use glam::IVec3;
+        use std::sync::Arc;
+
+        let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+        w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::WATER)), false);
+        let p = IVec3::new(8, 140, 8);
+        w.set_block(p, conduit::WATERLOGGED);
+        for offset in conduit::frame_offsets().take(16) {
+            w.set_block(p + offset, overworld_blocks::PRISMARINE);
+        }
+        let draw = |world: &World, alpha| {
+            let mut mesh = EntityMesh::default();
+            build_conduits(world, p.as_dvec3(), Vec3::Z, 0.0, alpha, 64.0, &mut mesh);
+            mesh
+        };
+        let shell = draw(&w, 0.0);
+        assert_eq!(shell.len(), 48);
+        assert_eq!(shell[..], draw(&w, 0.5)[..], "inactive shell");
+        for tick in 1..=65 {
+            w.tick_conduits(tick, || 0);
+        }
+        let (start, mid, end) = (draw(&w, 0.0), draw(&w, 0.5), draw(&w, 1.0));
+        assert_eq!(mid.len(), 120, "cage, two winds and eye");
+        let edge = |m: &EntityMesh| Vec3::from(m[1].pos) - Vec3::from(m[0].pos);
+        let turn = Quat::from_axis_angle(Vec3::new(1.0, 2.0, 1.0).normalize(), -0.0375 / 2.0);
+        assert!(edge(&mid).distance(turn * edge(&start)) < 1e-5, "half a tick of spin");
+        let cage_y = |m: &EntityMesh| m[..36].iter().map(|v| v.pos[1]).sum::<f32>() / 36.0;
+        assert!(cage_y(&start) < cage_y(&mid) && cage_y(&mid) < cage_y(&end), "cage rises");
+        assert!(start[108].pos[1] < mid[108].pos[1] && mid[108].pos[1] < end[108].pos[1], "eye rises");
+        assert_eq!(start[36..108], end[36..108], "wind stays in the same phase");
+        w.tick_conduits(66, || 0);
+        let next = draw(&w, 0.0);
+        assert_eq!(end[..36], next[..36], "continuous cage");
+        assert_eq!(end[108..], next[108..], "continuous eye");
+        assert_ne!(end[36..108], next[36..108], "wind turns at tick 66");
     }
 }
