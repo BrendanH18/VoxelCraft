@@ -115,9 +115,10 @@ fn embed_assets() {
         let full = root.join(path);
         assert!(full.is_file(), "asset {key}: missing resource {path}");
         println!("cargo:rerun-if-changed={path}");
+        // A restored Cargo target directory can come from a different
+        // checkout path. Resolve the root when rustc reads the catalogue.
         generated.push_str(&format!(
-            "EmbeddedResource {{ key: {key:?}, bytes: include_bytes!({:?}) }},\n",
-            full.to_str().expect("UTF-8 asset path")
+            "EmbeddedResource {{ key: {key:?}, bytes: include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/\", {path:?})) }},\n"
         ));
     }
     generated.push_str("];\n");
