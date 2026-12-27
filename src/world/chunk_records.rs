@@ -608,23 +608,33 @@ impl World {
             if let Some(saved) = fires.remove(&pos) {
                 saved.store(&mut parts, generation);
             }
-            // The record written now is the chunk's whole state.
+            // The record takes over the level file's state.
             self.region_records.level_owned.remove(&pos);
             if self.region_records.owns_all {
                 self.region_records.released.insert(pos);
             }
-            if !slot.modified && !slot.has_record && parts.is_empty() {
+            // A regenerated row can mean the record failed to read.
+            // Its level-owned state (including matching idle fires)
+            // cannot tell us whether there were block edits on disk.
+            // Merge it like an unloaded level row, retrying a failed
+            // read and keeping the record's more recent fire delays.
+            let regenerated = !slot.modified && !slot.has_record;
+            if regenerated && parts.is_empty() {
                 continue;
             }
-            let blocks = slot.modified.then(|| slot.data.clone());
+            let (blocks, fire) = if regenerated {
+                (None, FirePatch::FromLevel(self.region_records.level_generation))
+            } else {
+                (Some(slot.modified.then(|| slot.data.clone())), FirePatch::WithState)
+            };
             let unnamed = self.unnamed.remove(&pos);
             patches.push((
                 pos,
                 Patch {
-                    blocks: Some(blocks),
+                    blocks,
                     unnamed,
                     state: Some(parts),
-                    fire: FirePatch::WithState,
+                    fire,
                     entities: Some(Vec::new()),
                     append: Vec::new(),
                     generation,
