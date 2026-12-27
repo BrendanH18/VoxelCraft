@@ -152,14 +152,10 @@ impl PlayerSession {
         }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         let along = |(min, max): (DVec3, DVec3)| crate::physics::ray_aabb(eye, dir, min, max);
-        let block =
-            self.block_target_with(world, slot).and_then(|(b, _)| along((b.as_dvec3(), b.as_dvec3() + DVec3::ONE)));
-        let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
+        let reach = self.crosshair_with(world, slot).entity_reach;
         let mob = entities.raycast(eye, dir, reach).map(|(i, t)| (Key::Mob(i), t));
-        let cart_reach = crate::entity::minecart::interaction_reach(world, eye, dir, reach);
-        let cart = entities
-            .cart_ray(eye, dir, cart_reach)
-            .and_then(|i| Some((Key::Cart(i), along(entities.minecarts[i].aabb()).or(block)?)));
+        let cart =
+            entities.cart_ray(eye, dir, reach).and_then(|i| Some((Key::Cart(i), along(entities.minecarts[i].aabb())?)));
         let decor = entities.decor_ray(eye, dir, reach).map(|(i, t)| (Key::Decor(i), t));
         mob.into_iter().chain(cart).chain(decor).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(key, _)| key)
     }

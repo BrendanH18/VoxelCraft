@@ -16,7 +16,7 @@ use crate::entity::targets::{Key, Placement};
 use crate::physics::ray_aabb;
 use crate::rules::GameMode;
 use crate::session::PlayerSession;
-use crate::world::World;
+use crate::world::{World, block::Block};
 
 /// `Abilities.flyingSpeed`: what a player flies at until the wheel says
 /// otherwise.
@@ -213,7 +213,7 @@ pub fn seen_with_light<'a, P>(
     others: impl Iterator<Item = (P, &'a PlayerSession)>,
     holding_light: bool,
 ) -> Option<Seen<P>> {
-    pick(world, entities, me, others, holding_light)
+    pick(world, entities, me, others, holding_light.then_some(Block::LIGHT))
         .map(|(at, what)| if at < me.entity_reach() { what } else { Seen::TooFar })
 }
 
@@ -224,7 +224,7 @@ pub(crate) fn pick<'a, P>(
     entities: &Entities,
     me: &PlayerSession,
     others: impl Iterator<Item = (P, &'a PlayerSession)>,
-    holding_light: bool,
+    full_outline: Option<Block>,
 ) -> Option<(f64, Seen<P>)> {
     let through = me.camera.and_then(|c| c.key(world, entities));
     let watched = |s: &PlayerSession| me.camera == Some(Camera::Player(s.id));
@@ -238,8 +238,7 @@ pub(crate) fn pick<'a, P>(
     // It looks as far as the longer of the two reaches.
     let within = me.entity_reach();
     let longest = me.block_reach().max(within);
-    let hit = if holding_light { world.raycast_light(eye, dir, longest) } else { world.raycast_hit(eye, dir, longest) };
-    let reach = hit.map_or(longest, |hit| hit.point.distance(eye));
+    let reach = world.raycast_outline(eye, dir, longest, full_outline).map_or(longest, |(_, t)| t);
     let mut nearest: Option<(f64, Seen<P>)> = None;
     let mut meet = |min: DVec3, max: DVec3, what: Seen<P>, root: Option<u32>| {
         if let Some(at) = ray_aabb(eye, dir, min, max).filter(|&at| at < reach)

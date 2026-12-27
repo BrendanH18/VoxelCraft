@@ -147,6 +147,12 @@ fn cells(min: DVec3, max: DVec3) -> impl Iterator<Item = IVec3> {
     (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).flat_map(move |z| (lo.x..=hi.x).map(move |x| IVec3::new(x, y, z))))
 }
 
+/// Cells checked for block and fluid effects by `Entity.checkInsideBlocks`.
+pub(crate) fn inside_cells(min: DVec3, max: DVec3) -> impl Iterator<Item = IVec3> {
+    let e = DVec3::splat(f64::from(1.0e-5_f32));
+    cells(min + e, max - e)
+}
+
 /// What a body's box is in (`Entity.checkInsideBlocks`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Contact {
@@ -167,10 +173,9 @@ pub fn touching<W: BlockSource + ?Sized>(world: &W, min: DVec3, max: DVec3) -> C
 /// [`touching`], with the blocks `met` on the way there: a player's
 /// `checkInsideBlocks` walks its whole move (`Player::swept_blocks`).
 pub(crate) fn touching_or_met<W: BlockSource + ?Sized>(world: &W, min: DVec3, max: DVec3, met: &[Block]) -> Contact {
-    let e = DVec3::splat(f64::from(1.0e-5_f32));
     let table = table();
     let mut seen = met.iter().fold(0, |seen, b| seen | table[usize::from(b.0) % STATE_CAPACITY]);
-    for cell in cells(min + e, max - e) {
+    for cell in inside_cells(min, max) {
         if let Some(b) = world.block(cell) {
             seen |= table[usize::from(b.0) % STATE_CAPACITY];
         }

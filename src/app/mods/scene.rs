@@ -157,7 +157,8 @@ impl Game {
     fn player_place(&self, s: &PlayerSession, selected: usize, world: &World, entities: &Entities) -> Place {
         let pos = s.player.pos;
         let feet: IVec3 = pos.floor().as_ivec3();
-        let target_block = s.block_target_with(world, selected).and_then(|(p, _)| Some((p, world.get_block(p)?)));
+        let ray = s.crosshair_with(world, selected);
+        let target_block = ray.block.and_then(|h| Some((h.cell, world.get_block(h.cell)?)));
         Place {
             pos,
             rotation: s.player.java_rotation(),
@@ -165,20 +166,16 @@ impl Game {
             light: (world.block_light(feet), world.sky_light(feet).unwrap_or(0)),
             day_time: self.day_ticks(),
             target_block,
-            target_entity: self.seen_entity(s, entities, target_block.map(|(p, _)| p)),
+            target_entity: self.seen_entity(s, entities, ray.entity_reach),
         }
     }
 
     /// The type and name of the mob or player under a crosshair, in reach
     /// and in front of the block it points at. One that can't be seen isn't
     /// given away.
-    fn seen_entity(&self, s: &PlayerSession, entities: &Entities, block: Option<IVec3>) -> Option<(String, String)> {
+    fn seen_entity(&self, s: &PlayerSession, entities: &Entities, reach: f64) -> Option<(String, String)> {
         let (eye, dir) = (s.player.eye(), s.player.forward().as_dvec3());
-        let reach = s.entity_reach();
-        let wall = block
-            .and_then(|b| crate::physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + glam::DVec3::ONE))
-            .map_or(reach, |d| d.min(reach));
-        if let Some((i, _)) = entities.raycast(eye, dir, wall) {
+        if let Some((i, _)) = entities.raycast(eye, dir, reach) {
             let m = &entities.mobs[i];
             if m.invisible() {
                 return None;

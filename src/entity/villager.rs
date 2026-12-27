@@ -1304,16 +1304,25 @@ impl Entities {
     }
 
     pub fn target_merchant(&self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> Option<u64> {
-        let m = &self.mobs[self.target_villager(world, eye, dir, reach)?];
+        let (i, _) = self.raycast(eye, dir, world.entity_pick_reach(eye, dir, reach))?;
+        self.merchant_at(i)
+    }
+
+    pub(crate) fn merchant_at(&self, i: usize) -> Option<u64> {
+        let m = &self.mobs[i];
         let v = m.villager.as_ref()?;
-        (m.age >= 0 && !v.sleeping).then_some(v.id)
+        (matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader) && m.age >= 0 && !v.sleeping).then_some(v.id)
     }
 
     /// v1.0 gap Track 7f: `Villager.mobInteract` on a villager child (not
     /// asleep and not trading): it shakes its head (`setUnhappy`) and the
     /// use is spent. Returns whether a child was there.
     pub fn pester_child(&mut self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> bool {
-        let Some(i) = self.target_villager(world, eye, dir, reach) else { return false };
+        let Some((i, _)) = self.raycast(eye, dir, world.entity_pick_reach(eye, dir, reach)) else { return false };
+        self.pester_child_at(i)
+    }
+
+    pub(crate) fn pester_child_at(&mut self, i: usize) -> bool {
         let m = &mut self.mobs[i];
         let Some(v) = m.villager.as_mut().filter(|v| !v.sleeping && !v.trading) else { return false };
         if m.kind != MobKind::Villager || m.age >= 0 {
@@ -1345,24 +1354,6 @@ impl Entities {
         }
     }
 
-    /// The villager or wandering trader the eye's ray reaches first, not
-    /// behind a block.
-    fn target_villager(&self, world: &crate::world::World, eye: DVec3, dir: DVec3, reach: f64) -> Option<usize> {
-        let (i, t) = self.raycast(eye, dir, reach)?;
-        // Use the shared voxel ray to prevent trading through walls.
-        if world.raycast(eye, dir, reach).is_some_and(|h| {
-            let hit = if world.get_block(h.0).is_some_and(|b| b.kind() == crate::world::block::RenderKind::Shaped) {
-                crate::physics::ray_shape(world, h.0, eye, dir).map(|(hit, _)| hit)
-            } else {
-                crate::physics::ray_aabb(eye, dir, h.0.as_dvec3(), h.0.as_dvec3() + 1.0)
-            };
-            hit.is_some_and(|hit| hit < t)
-        }) {
-            return None;
-        }
-        let m = &self.mobs[i];
-        (matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader) && m.villager.is_some()).then_some(i)
-    }
     /// v0.15 Track G: spawns each generation 4 village resident (Java's
     /// villager, cat, iron golem, animal and camel spawn pieces) once, when
     /// its cell ticks. The spawn cell joins `villager_births`, which is

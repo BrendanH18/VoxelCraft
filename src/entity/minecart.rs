@@ -1238,19 +1238,7 @@ fn nudge(world: &World, cell: IVec3, shape: RailShape) -> (f64, f64) {
 
 /// Limit entity use/attack reach to the first selected block's actual outline.
 pub fn interaction_reach(world: &World, eye: DVec3, dir: DVec3, reach: f64) -> f64 {
-    world
-        .raycast(eye, dir, reach)
-        .and_then(|(p, _)| {
-            let (min, max) = world.outline(p);
-            physics::ray_aabb(
-                eye,
-                dir,
-                p.as_dvec3() + glam::Vec3::from_array(min).as_dvec3(),
-                p.as_dvec3() + glam::Vec3::from_array(max).as_dvec3(),
-            )
-        })
-        .unwrap_or(reach)
-        .min(reach)
+    world.entity_pick_reach(eye, dir, reach)
 }
 
 /// Push two carts apart the way `AbstractMinecart.push` does, once per pair.

@@ -154,8 +154,8 @@ pub struct Player {
     /// `Entities::solid_boxes_for`), filled in by the game before each tick.
     pub solid_entities: Vec<(DVec3, DVec3)>,
     /// v1.1 Track 2 (PLY-02a): the blocks `checkInsideBlocks` met along this
-    /// tick's movement (each cell once), which fire contact reads as well as
-    /// the box where it ended. Not saved.
+    /// tick's movement (each cell once). Lava counts only where the box
+    /// reached the fluid surface. Not saved.
     pub(crate) swept_blocks: Vec<Block>,
     /// Ticks since gliding began (`getFallFlyingTicks`); zero on foot.
     pub fall_fly_ticks: u32,
@@ -530,9 +530,16 @@ impl Player {
         world.block(self.eye().floor().as_ivec3()).is_some_and(crate::world::bubble::is_column)
     }
 
-    /// Whether any part of the player's box is in lava.
-    pub fn in_lava(&self, world: &World) -> bool {
-        physics::touches_block(world, self.pos, self.collision_shape(), Block::is_lava)
+    /// Lava touching the body now or during this move (`LavaFluid.entityInside`).
+    pub fn in_lava<W: physics::BlockSource + ?Sized>(&self, world: &W) -> bool {
+        if self.noclip {
+            return false;
+        }
+        let (min, max) = self.collision_shape().aabb(self.pos);
+        self.swept_blocks.iter().any(|b| b.is_lava())
+            || crate::world::hazards::inside_cells(min, max).any(|p| {
+                world.block(p).is_some_and(|b| b.is_lava() && fluid::hits_lava(world, p, b, min, max, DVec3::ZERO))
+            })
     }
 
     /// Fire in the box, or met on the way this tick (v1.1 Track 2:

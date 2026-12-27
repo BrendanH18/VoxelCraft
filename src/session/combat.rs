@@ -557,25 +557,23 @@ impl PlayerSession {
             return Ok(self.jab(slot, world, entities));
         }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
-        // Stop at the actual outline. The air above a rail shares its
-        // cell with the cart and mustn't block a punch aimed down at it.
-        let block = self.block_hit_with(world, slot).map(|hit| hit.point.distance(eye));
-        let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
+        // Fence knots are entities too, so only consider fences in entity range.
+        let range = self.entity_reach();
+        let ray = world.crosshair(eye, dir, range, range, self.full_outline(slot));
+        let reach = ray.entity_reach;
         use super::interact::InteractionPick;
         let interaction = self.interaction_pick(world, entities, slot);
         if interaction == InteractionPick::Blocked {
             self.reset_attack_strength();
             return Ok(Outcome::Missed { player: self.id });
         }
+        let knot = crate::survival_items::knot_at(&self.player, world, entities, ray);
         let target = if let InteractionPick::Hit(index) = interaction {
             let response = entities.displays[index].interaction().is_some_and(|i| i.response);
             Target::Interaction { index, response }
-        } else if crate::survival_items::knot_target(&self.player, world, entities, reach).is_some() {
+        } else if knot.is_some() {
             Target::FenceKnot
-        } else if entities
-            .cart_ray(eye, dir, crate::entity::minecart::interaction_reach(world, eye, dir, reach))
-            .is_some()
-        {
+        } else if entities.cart_ray(eye, dir, reach).is_some() {
             Target::Cart
         } else if entities
             .decor_ray(eye, dir, reach)
@@ -601,8 +599,7 @@ impl PlayerSession {
                 Target::Interaction { index, .. } => Struck::Entity(Key::Display(index)),
                 Target::FenceKnot => Struck::Nameless("leash_knot", at),
                 Target::Cart => {
-                    let cart_reach = crate::entity::minecart::interaction_reach(world, eye, dir, reach);
-                    let cart = entities.cart_ray(eye, dir, cart_reach);
+                    let cart = entities.cart_ray(eye, dir, reach);
                     cart.map_or(Struck::Nameless("minecart", at), |i| Struck::Entity(Key::Cart(i)))
                 }
                 Target::Decor(_) => {
@@ -673,22 +670,18 @@ impl PlayerSession {
                 entities.displays[index].pos
             }
             Target::FenceKnot => {
-                let knot = crate::survival_items::knot_target(&self.player, world, entities, reach);
                 landed = knot.is_some_and(|cell| entities.break_fence_knot(cell));
                 knot.map_or(eye + dir, |c: IVec3| c.as_dvec3() + DVec3::splat(0.5))
             }
             Target::Cart => {
-                let cart_reach = crate::entity::minecart::interaction_reach(world, eye, dir, reach);
+                let target = entities.cart_ray(eye, dir, reach).map(|i| &entities.minecarts[i]);
                 // `Cushion.isBreakingDeniedFor`: only players who may build break cushions.
-                let denied = !self.mode.can_build()
-                    && entities
-                        .cart_ray(eye, dir, cart_reach)
-                        .is_some_and(|i| entities.minecarts[i].kind.cushion().is_some());
-                let cart = entities.cart_ray(eye, dir, cart_reach).map(|i| entities.minecarts[i].pos);
-                let struck = entities.cart_ray(eye, dir, cart_reach).map(|i| entities.minecarts[i].id);
-                target_box = entities.cart_ray(eye, dir, cart_reach).map(|i| entities.minecarts[i].aabb());
+                let denied = !self.mode.can_build() && target.is_some_and(|c| c.kind.cushion().is_some());
+                let cart = target.map(|c| c.pos);
+                let struck = target.map(|c| c.id);
+                target_box = target.map(|c| c.aabb());
                 // `VehicleEntity.hurtServer` takes the attack's damage (v1.0 Track 7).
-                landed = !denied && entities.hurt_cart_by(eye, dir, cart_reach, self.mode.is_creative(), base + other);
+                landed = !denied && entities.hurt_cart_by(eye, dir, reach, self.mode.is_creative(), base + other);
                 // v1.0 second gap round R3: `causeExtraKnockback` pushes a
                 // vehicle it didn't break (`Entity.push`, it isn't living):
                 // `(-sin(yaw) * k, 0.1, cos(yaw) * k)` blocks a tick.

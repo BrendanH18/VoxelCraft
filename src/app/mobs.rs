@@ -8,7 +8,6 @@ use glam::{DVec3, IVec3};
 use crate::audio::SoundSource;
 use crate::audio::sounds::{Call, Sound, Voice};
 use crate::entity::{self, Entities, EntityEvent, MobKind, MobSound, PlayerId, Target};
-use crate::physics;
 use crate::simulation::damage::Cause;
 use voxelcraft::commands::SOUND_SOURCES;
 use voxelcraft::commands::sound::NamedSound;
@@ -201,13 +200,7 @@ impl Game {
     /// Index of the living mob under the crosshair, if it's within reach and
     /// in front of the targeted block.
     pub(super) fn mob_target(&self) -> Option<usize> {
-        let eye = self.session.player.eye();
-        let dir = self.session.player.forward().as_dvec3();
-        let block_dist = self
-            .target()
-            .and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE))
-            .unwrap_or(self.session.entity_reach());
-        self.mobs.entities.raycast(eye, dir, block_dist.min(self.session.entity_reach())).map(|(i, _)| i)
+        self.session.mob_target_with(&self.world, &self.mobs.entities, self.body.actions.selected)
     }
 
     /// v1.13 Track 3: the F3 screen's line for a mod's mob under the
@@ -230,19 +223,6 @@ impl Game {
         self.session.player.sprinting
     }
 
-    /// The End crystal or dragon part under the crosshair, if it's within
-    /// reach and in front of the targeted block and any mob.
-    fn fight_target(&self) -> Option<crate::entity::dragon::Hit> {
-        let eye = self.session.player.eye();
-        let dir = self.session.player.forward().as_dvec3();
-        let reach = self.session.entity_reach();
-        let block_dist = self
-            .target()
-            .and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE))
-            .unwrap_or(reach);
-        self.mobs.entities.fight_raycast(eye, dir, block_dist.min(reach)).map(|(hit, _)| hit)
-    }
-
     pub(super) fn release_attack(&mut self) {
         self.body.attack_held = false;
     }
@@ -251,8 +231,7 @@ impl Game {
     /// of a click that started as an attack.
     pub(super) fn attacking(&self) -> bool {
         self.body.attack_held
-            || self.mob_target().is_some()
-            || self.fight_target().is_some()
+            || self.session.targets_mob_or_end_fight(&self.world, &self.mobs.entities, self.body.actions.selected)
             || self.lan_player_target(&super::lan::PlayerRef::Host).is_some()
     }
 

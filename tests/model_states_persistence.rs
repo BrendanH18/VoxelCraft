@@ -291,7 +291,11 @@ fn bell_states_worker() {
             let got = world.get_block(p).unwrap();
             assert_eq!(got, b, "at {p}");
             assert_eq!(got.base(), Block::BELL);
-            assert_eq!(voxelcraft::world::bell_states::decode(got), voxelcraft::world::bell_states::decode(b));
+            let expected = voxelcraft::world::bell_states::decode(b).unwrap();
+            assert_eq!(voxelcraft::world::bell_states::decode(got), Some(expected));
+            assert!(world.ring_bell(p));
+            let (_, shake) = world.bell_shakes().find(|(at, _)| *at == p).unwrap();
+            assert_eq!(shake.direction, expected.1, "rung after reload at {p}");
         }
     }
 }

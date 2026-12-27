@@ -724,7 +724,7 @@ impl Agent {
             Command::Chest(take, slot) => {
                 let eye = self.session.player.eye();
                 let dir = self.session.player.forward().as_dvec3();
-                let reach = crate::entity::minecart::interaction_reach(world, eye, dir, self.session.entity_reach());
+                let reach = self.session.crosshair_with(world, self.selected).entity_reach;
                 let vehicle = self
                     .player
                     .vehicle

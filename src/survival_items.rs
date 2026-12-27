@@ -5,7 +5,7 @@ use crate::{
     inventory::{Inventory, Stack},
     item::Item,
     player::Player,
-    world::World,
+    world::{Crosshair, World},
 };
 
 /// The same held-armor validation and transaction for every player adapter.
@@ -35,8 +35,7 @@ pub fn equip_armor(
     inventory.equip_in_mode(slot, mode.is_creative())
 }
 
-/// How far a player's clicks reach: Java's block interaction range and the
-/// (shorter) entity interaction range, which a nearer block also bounds.
+/// Java's independent block and entity interaction ranges.
 #[derive(Clone, Copy, Debug)]
 pub struct Reach {
     pub block: f64,
@@ -44,13 +43,18 @@ pub struct Reach {
 }
 
 impl Reach {
-    /// The distance an entity can be clicked at along a ray: its range,
-    /// shortened to a block that is hit first.
-    fn entity_distance(self, world: &World, eye: glam::DVec3, dir: glam::DVec3) -> f64 {
-        world
-            .raycast(eye, dir, self.block)
-            .map_or(self.entity, |(p, _)| eye.distance(p.as_dvec3() + glam::DVec3::splat(0.5)).min(self.entity))
+    fn targets(self, player: &Player, world: &World, entities: &Entities) -> Targets {
+        let (eye, dir) = (player.eye(), player.forward().as_dvec3());
+        let ray = world.crosshair(eye, dir, self.block, self.entity, None);
+        Targets { ray, mob: entities.raycast(eye, dir, ray.entity_reach).map(|(i, _)| i) }
     }
+}
+
+/// Reuse the same pick for an item's effects and the events they produce.
+#[derive(Clone, Copy)]
+pub(crate) struct Targets {
+    pub ray: Crosshair,
+    pub mob: Option<usize>,
 }
 
 /// Who uses which held stack: the player, their inventory slot, whether
@@ -71,15 +75,17 @@ pub struct ItemUse<'a> {
 /// Every input path (desktop, controller, LAN, CLI agent) runs this before mounting, so
 /// a carrot breeds a saddled pig and a name tag names a tamed horse instead of seating you.
 pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, reach: Reach) -> bool {
+    let targets = reach.targets(item_use.player, world, entities);
+    use_animal_at(item_use, world, entities, targets)
+}
+
+pub(crate) fn use_animal_at(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, targets: Targets) -> bool {
     let ItemUse { player, inventory, slot, creative, owner, spare_block } = item_use;
     let held = inventory.get(slot);
-    let eye = player.eye();
-    let dir = player.forward().as_dvec3();
-    let range = reach.entity_distance(world, eye, dir);
     if !spare_block
-        && let Some((p, _)) = world.raycast(eye, dir, reach.block)
+        && targets.mob.is_none()
+        && let Some(p) = targets.ray.block.map(|h| h.cell)
         && world.get_block(p).is_some_and(crate::entity::leash::fence)
-        && entities.raycast(eye, dir, range).is_none()
         // `FenceBlock.useWithoutItem` is the block's own use; a lead's is the
         // item's, and a knot already there is an entity.
         && (entities.has_fence_knot(p)
@@ -89,7 +95,7 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
     {
         return true;
     }
-    let Some((index, _)) = entities.raycast(eye, dir, range) else { return false };
+    let Some(index) = targets.mob else { return false };
     // v1.0 Track 6: `Entity.interact`'s leash rules come before the mob's
     // own use: a sneaking player ties the mobs they lead to it, and shears
     // cut every lead on it.
@@ -244,20 +250,24 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
 }
 
 pub fn use_mob(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, reach: Reach) -> bool {
+    let targets = reach.targets(item_use.player, world, entities);
     let ItemUse { player, inventory, slot, creative, owner, spare_block } = item_use;
-    if use_animal_target(
+    if use_animal_at(
         ItemUse { player, inventory: &mut *inventory, slot, creative, owner, spare_block },
         world,
         entities,
-        reach,
+        targets,
     ) {
         return true;
     }
-    let held = inventory.get(slot);
-    let eye = player.eye();
-    let dir = player.forward().as_dvec3();
-    let Some((index, _)) = entities.raycast(eye, dir, reach.entity_distance(world, eye, dir)) else { return false };
-    let Some(held) = held else { return false };
+    use_mob_at(ItemUse { player, inventory, slot, creative, owner, spare_block }, entities, targets.mob)
+}
+
+/// The remaining mob uses after animal interaction has passed.
+pub(crate) fn use_mob_at(item_use: ItemUse<'_>, entities: &mut Entities, mob: Option<usize>) -> bool {
+    let ItemUse { player, inventory, slot, creative, owner, .. } = item_use;
+    let Some(index) = mob else { return false };
+    let Some(held) = inventory.get(slot) else { return false };
     if (held.item.dye_color().is_some() || held.item == Item::SHEARS)
         && let Some(shears) = entities.use_on_sheep_with(index, held)
     {
@@ -443,11 +453,15 @@ pub fn use_composter(
 /// within `reach`, in front of any mob.
 pub fn knot_target(player: &Player, world: &World, entities: &Entities, reach: f64) -> Option<glam::IVec3> {
     let (eye, dir) = (player.eye(), player.forward().as_dvec3());
-    let (p, _) = world.raycast(eye, dir, reach)?;
-    let distance = eye.distance(p.as_dvec3() + glam::DVec3::splat(0.5));
+    let ray = world.crosshair(eye, dir, reach, reach, None);
+    knot_at(player, world, entities, ray)
+}
+
+pub(crate) fn knot_at(player: &Player, world: &World, entities: &Entities, ray: Crosshair) -> Option<glam::IVec3> {
+    let p = ray.block?.cell;
     (world.get_block(p).is_some_and(crate::entity::leash::fence)
         && entities.has_fence_knot(p)
-        && entities.raycast(eye, dir, distance).is_none())
+        && entities.raycast(player.eye(), player.forward().as_dvec3(), ray.entity_reach).is_none())
     .then_some(p)
 }
 

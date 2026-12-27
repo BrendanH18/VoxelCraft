@@ -100,14 +100,30 @@ pub fn use_bucket(
     if !mode.can_interact() {
         return None;
     }
-    let creative = mode.is_creative();
-    let stack = inventory.get(slot)?;
-    let held = stack.item;
     let eye = player.eye();
     let dir = player.forward().as_dvec3();
-    if entities.capture_water_creature(world, inventory, slot, creative, eye, dir, reach) {
+    if entities.capture_water_creature(world, inventory, slot, mode.is_creative(), eye, dir, reach) {
         return Some(Effect::Creature);
     }
+    use_item(player, inventory, slot, mode, world, entities, reach)
+}
+
+/// The session has already tried the picked entity. The usually longer
+/// block ray for filling and pouring must never pick a creature again.
+pub(crate) fn use_item(
+    player: &Player,
+    inventory: &mut Inventory,
+    slot: usize,
+    mode: GameMode,
+    world: &mut World,
+    entities: &mut Entities,
+    reach: f64,
+) -> Option<Effect> {
+    let stack = inventory.get(slot)?;
+    let held = stack.item;
+    let creative = mode.is_creative();
+    let eye = player.eye();
+    let dir = player.forward().as_dvec3();
     let creature = crate::entity::aquatic::bucket_kind(held).is_some();
     if held != Item::GLASS_BOTTLE && !(mode.can_build() || mode == GameMode::Adventure) {
         return None;

@@ -11,10 +11,10 @@ use crate::{
     entity::{Entities, PlayerId},
     inventory::{HOTBAR_SLOTS, Stack},
     item::{Item, ToolKind},
-    physics, survival_items,
+    survival_items,
     survival_items::bucket,
     world::{
-        World,
+        Crosshair, World,
         block::{Block, Facing, Shaped},
         structure_search,
     },
@@ -436,25 +436,46 @@ impl PlayerSession {
 
     /// The mob under the crosshair within entity reach and in front of the targeted block.
     pub fn mob_target(&self, world: &World, entities: &Entities) -> Option<usize> {
-        self.mob_before(entities, self.block_target(world))
+        let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
+        entities.raycast(eye, dir, world.entity_pick_reach(eye, dir, self.entity_reach())).map(|(i, _)| i)
+    }
+
+    /// Use the main hand's outline rules for the whole pick, including
+    /// entity attacks, off-hand uses and the adapters' crosshair displays.
+    pub fn crosshair_with(&self, world: &World, slot: usize) -> Crosshair {
+        if self.clicks.missed {
+            return Crosshair { block: None, entity_reach: -1.0 };
+        }
+        world.crosshair(
+            self.player.eye(),
+            self.player.forward().as_dvec3(),
+            self.block_reach(),
+            self.entity_reach(),
+            self.full_outline(slot),
+        )
     }
 
     pub fn mob_target_with(&self, world: &World, entities: &Entities, slot: usize) -> Option<usize> {
-        self.mob_before(entities, self.block_target_with(world, slot))
+        self.mob_before(entities, self.crosshair_with(world, slot))
     }
 
-    fn mob_before(&self, entities: &Entities, target: Option<(IVec3, IVec3)>) -> Option<usize> {
+    /// Aiming at a living mob, End crystal or dragon part suppresses mining.
+    pub fn targets_mob_or_end_fight(&self, world: &World, entities: &Entities, slot: usize) -> bool {
+        let ray = self.crosshair_with(world, slot);
+        self.mob_before(entities, ray).is_some()
+            || entities.fight_raycast(self.player.eye(), self.player.forward().as_dvec3(), ray.entity_reach).is_some()
+    }
+
+    fn mob_before(&self, entities: &Entities, ray: Crosshair) -> Option<usize> {
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
-        let block = target.and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE));
-        let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
-        entities.raycast(eye, dir, reach).map(|(i, _)| i)
+        entities.raycast(eye, dir, ray.entity_reach).map(|(i, _)| i)
     }
 
     /// A non-solid interaction box can cover a block, another interaction
     /// or a creature. Use the actual crosshair pick so nearer geometry,
     /// reach and the rider's own vehicle are handled as for F3+I.
     pub fn interaction_target(&self, world: &World, entities: &Entities) -> Option<usize> {
-        self.interaction_before(world, entities, false).hit()
+        self.interaction_before(world, entities, None).hit()
     }
 
     pub fn interaction_target_with(&self, world: &World, entities: &Entities, slot: usize) -> Option<usize> {
@@ -462,17 +483,17 @@ impl PlayerSession {
     }
 
     pub fn interaction_pick(&self, world: &World, entities: &Entities, slot: usize) -> InteractionPick {
-        self.interaction_before(world, entities, self.holds_light(slot))
+        self.interaction_before(world, entities, self.full_outline(slot))
     }
 
-    fn interaction_before(&self, world: &World, entities: &Entities, holding_light: bool) -> InteractionPick {
+    fn interaction_before(&self, world: &World, entities: &Entities, full_outline: Option<Block>) -> InteractionPick {
         use crate::entity::targets::Key;
         use crate::spectating::{Seen, pick};
         if !entities.displays.iter().any(|e| e.interaction().is_some()) {
             return InteractionPick::Clear;
         }
         let nobody = std::iter::empty::<((), &Self)>();
-        match pick(world, entities, self, nobody, holding_light) {
+        match pick(world, entities, self, nobody, full_outline) {
             Some((at, Seen::Entity(Key::Display(i)))) => {
                 if at >= self.entity_reach()
                     || entities.interaction_cover.is_some_and(|cover| cover.viewer == self.id && cover.distance < at)
@@ -558,17 +579,18 @@ impl PlayerSession {
         // Use the same ray for the mob and the block. A mob can take a
         // click inside spawn, but passing it must not activate the block
         // behind it, including via an off-hand or a direct CLI use.
-        let hit = if interaction.is_none() { self.block_target_with(world, slot) } else { None };
-        let protected = hit.is_some_and(|(pos, _)| self.spawn_protects(pos));
+        let ray = interaction.is_none().then(|| self.crosshair_with(world, slot));
+        let hit = ray.and_then(|r| r.block);
+        let protected = hit.is_some_and(|h| self.spawn_protects(h.cell));
         let entity_only = UseContext { spare_block: true, ..*ctx };
         let ctx = if protected { &entity_only } else { ctx };
         let outside = if let Some(i) = interaction {
             !world.border.contains_block(entities.displays[i].pos.floor().as_ivec3())
         } else {
-            match self.mob_before(entities, hit) {
+            match ray.and_then(|r| self.mob_before(entities, r)) {
                 Some(i) => !world.border.contains_block(entities.mobs[i].pos.floor().as_ivec3()),
                 None if protected => return Err("that block is under spawn protection"),
-                None => hit.is_some_and(|(pos, _)| !world.border.contains_block(pos)),
+                None => hit.is_some_and(|h| !world.border.contains_block(h.cell)),
             }
         };
         if outside {
@@ -714,8 +736,10 @@ impl PlayerSession {
         tool_broken: &mut Option<Item>,
     ) -> Result<Option<Used>, &'static str> {
         // The mob a use reaches, for `entity_interact` and `shear` at its position.
-        let hit = self.block_target_with(world, slot);
-        let target_mob = if self.clicks.missed { None } else { self.mob_before(entities, hit) };
+        let ray = self.crosshair_with(world, slot);
+        let hit = ray.block;
+        let target_mob = if self.clicks.missed { None } else { self.mob_before(entities, ray) };
+        let targets = survival_items::Targets { ray, mob: target_mob };
         let target = target_mob.map(|i| entities.mobs[i].pos);
         // v1.0 Track 9: shears a mob's `mobInteract` took (`MushroomCow`,
         // `SnowGolem`, `CopperGolem`, `SulfurCube`, and `Mob.shearItem` for
@@ -729,15 +753,15 @@ impl PlayerSession {
             });
         // v1.4: what the use's statistics name, as it was before the use.
         let held = self.inventory.get(slot).map(|s| s.item);
-        let block = hit.and_then(|(pos, _)| world.get_block(pos));
+        let block = hit.and_then(|h| world.get_block(h.cell));
         let mob = target_mob.map(|i| (entities.mobs[i].kind, entities.mobs[i].baby));
         let before = super::advancements::BeforeUse {
             stack: self.inventory.get(slot),
             mob: target_mob.map(|i| (i, entities.mobs[i].subject())),
-            block: hit.zip(block).map(|((p, _), b)| (p, b)),
+            block: hit.zip(block).map(|(h, b)| (h.cell, b)),
         };
         let mut used =
-            if self.clicks.missed { None } else { self.use_entity(slot, world, entities, ctx, tool_broken)? };
+            if self.clicks.missed { None } else { self.use_entity(slot, world, entities, ctx, tool_broken, targets)? };
         if let Some(u) = used {
             if shearing
                 && matches!(u, Used::Animal | Used::Mob)
@@ -1062,9 +1086,9 @@ impl PlayerSession {
         entities: &mut Entities,
         ctx: &UseContext,
         tool_broken: &mut Option<Item>,
+        targets: survival_items::Targets,
     ) -> Result<Option<Used>, &'static str> {
         let creative = self.mode.is_creative();
-        let clicks = survival_items::Reach { block: self.block_reach(), entity: self.entity_reach() };
         // v1.0 second gap round R15: a rider's click boosts a mount or
         // passes to the held item (buckets included); the vehicle's store
         // opens from the inventory key ([`Entities::ridden_store`]), as in
@@ -1076,7 +1100,7 @@ impl PlayerSession {
         // R15c (ENV-01b): otherwise a rider uses whatever else the crosshair
         // picks (feeding, trading, leashing, shearing): `startUseItem` has
         // no vehicle check, and the pick skips the rider's own vehicle.
-        self.use_other_entity(slot, world, entities, ctx, tool_broken, creative, clicks, riding)
+        self.use_other_entity(slot, world, entities, ctx, tool_broken, creative, targets, riding)
     }
 
     /// R15d (ENV-01b): the old vehicle's `stopRiding` when a rider boards
@@ -1100,7 +1124,7 @@ impl PlayerSession {
         ctx: &UseContext,
         tool_broken: &mut Option<Item>,
         creative: bool,
-        clicks: survival_items::Reach,
+        targets: survival_items::Targets,
         riding: bool,
     ) -> Result<Option<Used>, &'static str> {
         // v1.9 Track 6: Java 26.4's `Player.interactOn` passes while the held
@@ -1109,7 +1133,7 @@ impl PlayerSession {
             return Ok(None);
         }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
-        let reach = crate::entity::minecart::interaction_reach(world, eye, dir, self.entity_reach());
+        let reach = targets.ray.entity_reach;
         // v1.5 Track 4: `MinecartCommandBlock.interact`.
         if let Some(i) = entities.cart_ray(eye, dir, reach)
             && entities.minecarts[i].kind == crate::entity::minecart::CartKind::CommandBlock
@@ -1138,7 +1162,7 @@ impl PlayerSession {
         // name tags, before every other mob use): a spawn egg on a mob of its
         // own type makes a baby (`spawnOffspringFromSpawnEgg`).
         if let Some(stack) = self.inventory.get(slot).filter(|s| crate::content::spawn_egg::is_spawn_egg(s.item))
-            && let Some(index) = self.mob_target_with(world, entities, slot)
+            && let Some(index) = targets.mob
             && entities
                 .spawn_baby_from_egg_in(
                     index,
@@ -1155,7 +1179,7 @@ impl PlayerSession {
         // Leads, name tags, food and taming come before mounting. v1.8
         // Track 1: the shearing tables draw from the world's sequences.
         entities.lend_sequences(world);
-        let used = survival_items::use_animal_target(
+        let used = survival_items::use_animal_at(
             survival_items::ItemUse {
                 player: &self.player,
                 inventory: &mut self.inventory,
@@ -1166,11 +1190,18 @@ impl PlayerSession {
             },
             world,
             entities,
-            clicks,
+            targets,
         );
         entities.return_sequences(world);
         if used {
             return Ok(Some(Used::Animal));
+        }
+        // AbstractFish.mobInteract picks the creature at entity reach,
+        // before a block can take the click or BucketItem.use can pour.
+        if let Some(i) = targets.mob
+            && entities.capture_water_creature_at(i, &mut self.inventory, slot, creative, eye, dir)
+        {
+            return Ok(Some(Used::Bucket(bucket::Effect::Creature)));
         }
         // R15d (ENV-01b): a rider boards another vehicle from its seat,
         // leaving the old one first (`Entity.startRiding`'s `stopRiding`).
@@ -1218,7 +1249,7 @@ impl PlayerSession {
                 .get(slot)
                 .and_then(|s| crate::entity::minecart::CartKind::from_item(s.item))
                 .filter(|k| k.cushion().is_none())
-            && let Some((pos, normal)) = self.block_target_with(world, slot)
+            && let Some((pos, normal)) = targets.ray.block.map(|h| (h.cell, h.normal))
         {
             let on_target = world
                 .get_block(pos)
@@ -1236,7 +1267,7 @@ impl PlayerSession {
             return Ok(Some(Used::CartPlaced));
         }
         if !ctx.sneaking
-            && let Some(id) = entities.target_merchant(world, eye, dir, self.entity_reach())
+            && let Some(id) = targets.mob.and_then(|i| entities.merchant_at(i))
             && self.can_trade_with(entities, id)
         {
             entities.prepare_merchant_maps(world, id);
@@ -1252,10 +1283,10 @@ impl PlayerSession {
             return Ok(Some(Used::OpenMerchant(id)));
         }
         // v1.0 gap Track 7f: a villager child shakes its head at any use.
-        if !ctx.sneaking && entities.pester_child(world, eye, dir, self.entity_reach()) {
+        if !ctx.sneaking && targets.mob.is_some_and(|i| entities.pester_child_at(i)) {
             return Ok(Some(Used::MerchantRefused));
         }
-        if let Some(index) = self.mob_target_with(world, entities, slot)
+        if let Some(index) = targets.mob
             && let Some(held) = self.inventory.get(slot)
             && let item = held.item
             && let Some(sheared) = entities.with_sequences(world, |entities| {
@@ -1277,7 +1308,7 @@ impl PlayerSession {
             return Ok(Some(Used::Sheep { sheared }));
         }
         entities.lend_sequences(world);
-        let used = survival_items::use_mob(
+        let used = survival_items::use_mob_at(
             survival_items::ItemUse {
                 player: &self.player,
                 inventory: &mut self.inventory,
@@ -1286,9 +1317,8 @@ impl PlayerSession {
                 owner: self.id,
                 spare_block: ctx.spare_block,
             },
-            world,
             entities,
-            clicks,
+            targets.mob,
         );
         entities.return_sequences(world);
         if used {
@@ -1386,8 +1416,9 @@ impl PlayerSession {
         let creative = self.mode.is_creative();
         let survival = self.mode.is_survival();
         let reach = self.block_reach();
-        if let bucket::Use::Item(Some(effect)) =
-            bucket::use_held(&self.player, &mut self.inventory, slot, self.mode, ctx.sneaking, world, entities, reach)
+        if self.inventory.get(slot).is_some_and(|s| bucket::handles(s.item))
+            && let Some(effect) =
+                bucket::use_item(&self.player, &mut self.inventory, slot, self.mode, world, entities, reach)
         {
             return Ok(Some(Used::Bucket(effect)));
         }
@@ -1780,7 +1811,8 @@ impl PlayerSession {
         ctx: &UseContext,
         tool_broken: &mut Option<Item>,
     ) -> Result<Option<Used>, &'static str> {
-        let Some((pos, normal)) = self.block_target_with(world, slot) else { return Ok(None) };
+        let Some(hit) = self.block_hit_with(world, slot) else { return Ok(None) };
+        let (pos, normal) = (hit.cell, hit.normal);
         let held = self.inventory.get(slot).map(|s| s.item);
         let survival = self.mode.is_survival();
         let creative = self.mode.is_creative();
@@ -1852,10 +1884,7 @@ impl PlayerSession {
             }
             return Ok(Some(Used::EyeInserted { cell: pos, opened }));
         }
-        // A bell rings only for a proper hit; otherwise the click passes on.
-        let rings = world.get_block(pos).is_none_or(|b| b.base() != Block::BELL)
-            || world.bell_hit_rings(pos, self.player.eye(), self.player.forward().as_dvec3());
-        // `use_redstone_by` posts the use's game event from this player.
+        // Post the use's game event from this player.
         let source = crate::world::vibration::EventSource::player(self.id, self.player.sneaking);
         // Iron doors and trapdoors pass (`canOpenByHand`), so with an item
         // held its use follows (`redstone_usable` leaves them out).
@@ -1867,19 +1896,15 @@ impl PlayerSession {
                 item_or(ItemTag::NoteBlockTopInstruments, item, || false)
             })
             && world.get_block(pos).is_some_and(crate::world::gadgets::is_note);
-        if !skipped
-            && rings
-            && !pass_top
-            && (held.is_none() || world.redstone_usable(pos))
-            && world.use_redstone_by(pos, source)
-        {
-            // v1.0 final track F3: the bell shakes from the face struck.
-            if world.get_block(pos).is_some_and(|b| b.base() == Block::BELL)
-                && let Some(face) = world.bell_hit_face(pos, self.player.eye(), self.player.forward().as_dvec3())
-            {
-                world.shake_bell(pos, face);
+        if !skipped && !pass_top && (held.is_none() || world.redstone_usable(pos)) {
+            let used = if world.get_block(pos).is_some_and(|b| b.base() == Block::BELL) {
+                world.ring_bell_hit(hit, source)
+            } else {
+                world.use_redstone_by(pos, source)
+            };
+            if used {
+                return Ok(Some(Used::Redstone { cell: pos }));
             }
-            return Ok(Some(Used::Redstone { cell: pos }));
         }
         if !skipped {
             world.strike_redstone_ore(pos);

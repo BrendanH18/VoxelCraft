@@ -4953,11 +4953,7 @@ impl Game {
             PlayerRef::Host => self.body.actions.selected,
             PlayerRef::Agent(name) => self.agents.players.get(name)?.agent.selected,
         };
-        let mut reach = me
-            .block_target_with(&self.world, slot)
-            .and_then(|(p, _)| crate::physics::ray_aabb(eye, dir, p.as_dvec3(), p.as_dvec3() + DVec3::ONE))
-            .unwrap_or(me.entity_reach())
-            .min(me.entity_reach());
+        let mut reach = me.crosshair_with(&self.world, slot).entity_reach;
         if let Some(i) = me.interaction_target_with(&self.world, &self.mobs.entities, slot) {
             let (min, max) = self.mobs.entities.displays[i].placement().aabb;
             if let Some(distance) = crate::physics::ray_aabb(eye, dir, min, max) {

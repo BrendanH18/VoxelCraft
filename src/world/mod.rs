@@ -415,6 +415,13 @@ pub struct BlockHit {
     pub point: DVec3,
 }
 
+/// One outline pick and the limit it sets on entity rays from the same eye.
+#[derive(Clone, Copy, Debug)]
+pub struct Crosshair {
+    pub block: Option<BlockHit>,
+    pub entity_reach: f64,
+}
+
 /// A wall walk already owns its downward notifications. All other
 /// shape work, including whether a walk can start, follows the edit flags.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3283,17 +3290,53 @@ impl World {
     /// Like [`World::raycast`], with the exact point where the ray meets the
     /// block's outline (Java's `BlockHitResult.getLocation`).
     pub fn raycast_hit(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, None)
+        self.raycast_outline(origin, dir, max_dist, None).map(|(h, _)| h)
     }
 
     /// `ScaffoldingBlock.getShape` is a full cube while holding scaffolding.
     pub fn raycast_scaffolding(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, Some(scaffolding::SCAFFOLDING))
+        self.raycast_outline(origin, dir, max_dist, Some(scaffolding::SCAFFOLDING)).map(|(h, _)| h)
     }
 
     /// `LightBlock.getShape` has an outline only for a player holding light.
     pub fn raycast_light(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_by(origin, dir, max_dist, |b| b.is_light() || b.is_targetable(), false, Some(Block::LIGHT))
+        self.raycast_outline(origin, dir, max_dist, Some(Block::LIGHT)).map(|(h, _)| h)
+    }
+
+    /// Keep the outline intersection in the same units as entity rays. A
+    /// round trip through world coordinates can turn an exact tie into a hit.
+    pub(crate) fn raycast_outline(
+        &self,
+        origin: DVec3,
+        dir: DVec3,
+        max_dist: f64,
+        full_outline: Option<Block>,
+    ) -> Option<(BlockHit, f64)> {
+        let hits = |b: Block| b.is_targetable() || (full_outline == Some(Block::LIGHT) && b.is_light());
+        self.raycast_by(origin, dir, max_dist, hits, false, full_outline)
+    }
+
+    /// Java 26.4.1 `LocalPlayer.pick` looks as far as the longer range.
+    /// Even a block too far to use can hide a more distant entity.
+    pub(crate) fn crosshair(
+        &self,
+        eye: DVec3,
+        dir: DVec3,
+        block: f64,
+        entity: f64,
+        full_outline: Option<Block>,
+    ) -> Crosshair {
+        let hit = self.raycast_outline(eye, dir, block.max(entity), full_outline);
+        Crosshair {
+            block: hit.filter(|&(_, t)| t <= block).map(|(h, _)| h),
+            // Entity ray helpers accept their upper bound. Java requires
+            // strictly nearer than both the block and the entity range.
+            entity_reach: hit.map_or(entity, |(_, t)| t.min(entity)).next_down(),
+        }
+    }
+
+    pub(crate) fn entity_pick_reach(&self, eye: DVec3, dir: DVec3, reach: f64) -> f64 {
+        self.crosshair(eye, dir, reach, reach, None).entity_reach
     }
 
     /// The selection outline of the block at `p`: min and max corners
@@ -3371,14 +3414,14 @@ impl World {
             true,
             None,
         )
-        .map(|h| (h.cell, h.normal))
+        .map(|(h, _)| (h.cell, h.normal))
     }
 
     /// v1.13 Track 6: [`Self::raycast_hit`], stopped by any fluid too
     /// (`ClipContext.Fluid.ANY`).
     pub fn raycast_fluids(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
         let hits = |b: Block| b.is_targetable() || b.is_fluid() || b.is_waterlogged() || bubble::is_column(b);
-        self.raycast_by(origin, dir, max_dist, hits, true, None)
+        self.raycast_by(origin, dir, max_dist, hits, true, None).map(|(h, _)| h)
     }
 
     /// DDA traversal stopping at the first cell `hits` accepts whose shape
@@ -3393,7 +3436,7 @@ impl World {
         hits: impl Fn(Block) -> bool,
         sources: bool,
         full_outline: Option<Block>,
-    ) -> Option<BlockHit> {
+    ) -> Option<(BlockHit, f64)> {
         if !origin.is_finite() || !dir.is_finite() || !max_dist.is_finite() || max_dist < 0.0 || dir == DVec3::ZERO {
             return None;
         }
@@ -3446,7 +3489,7 @@ impl World {
                     && hit <= max_dist
                 {
                     let normal = if face == IVec3::ZERO { normal } else { face };
-                    return Some(BlockHit { cell, normal, point: origin + dir * hit });
+                    return Some((BlockHit { cell, normal, point: origin + dir * hit }, hit));
                 }
             }
             if t_max.x < t_max.y && t_max.x < t_max.z {
