@@ -210,8 +210,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - The mace's Wind Burst uses knockback resistance instead of explosion knockback resistance on mobs. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - The burp after eating and the respawn-anchor deplete sound are never played.
 - A plain custom name starting with U+0001 makes the saved inventory unreadable. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
-- A suspicious stew with an infinite Jump Boost becomes an 8-second one.
-- Dragon's breath made consumable leaves a glass bottle, which Java does not do.
+- A suspicious stew with an infinite Jump Boost becomes an 8-second one. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
+- Dragon's breath made consumable leaves a glass bottle, which Java does not do. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - Harness gives advancement rewards in the Overworld to players in other levels. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - environment_attribute_check never holds, although the game has environment attributes.
 - set_attributes amounts are never validated. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
@@ -219,8 +219,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - The --gui-scale error names a flag that doesn't exist. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - clear_one_shot forgets --stats, --dye, --pot and --projectile. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - Moving piston heads are always drawn with the long arm; the extracted short=true models are never used.
-- Nether gold ore never drops experience.
-- A mod block's FacingMode::All breaks look-direction ties the opposite way from Java.
+- Nether gold ore never drops experience. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
+- A mod block's FacingMode::All breaks look-direction ties the opposite way from Java. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - SNBT \u escapes refuse surrogate pairs that Java accepts. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Lists of mixed tag types are written as corrupt binary NBT. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Bubble column ambience plays about twice as often as in Java.
@@ -230,10 +230,10 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Copper bulb windows are flat because the glass shading thresholds are never crossed.
 - A resource pack with a selector, score, nbt or object description isn't listed. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Blockstate weights that add up past 2^31 make the variant pick loop for ever. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
-- The agent's use command brushes with the off hand while the main hand holds a trident, spear or spyglass.
-- Dragon breath from the last held bottle does not land in the emptied hand.
+- The agent's use command brushes with the off hand while the main hand holds a trident, spear or spyglass. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
+- Dragon breath from the last held bottle does not land in the emptied hand. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - A LAN guest's pick-block selects the wrong stack for decorated pots and light blocks. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
-- A lodestone compass in the off-hand never loses its target.
+- A lodestone compass in the off-hand never loses its target. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - Spear hits on the ender dragon bypass the player.attack mod event.
 - A UUID part too long for 64 bits silently becomes zeros. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Hopper minecarts fill matching stacks before earlier empty slots.
