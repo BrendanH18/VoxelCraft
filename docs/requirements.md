@@ -307,6 +307,10 @@ profiles in a different order. Commands and data packs still cover
 part of the reference. Recounting the 134 rows left the totals
 unchanged. Owner play remains open.
 
+**Updated 2026-12-26.** The [1.15 follow-up](verification/2026-12-26-v1.15-reliability.md)
+adds regression coverage for recovery, player data and custom levels.
+No requirement changed state.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |

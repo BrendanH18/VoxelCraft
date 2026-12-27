@@ -67,10 +67,12 @@ On Boat (x86_64 Linux) with the `ci` profile:
 macOS, Windows and the headless tests are left to CI. Rendering wasn't
 compared by screenshot, and nobody has played this build.
 
-## Still open
+## Findings at the time of the audit
 
 The audit found these 182 by reading the code against the Java
-source. Most haven't been reproduced, so confirm one before fixing it.
+source. The [1.15 follow-up](2026-12-26-v1.15-reliability.md) records
+which findings have since been addressed. The remaining items need
+confirmation before a fix.
 
 ### Medium
 

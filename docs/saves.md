@@ -572,8 +572,11 @@ written and what is wrong with it ("No issues", "Missing file" or the error).
 kept copy reads; otherwise its tooltip says "No state to recover from
 available". Restoring backs the world up, moves the unreadable file to
 `level.txt_corrupted_<date>` and the kept copy into its place, then "Recovery
-done" offers **Continue** (open the world) or **Back**. Java's **Report a
-Bug** button is left out.
+done" offers **Continue** or **Back**. Continue reads the restored world
+again and runs the same checks as Select World. A newer save or one using
+custom dimensions can prompt for a backup of the restored world. If both
+apply, the newer-version warning takes priority. Java can show both prompts
+and also offers a **Report a Bug** button.
 
 ## What may never change after 1.0
 
