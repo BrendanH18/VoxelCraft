@@ -200,7 +200,7 @@ fn copy_dimensions(what: &str) -> PathBuf {
 
 #[test]
 fn migrating_falling_blocks_keeps_each_motion_with_its_owner() {
-    let dir = copy_dimensions("falling");
+    let dir = copy_world("v0.18", "falling");
     let root = Storage::new(&dir);
     let sand = saved::block_text(voxelcraft::world::block::Block::SAND);
     let airborne = format!("{sand},4,18,4,3");
@@ -212,6 +212,7 @@ fn migrating_falling_blocks_keeps_each_motion_with_its_owner() {
     write_regions(&dir, "original", 1);
     for _ in 0..2 {
         run(&dir, false);
+        assert!(dir.join("chunks.bin_old").exists());
         let saved = root.load_level().unwrap();
         assert_eq!(saved.props["falling"], format!("v1|{airborne}"));
         assert_eq!(saved.props["falling_motion"], "0,2,20,19");
