@@ -5,6 +5,7 @@ use glam::DVec3;
 
 use super::EntityEvent;
 use super::trident::Owner;
+use crate::knockback::TICK_RATE;
 use crate::physics::{self, BlockSource, Shape};
 use crate::simulation::damage::{Cause, DamageType};
 use crate::world::block::Block;
@@ -13,7 +14,8 @@ use crate::world::block::Block;
 pub const FUSE: f32 = 4.0;
 /// Blast strength (a creeper is 3).
 pub const POWER: f32 = 4.0;
-const GRAVITY: f64 = 20.0;
+/// `PrimedTnt.getDefaultGravity`, converted from blocks per tick squared.
+const GRAVITY: f64 = 0.04 * TICK_RATE * TICK_RATE;
 pub(crate) const SHAPE: Shape = Shape::new(0.49, 0.98);
 
 pub struct PrimedTnt {
@@ -200,10 +202,12 @@ impl PrimedTnt {
             self.fall_distance = 0.0;
             self.honey_sliding = true;
         }
+        // PrimedTnt.tick applies Entity.getAirDrag after moving, including
+        // on the ground, where the horizontal movement slows further.
+        self.vel *= f64::from(0.98_f32).powf(dt * TICK_RATE);
         if on_ground {
-            let k = (1.0 - dt * 8.0).max(0.0);
-            self.vel.x *= k;
-            self.vel.z *= k;
+            let drag = 0.7_f64.powf(dt * TICK_RATE);
+            self.vel *= DVec3::new(drag, -0.5, drag);
         }
         !physics::below_world(world, self.pos)
     }
@@ -243,6 +247,35 @@ pub fn blast_cause(owner: Option<Owner>, mob: impl Fn(u32) -> Option<super::MobK
 mod tests {
     use super::*;
     use crate::entity::{MobKind, PlayerId};
+
+    /// 26.4.1 PrimedTnt: the initial 0.2F is in blocks per tick. Gravity
+    /// acts before each move and air drag after it, peaking on tick four.
+    #[test]
+    fn primed_tnt_hops_the_same_way_on_a_full_or_chained_fuse() {
+        let w = crate::physics::test_util::Grid::flat(10);
+        for chained in [false, true] {
+            let mut e = crate::entity::Entities::new(3);
+            let mut rng = e.rng.clone();
+            let angle = rng.next_f64() * f64::from(std::f32::consts::TAU);
+            e.prime_tnt(glam::IVec3::new(2, 10, 3), chained, None);
+            let t = &mut e.tnt[0];
+            let at = DVec3::new(2.5, 10., 3.5);
+            assert_eq!((t.pos, t.previous_pos), (at, at));
+            assert_eq!(t.fuse * 20., if chained { (10 + rng.next_int(20)) as f32 } else { 80. });
+            assert!((t.vel.y - 4.).abs() < 1e-7);
+            assert!((t.vel.x + angle.sin() * 0.4).abs() < 1e-7);
+            assert!((t.vel.z + angle.cos() * 0.4).abs() < 1e-7);
+            let heights = [0.16, 0.2768, 0.351264, 0.38423875, 0.37655398];
+            for (tick, height) in heights.into_iter().enumerate() {
+                assert!(t.update(0.05, &w, &mut Vec::new(), true, |_| None, &[]));
+                assert!((t.pos.y - at.y - height).abs() < 1e-7, "expected {height} above {at}, got {}", t.pos);
+                if tick == 1 {
+                    *t = PrimedTnt::load(&t.save()).unwrap();
+                }
+            }
+            assert!(((t.pos - at).with_y(0.).length() - 0.09607921).abs() < 1e-7);
+        }
+    }
 
     /// v1.0 final F9: primed TNT counts its fall (`Entity.fallDistance`),
     /// so after more than 2.5 blocks powder snow's 0.9 shape holds it for

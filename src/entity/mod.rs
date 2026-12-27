@@ -2722,7 +2722,7 @@ impl Entities {
         // Java gathers the entities before hurting any, so drops from what
         // this blast breaks or kills are spared.
         self.blast_drops(world, center, power, breaks_blocks);
-        self.blast_carts(world, center, power);
+        self.blast_carts(world, center, power, by);
         self.blast_decor(center, power);
         if let Some(fight) = &mut self.fight {
             fight.explode(world, center, power);
@@ -4182,9 +4182,11 @@ impl Entities {
     /// v1.0 gap Track 8e: `owner` is who lit it (`PrimedTnt.owner`), whom
     /// its blast names.
     pub fn prime_tnt(&mut self, cell: IVec3, chained: bool, owner: Option<trident::Owner>) {
-        let fuse = if chained { self.rng.range(0.5, 1.5) } else { tnt::FUSE };
-        let a = self.rng.range(0.0, TAU);
-        let vel = DVec3::new(a.cos() as f64 * 0.4, 2.0, a.sin() as f64 * 0.4);
+        // PrimedTnt launches at 0.02 blocks sideways and 0.2F up per tick.
+        let (sin, cos) = (self.rng.next_f64() * f64::from(TAU)).sin_cos();
+        let vel = DVec3::new(-sin * 0.02, f64::from(0.2_f32), -cos * 0.02) * crate::knockback::TICK_RATE;
+        // TntBlock.wasExploded shortens the fuse only after the launch.
+        let fuse = if chained { (10 + self.rng.next_int(20)) as f32 / 20.0 } else { tnt::FUSE };
         let mut primed = tnt::PrimedTnt::new(cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), vel, fuse);
         primed.owner = owner;
         self.tnt.push(primed);

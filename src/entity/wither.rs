@@ -810,7 +810,10 @@ impl Entities {
         events: &mut Vec<EntityEvent>,
     ) {
         self.blast_drops(world, center, power, breaks_blocks);
-        self.blast_carts(world, center, power);
+        // A Wither's blast leaves vehicles alone without mob griefing.
+        if breaks_blocks {
+            self.blast_carts(world, center, power, None);
+        }
         self.blast_decor(center, power);
         if let Some(fight) = &mut self.fight {
             fight.explode(world, center, power);

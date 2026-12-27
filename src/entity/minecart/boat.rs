@@ -503,7 +503,10 @@ impl Minecart {
         let hurt = &row["hurt"];
         self.hurt_time = hurt[0].as_u64().unwrap_or(0).min(10) as u8;
         self.hurt_back = hurt[1].as_bool().unwrap_or(false);
-        self.damage = stroke(&hurt[2]).unwrap_or(0.0).min(100.0);
+        // A TNT cart can survive damage well above the usual breaking
+        // threshold. Keep the full blast wobble within the input bound.
+        let damage = stroke(&hurt[2]).unwrap_or(0.0);
+        self.damage = if self.kind == super::CartKind::Tnt { damage } else { damage.min(100.0) };
     }
 
     /// The wobble's angle `alpha` of the way through the tick

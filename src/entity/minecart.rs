@@ -245,7 +245,7 @@ pub struct Minecart {
     pub paddle: f32,
     underwater_ticks: u16,
     pub slots: [Option<Stack>; 27],
-    /// TNT fuse in game ticks. `None` until an activator rail ignites it.
+    /// TNT fuse in game ticks. `None` until an activator rail or damage ignites it.
     pub fuse: Option<u16>,
     /// Base strength and multiplier for the speed contribution to a TNT blast.
     pub(crate) explosion_power: f32,
@@ -254,9 +254,7 @@ pub struct Minecart {
     pub ignited_by_fire: bool,
     /// Hopper cart on a powered activator rail.
     pub disabled: bool,
-    /// Set while the cart sat on a powered activator last tick (rising edge).
-    activator: bool,
-    /// Punch damage; breaks above 40 and decays by 1 each tick (Java).
+    /// Accumulated vehicle damage. Breaks above 40 and decays by 1 each tick.
     pub(crate) damage: f32,
     /// v1.14 Track 13: ticks a hit rocks it for, and which way first
     /// (`VehicleEntity.DATA_ID_HURT`, `DATA_ID_HURTDIR`; not saved).
@@ -275,10 +273,9 @@ pub struct Minecart {
     /// A furnace cart's push in blocks per tick (`MinecartFurnace.push`):
     /// away from whoever fuelled it, then turned along the track.
     pub push: DVec3,
-    /// A TNT cart set off at once this tick (an impact, a fall or a burning
-    /// arrow), and whether it had been primed first: only a primed cart's
-    /// blast spares rails and what holds them (`MinecartTNT.isPrimed`).
-    impact_blast: Option<bool>,
+    /// A TNT cart detonated this tick, and whether it was primed first.
+    /// Only a primed blast spares rails and what holds them.
+    pending_blast: Option<bool>,
     /// v1.0 Track 7: a boat's `AbstractBoat` state (never saved, as in Java).
     pub boat: boat::State,
     /// The controlling player's keys for this tick's boat step.
@@ -376,7 +373,6 @@ impl Minecart {
             explosion_speed_factor: 1.,
             ignited_by_fire: false,
             disabled: false,
-            activator: false,
             damage: 0.0,
             hurt_time: 0,
             hurt_back: false,
@@ -386,7 +382,7 @@ impl Minecart {
             check_ticks: 0,
             fuel: 0,
             push: DVec3::ZERO,
-            impact_blast: None,
+            pending_blast: None,
             boat: boat::State::default(),
             boat_keys: None,
             solid_entities: Vec::new(),
@@ -425,9 +421,21 @@ impl Minecart {
 
     /// `MinecartTNT.explode` now, from an impact, fall or burning arrow.
     fn blast_now(&mut self, speed: f64) {
-        self.impact_blast = Some(self.fuse.is_some());
+        self.pending_blast.get_or_insert(self.fuse.is_some());
         self.fuse = Some(0);
         self.blast_speed = speed;
+    }
+
+    /// MinecartTNT.tick runs after movement. A positive fuse counts down,
+    /// including to zero. A fuse already at zero explodes on this tick.
+    fn tick_fuse(&mut self) {
+        if let Some(fuse) = &mut self.fuse {
+            if *fuse == 0 {
+                self.pending_blast.get_or_insert(true);
+            } else {
+                *fuse -= 1;
+            }
+        }
     }
 
     /// `getMaxSpeed`: Java's 0.4 blocks a tick (0.2 in water), halved for a
@@ -511,11 +519,11 @@ impl Minecart {
 
     fn hurt_after_check(&mut self, creative: bool, damage: f32) -> Option<Item> {
         // `BlockAttachedEntity.hurtServer`: any hit breaks a cushion.
-        if creative || self.kind.cushion().is_some() {
+        if self.kind.cushion().is_some() {
             return Some(self.kind.item());
         }
         self.take_hit(damage);
-        (self.damage > 40.0).then(|| self.kind.item())
+        (creative || self.damage > 40.0).then(|| self.kind.item())
     }
 
     /// `VehicleEntity.hurtServer`: ten times the `damage`, and ten ticks of
@@ -568,9 +576,6 @@ impl Minecart {
         self.damage = (self.damage - 1.0).max(0.0);
         self.hurt_time = self.hurt_time.saturating_sub(1);
         self.eject = false;
-        if let Some(fuse) = &mut self.fuse {
-            *fuse = fuse.saturating_sub(1);
-        }
         if self.kind == CartKind::Tnt
             && self.fuse.is_none()
             && !self.map_data.has(Flag::Invulnerable)
@@ -598,7 +603,6 @@ impl Minecart {
             self.on_ground = false;
         } else {
             self.come_off(world, in_water);
-            self.activator = false;
         }
         // v1.0 R15b (ENV-01a): `OldMinecartBehavior.tick`'s
         // `applyEffectsFromBlocks` after the move: a bubble column lifts or
@@ -629,6 +633,9 @@ impl Minecart {
             if self.fuel == 0 {
                 self.push = DVec3::ZERO;
             }
+        }
+        if self.kind == CartKind::Tnt && !self.ignited_by_fire {
+            self.tick_fuse();
         }
     }
 
@@ -661,7 +668,7 @@ impl Minecart {
             self.hurt_time = 10;
             self.damage = 50.0;
         }
-        if self.kind == CartKind::Tnt && activator && !self.activator && self.fuse.is_none() {
+        if self.kind == CartKind::Tnt && activator && self.fuse.is_none() {
             self.fuse = Some(80);
         }
         // v1.5 Track 4: `MinecartCommandBlock.activateMinecart`: on a
@@ -671,8 +678,6 @@ impl Minecart {
             self.command_due = true;
             self.last_activated = self.age;
         }
-        self.activator = activator;
-
         let mut y = cell.y as f64;
         match shape {
             RailShape::AscendingEast => {
@@ -1427,24 +1432,7 @@ impl super::Entities {
         if !creative && self.minecarts[i].map_data.has(Flag::Invulnerable) {
             return false;
         }
-        if !creative
-            && self.minecarts[i].kind == CartKind::Tnt
-            && self.minecarts[i].vel.with_y(0.0).length_squared() >= 0.01
-        {
-            if self.tnt_explodes {
-                self.minecarts[i].fuse.get_or_insert(20);
-            }
-            return true;
-        }
-        if !creative && self.minecarts[i].fuse.is_some() && self.minecarts[i].kind == CartKind::Tnt {
-            return true;
-        }
-        if let Some(item) = self.minecarts[i].hurt_by(creative, damage) {
-            let pos = self.minecarts[i].pos;
-            let id = self.minecarts[i].id;
-            self.drop_cart(i, item, pos, !creative);
-            self.clear_cart(id);
-        }
+        self.hit_cart(i, damage, false, creative);
         true
     }
 
@@ -1486,38 +1474,45 @@ impl super::Entities {
     ) {
         let Some(i) = self.minecarts.iter().position(|c| c.id == id) else { return };
         let cart = &mut self.minecarts[i];
+        // MinecartTNT.hurtServer tries the arrow's immediate blast before
+        // VehicleEntity checks damage. With explosions off an unlit cart
+        // survives that attempt, so the burning hit can still light it.
+        if cart.kind == CartKind::Tnt && burning && arrow && (self.tnt_explodes || cart.fuse.is_some()) {
+            cart.blast_now(motion.length() / 20.0);
+            return;
+        }
         if !creative && cart.map_data.has(Flag::Invulnerable) {
             return;
         }
-        if cart.kind == CartKind::Tnt && burning && arrow {
-            // `explode(source, projectile speed²)`: the blast grows with the arrow's speed.
-            if self.tnt_explodes {
-                cart.blast_now(motion.length() / 20.0);
-            }
-            return;
-        }
-        if self.damage_cart(i, damage, burning, creative) {
-            self.minecarts.swap_remove(i);
-            self.clear_cart(id);
-        }
+        self.hit_cart(i, damage, burning, creative);
     }
 
-    /// Projectiles and commands both damage a vehicle. Release its contents
-    /// here and leave removal to the caller so command selectors stay valid.
-    pub(super) fn damage_cart(&mut self, i: usize, damage: f32, burning: bool, creative: bool) -> bool {
+    /// A physical hit removes a broken vehicle immediately. Commands use
+    /// `damage_cart` directly and defer removal to keep selector indices valid.
+    fn hit_cart(&mut self, i: usize, damage: f32, ignites_tnt: bool, creative: bool) -> bool {
+        if !self.damage_cart(i, damage, ignites_tnt, creative) {
+            return false;
+        }
+        let id = self.minecarts.swap_remove(i).id;
+        self.clear_cart(id);
+        true
+    }
+
+    /// Java 26.4.1 VehicleEntity.hurtServer checks accumulated damage first.
+    /// Speed only matters in MinecartTNT.destroy. Fire and explosions force
+    /// that call even on a light hit, and even from a Creative player.
+    pub(super) fn damage_cart(&mut self, i: usize, damage: f32, ignites_tnt: bool, creative: bool) -> bool {
         let cart = &mut self.minecarts[i];
-        let broken = cart.hurt_after_check(creative, damage).is_some() || cart.kind == CartKind::Tnt && burning;
-        // `MinecartTNT.destroy`: a moving TNT cart, or one a burning
-        // projectile broke, is primed with a fuse of `nextInt(20) +
-        // nextInt(20)` instead of dropping.
-        if broken
-            && !creative
-            && cart.kind == CartKind::Tnt
-            && (burning || cart.vel.with_y(0.0).length_squared() >= 0.01)
+        if cart.pending_blast.is_some() {
+            // Already detonated. A second hit can't turn the queued blast into a drop.
+            return false;
+        }
+        let broken = cart.hurt_after_check(creative, damage).is_some();
+        if cart.kind == CartKind::Tnt
+            && (ignites_tnt || broken && !creative && cart.vel.with_y(0.0).length_squared() >= f64::from(0.01_f32))
         {
-            if self.tnt_explodes && cart.fuse.is_none() {
-                let fuse = self.rng.next_int(20) + self.rng.next_int(20);
-                self.minecarts[i].fuse = Some(fuse as u16);
+            if cart.fuse.is_none() {
+                self.prime_damaged_cart(i);
             }
             return false;
         }
@@ -1526,6 +1521,20 @@ impl super::Entities {
             self.release_cart(i, item, pos, !creative);
         }
         broken
+    }
+
+    /// MinecartTNT.destroy writes the short fuse even when `tnt_explodes`
+    /// suppresses primeFuse's sound and the eventual explosion.
+    fn prime_damaged_cart(&mut self, i: usize) {
+        self.minecarts[i].fuse = Some((self.rng.next_int(20) + self.rng.next_int(20)) as u16);
+        self.cart_fuse_sound(i);
+    }
+
+    fn cart_fuse_sound(&mut self, i: usize) {
+        let cart = &self.minecarts[i];
+        if self.tnt_explodes && !cart.map_data.has(Flag::Silent) {
+            self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Fuse, pos: cart.pos });
+        }
     }
 
     fn drop_cart(&mut self, index: usize, item: Item, pos: DVec3, drop_item: bool) {
@@ -1556,13 +1565,13 @@ impl super::Entities {
         }
         // `AbstractBoat.remove`: a destroyed boat drops its lead.
         let lead = cart.leash.take().map(|_| cart.pos);
-        let discard = cart.kind == CartKind::Tnt && cart.fuse.is_some();
         let item = if cart.kind == CartKind::CommandBlock { Item::MINECART } else { item };
+        let name = cart.map_data.name;
         let contents = std::mem::take(&mut cart.slots);
         if let Some(at) = lead.filter(|_| self.entity_drops) {
             self.scatter(Stack::new(Item::LEAD, 1), at);
         }
-        if discard || !self.entity_drops {
+        if !self.entity_drops {
             return;
         }
         for stack in contents.into_iter().flatten() {
@@ -1570,7 +1579,7 @@ impl super::Entities {
         }
         if drop_item {
             self.items.push(super::ItemEntity::new(
-                Stack::new(item, 1),
+                Stack { name, ..Stack::new(item, 1) },
                 pos + DVec3::Y * 0.2,
                 DVec3::ZERO,
                 0.5,
@@ -1903,9 +1912,6 @@ impl super::Entities {
             .filter_map(|(j, m)| m.riding.map(|id| (id, j)))
             .collect();
         riders.sort_unstable();
-        // Carts primed before this tick keep burning without `tnt_explodes`.
-        let primed: Vec<u32> =
-            self.minecarts.iter().filter(|c| c.kind == CartKind::Tnt && c.fuse.is_some()).map(|c| c.id).collect();
         let mut signals = Vec::new();
         let mut command_signals = Vec::new();
         let n = self.minecarts.len();
@@ -1930,6 +1936,7 @@ impl super::Entities {
                 self.boat_solids(i, &mut boxes);
                 self.minecarts[i].solid_entities = boxes;
             }
+            let primed = self.minecarts[i].fuse.is_some();
             self.minecarts[i].step(world, passenger.map_or(DVec3::ZERO, |p| p.push), mob_passenger);
             self.minecarts[i].sample_light(world);
             if std::mem::take(&mut self.minecarts[i].honey_sliding) {
@@ -1939,9 +1946,23 @@ impl super::Entities {
             if self.minecarts[i].kind.boat().is_some() {
                 self.boat_breaks_lily_pads(world, i);
             }
-            if std::mem::take(&mut self.minecarts[i].ignited_by_fire) {
-                let fuse = self.rng.next_int(20) + self.rng.next_int(20);
-                self.minecarts[i].fuse = Some(fuse as u16);
+            // With TNT off, an activator rail or impact can't light an
+            // unprimed cart. Existing fuses and damage fuses still run.
+            if !primed && self.minecarts[i].kind == CartKind::Tnt {
+                let cart = &mut self.minecarts[i];
+                if !self.tnt_explodes {
+                    cart.fuse = None;
+                    cart.pending_blast = None;
+                }
+                let fire = std::mem::take(&mut cart.ignited_by_fire);
+                if cart.pending_blast.is_none() {
+                    if fire {
+                        self.prime_damaged_cart(i);
+                        self.minecarts[i].tick_fuse();
+                    } else if cart.fuse.is_some() {
+                        self.cart_fuse_sound(i);
+                    }
+                }
             }
             let cart = &self.minecarts[i];
             if let Some(water) = cart.boat.stroke
@@ -2151,14 +2172,6 @@ impl super::Entities {
         if !frozen {
             self.check_cushions(world);
         }
-        // Java's `MinecartTNT.primeFuse` refuses new fuses without
-        // `tnt_explodes`; fuses lit earlier keep counting down.
-        if !self.tnt_explodes {
-            for cart in self.minecarts.iter_mut().filter(|c| c.kind == CartKind::Tnt && !primed.contains(&c.id)) {
-                cart.fuse = None;
-                cart.impact_blast = None;
-            }
-        }
         // v1.10 Track 5 (UX-02): `doWaterSplashEffect` for a cart or boat
         // that moved into water. A boat's rider (any living one: its
         // `getControllingPassenger`) lends it their movement at 0.9, which
@@ -2208,26 +2221,8 @@ impl super::Entities {
                 && self.minecarts[i].kind.cushion().is_none()
                 && !void
                 && crate::world::hazards::touching(world, min, max).cactus;
-            if pricked {
-                self.minecarts[i].damage += 20.0;
-                // `hurtServer` rocks it the other way each time: twice a
-                // tick, so the same way every tick.
-                self.minecarts[i].hurt_time = 10;
-            }
-            let moving = self.minecarts[i].vel.with_y(0.0).length_squared() >= 0.01;
-            if pricked && self.minecarts[i].damage > 40.0 && self.minecarts[i].kind.boat().is_none() {
-                if self.minecarts[i].kind == CartKind::Tnt && moving {
-                    // `MinecartTNT.destroy`: a moving one is primed.
-                    if self.tnt_explodes && self.minecarts[i].fuse.is_none() {
-                        let fuse = self.rng.next_int(20) + self.rng.next_int(20);
-                        self.minecarts[i].fuse = Some(fuse as u16);
-                    }
-                } else {
-                    let (id, item, pos) = (self.minecarts[i].id, self.minecarts[i].kind.item(), self.minecarts[i].pos);
-                    self.drop_cart(i, item, pos, true);
-                    self.clear_cart(id);
-                    continue;
-                }
+            if pricked && (0..2).any(|_| self.hit_cart(i, 1.0, false, false)) {
+                continue;
             }
             // `VehicleEntity.destroy`: a boat past 40 damage drops its own
             // item (Java 26.3 has no planks-and-sticks break) and, from a
@@ -2238,21 +2233,23 @@ impl super::Entities {
                 self.clear_cart(id);
                 continue;
             }
-            if self.minecarts[i].fuse == Some(0) && !held || void {
+            if self.minecarts[i].pending_blast.is_some() && !held || void {
                 let cart = self.minecarts.swap_remove(i);
                 self.clear_cart(cart.id);
                 // `MinecartTNT.explode`: without `tnt_explodes` a primed cart
                 // is discarded and nothing blows up. The blast is centred on
                 // the cart's feet and, once it had been primed, spares rails
                 // and the blocks under them.
-                if cart.fuse == Some(0) && self.tnt_explodes {
+                if let Some(spares_rails) = cart.pending_blast
+                    && self.tnt_explodes
+                {
                     let speed = cart.blast_speed.max(cart.vel.with_y(0.0).length()).min(5.0);
                     let power =
                         cart.explosion_power + cart.explosion_speed_factor * self.rng.next_f32() * 1.5 * speed as f32;
                     self.pending_sounds.push(super::EntityEvent::CartExplosion {
                         center: cart.pos,
                         power,
-                        spares_rails: cart.impact_blast.unwrap_or(true),
+                        spares_rails,
                     });
                 }
                 continue;
@@ -2261,32 +2258,52 @@ impl super::Entities {
         }
     }
 
-    pub(super) fn blast_carts<W: BlockSource + ?Sized>(&mut self, world: &W, center: DVec3, power: f32) {
+    pub(super) fn blast_carts<W: BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        center: DVec3,
+        power: f32,
+        by: Option<super::trident::Owner>,
+    ) {
+        use super::trident::Owner;
+        use crate::world::vibration::{EventSource, GameEvent};
+        let source = match by {
+            // VehicleEntity.ignoreExplosion checks the indirect source.
+            Some(Owner::Mob(_)) if !self.villager_griefing => return,
+            Some(Owner::Mob(uid)) => EventSource::mob(uid),
+            Some(Owner::Player(id)) => EventSource::player(id, false),
+            None => EventSource::NONE,
+        };
         let mut i = 0;
         while i < self.minecarts.len() {
-            let cart = &mut self.minecarts[i];
-            if cart.map_data.has(Flag::Invulnerable) {
+            let cart = &self.minecarts[i];
+            let distance = cart.pos.distance(center);
+            if distance > f64::from(power) * 2.0 {
                 i += 1;
                 continue;
             }
-            let in_reach = cart.pos.distance(center) <= f64::from(power) * 2.0;
-            let exposure = if in_reach {
-                let (min, max) = cart.aabb();
-                crate::world::explosion::seen_percent(world, center, min, max)
-            } else {
-                0.0
+            let (min, max) = cart.aabb();
+            let exposure = crate::world::explosion::seen_percent(world, center, min, max);
+            let Some((damage, push)) = super::explosion_damage(power, distance, exposure) else {
+                i += 1;
+                continue;
             };
-            if let Some((damage, _)) = super::explosion_damage(power, cart.pos.distance(center), exposure) {
-                if cart.kind == CartKind::Tnt {
-                    if cart.fuse.is_none() && self.tnt_explodes {
-                        cart.fuse = Some((self.rng.next_int(20) + self.rng.next_int(20)) as u16);
-                    }
-                } else if damage * 10.0 > 40.0 || cart.kind.cushion().is_some() && damage > 0.0 {
-                    let (id, item, pos) = (cart.id, cart.kind.item(), cart.pos);
-                    self.drop_cart(i, item, pos, true);
-                    self.clear_cart(id);
+            let vehicle = cart.kind.cushion().is_none();
+            if !cart.map_data.has(Flag::Invulnerable) {
+                if vehicle {
+                    self.sculk.post(cart.pos, GameEvent::EntityDamage, source, None);
+                }
+                if self.hit_cart(i, damage, true, false) {
                     continue;
                 }
+            }
+            // ServerExplosion pushes from the centre towards the eyes,
+            // even when invulnerability prevented the damage. These
+            // vehicles already store their velocity in blocks per tick.
+            if vehicle && push > 0.0 {
+                let cart = &mut self.minecarts[i];
+                let eye = if cart.kind.boat().is_some() { boat::HEIGHT } else { f64::from(0.7_f32 * 0.85) };
+                cart.vel += (cart.pos + DVec3::Y * eye - center).normalize_or_zero() * push;
             }
             i += 1;
         }
@@ -3015,6 +3032,145 @@ mod tests {
     }
 
     #[test]
+    fn moving_tnt_cart_takes_the_full_hit_before_rolling_a_short_fuse() {
+        let pos = DVec3::new(4.5, 140., 4.5);
+        let eye = pos + DVec3::new(0., 0.3, -2.);
+        for seed in 1..=16 {
+            let mut e = super::super::Entities::new(seed);
+            let id = e.spawn_cart(CartKind::Tnt, pos);
+            e.cart_mut(id).unwrap().vel = DVec3::X * 0.1;
+            for hit in 1..=4 {
+                assert!(e.hurt_cart(eye, DVec3::Z, 3., false));
+                let c = e.cart(id).unwrap();
+                assert_eq!(c.fuse, None, "hit {hit} is at or under 40");
+                assert_eq!((c.damage, c.hurt_time, c.hurt_back), (10. * hit as f32, 10, hit % 2 != 0));
+            }
+            // 26.4.1 MinecartTNT.destroy rolls twice, only on the first breaking hit.
+            let mut rolls = e.rng.clone();
+            let expected = Some((rolls.next_int(20) + rolls.next_int(20)) as u16);
+            assert!(e.hurt_cart(eye, DVec3::Z, 3., false));
+            let c = e.cart(id).unwrap();
+            assert_eq!((c.fuse, c.damage, c.hurt_back), (expected, 50., true));
+            assert_eq!(Minecart::deserialize(&c.serialize()).unwrap().fuse, expected);
+            assert!(e.hurt_cart(eye, DVec3::Z, 3., false));
+            let c = e.cart(id).unwrap();
+            assert_eq!((c.fuse, c.damage, c.hurt_back), (expected, 60., false));
+            assert!(e.items.is_empty());
+        }
+    }
+
+    #[test]
+    fn slow_tnt_carts_drop_even_when_lit_and_creative_discards_a_moving_one() {
+        let pos = DVec3::new(4.5, 140., 4.5);
+        let eye = pos + DVec3::new(0., 0.3, -2.);
+        let named = Stack::new(Item::TNT_MINECART, 1).with_name("Express").unwrap();
+        for fuse in [None, Some(30)] {
+            let mut e = super::super::Entities::new(1);
+            let id = e.spawn_cart(CartKind::Tnt, pos);
+            let c = e.cart_mut(id).unwrap();
+            c.fuse = fuse;
+            c.vel = DVec3::new(0.099, -0.4, 0.);
+            c.map_data.name = named.name;
+            assert!(e.hurt_cart_by(eye, DVec3::Z, 3., false, 5.));
+            assert!(e.cart(id).is_none());
+            assert_eq!(e.items.len(), 1);
+            assert_eq!(e.items[0].stack, named);
+        }
+        let mut e = super::super::Entities::new(1);
+        let id = e.spawn_cart(CartKind::Tnt, pos);
+        let c = e.cart_mut(id).unwrap();
+        c.vel.z = 0.3;
+        c.map_data.flags.set(Flag::Invulnerable, true);
+        assert!(!e.hurt_cart_by(eye, DVec3::Z, 3., false, 5.));
+        assert_eq!(e.cart(id).unwrap().fuse, None);
+        assert!(e.hurt_cart(eye, DVec3::Z, 3., true));
+        assert!(e.cart(id).is_none() && e.items.is_empty() && e.pending_sounds.is_empty());
+    }
+
+    #[test]
+    fn blasts_rock_boats_and_carts_and_add_to_earlier_damage() {
+        let w = world();
+        let pos = DVec3::new(8.5, 140., 8.5);
+        let eye = pos + DVec3::new(0., 0.3, -2.);
+        // Exactly on the outer edge, ExplosionDamageCalculator deals one damage.
+        let center = pos + DVec3::X * 4.;
+        for kind in [CartKind::Chest, CartKind::Boat { wood: 0, chest: true }] {
+            for drops in [false, true] {
+                let mut e = super::super::Entities::new(7);
+                e.entity_drops = drops;
+                let id = e.spawn_cart(kind, pos);
+                let cargo = Stack::new(Item::DIAMOND, 3);
+                e.cart_mut(id).unwrap().slots[0] = Some(cargo);
+                assert!(e.hurt_cart_by(eye, DVec3::Z, 3., false, 3.));
+                e.explode(&w, center, 2.);
+                let c = e.cart(id).unwrap();
+                assert_eq!((c.damage, c.hurt_time, c.hurt_back), (40., 10, false), "{kind:?}");
+                let mut row = serde_json::json!({});
+                c.write_boat_look(&mut row);
+                assert_eq!(row["hurt"], serde_json::json!([10, false, 40.0]));
+                assert!(e.items.is_empty());
+                let c = e.cart_mut(id).unwrap();
+                c.step(&w, DVec3::ZERO, false);
+                assert_eq!((c.damage, c.hurt_time), (39., 9));
+                let center = c.pos + DVec3::X * 4.;
+                e.explode(&w, center, 2.);
+                assert!(e.cart(id).is_none(), "the second blast takes {kind:?} over 40");
+                assert_eq!(e.items.len(), if drops { 2 } else { 0 });
+                if drops {
+                    assert!(e.items.iter().any(|i| i.stack == cargo));
+                    assert!(e.items.iter().any(|i| i.stack == Stack::new(kind.item(), 1)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wither_blasts_obey_griefing_and_invulnerability_only_stops_damage() {
+        let w = world();
+        let pos = DVec3::new(8.5, 140., 8.5);
+        let center = pos - DVec3::Z;
+        let mut e = super::super::Entities::new(7);
+        let boat = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, pos);
+        let cart = e.spawn_cart(CartKind::Rideable, pos);
+        e.cart_mut(cart).unwrap().map_data.flags.set(Flag::Invulnerable, true);
+        e.wither_blast_mobs(&w, center, 2., false, &mut Vec::new());
+        assert!(e.minecarts.iter().all(|c| c.vel == DVec3::ZERO && c.hurt_time == 0));
+        e.wither_blast_mobs(&w, center, 2., true, &mut Vec::new());
+        assert!(e.cart(boat).is_none());
+        let c = e.cart(cart).unwrap();
+        assert_eq!((c.damage, c.hurt_time), (0., 0));
+        assert!((c.vel.length() - 0.75).abs() < 1e-8 && c.vel.z > 0. && c.vel.y > 0.);
+    }
+
+    #[test]
+    fn a_blast_rocks_and_pushes_only_eligible_vehicles_and_does_not_restart_a_fuse() {
+        use crate::entity::{Entities, PlayerId, trident::Owner};
+        use crate::world::vibration::GameEvent;
+        let w = world();
+        let pos = DVec3::new(8.5, 140., 8.5);
+        let center = pos - DVec3::X * 3.75;
+        let mut e = Entities::new(7);
+        e.villager_griefing = false;
+        let id = e.spawn_cart(CartKind::Tnt, pos);
+        e.explode_by(&w, center, 2., (false, false), Some(Owner::Mob(3)));
+        let c = e.cart(id).unwrap();
+        assert_eq!((c.fuse, c.damage, c.vel), (None, 0., DVec3::ZERO));
+        assert!(e.sculk.events.is_empty());
+        let by = PlayerId(7);
+        e.explode_by(&w, center, 2., (true, true), Some(Owner::Player(by)));
+        let c = e.cart(id).unwrap();
+        let fuse = c.fuse.expect("a weak blast is enough");
+        assert_eq!((c.hurt_back, c.hurt_time), (true, 10));
+        assert!((c.vel.length() - 0.0625).abs() < 1e-8 && c.vel.x > 0. && c.vel.y > 0.);
+        assert!(matches!(e.sculk.events.as_slice(), [(_, GameEvent::EntityDamage, s, _)] if s.player == Some(by)));
+        e.explode(&w, center, 2.);
+        let c = e.cart(id).unwrap();
+        assert_eq!((c.fuse, c.hurt_back), (Some(fuse), false));
+        assert_eq!(e.pending_sounds.len(), 1, "only the first ignition plays a sound");
+        assert!(e.items.is_empty());
+    }
+
+    #[test]
     fn tnt_carts_detonate_only_with_tnt_explodes() {
         let mut w = world();
         track(&mut w, 0, 5);
@@ -3052,6 +3208,9 @@ mod tests {
         let mut e = super::super::Entities::new(3);
         let id = e.place_cart(&w, CartKind::Tnt, IVec3::new(2, 140, 0)).unwrap();
         e.cart_mut(id).unwrap().fuse = Some(1);
+        e.tick_minecarts(&mut w, &[]);
+        assert_eq!(e.cart(id).unwrap().fuse, Some(0));
+        assert!(blasts(&mut e).is_empty());
         e.tick_minecarts(&mut w, &[]);
         let at = e.minecarts.is_empty().then(|| blasts(&mut e));
         assert_eq!(at.map(|b| b.iter().map(|&(_, s)| s).collect::<Vec<_>>()), Some(vec![true]));
@@ -3105,19 +3264,50 @@ mod tests {
     }
 
     #[test]
-    fn disabling_tnt_explodes_keeps_lit_fuses_and_refuses_new_ones() {
+    fn disabling_tnt_explodes_stops_rail_ignition_but_damage_fuses_fizzle() {
         let mut w = world();
-        track(&mut w, 0, 5);
+        let p = IVec3::new(8, 140, 8);
+        w.set_block(p - IVec3::Y, crate::world::redstone_blocks::REDSTONE_BLOCK);
+        w.set_block(p, rails::special(RailKind::Activator, RailShape::NorthSouth, true));
         let mut e = super::super::Entities::new(3);
         e.tnt_explodes = false;
-        let lit = e.place_cart(&w, CartKind::Tnt, IVec3::new(2, 140, 0)).unwrap();
-        e.cart_mut(lit).unwrap().fuse = Some(30);
-        let unlit = e.place_cart(&w, CartKind::Tnt, IVec3::new(3, 140, 0)).unwrap();
-        e.blast_carts(&w, e.cart(unlit).unwrap().pos, 4.0);
-        assert_eq!(e.cart(unlit).unwrap().fuse, None, "an explosion cannot light the cart");
+        let id = e.place_cart(&w, CartKind::Tnt, p).unwrap();
         e.tick_minecarts(&mut w, &[]);
-        assert!(e.cart(lit).unwrap().fuse.is_some_and(|f| f < 30), "the lit fuse keeps burning");
-        assert_eq!(e.cart(unlit).unwrap().fuse, None);
+        assert_eq!(e.cart(id).unwrap().fuse, None, "a powered rail cannot light the cart");
+        // In 26.4.1 destroy writes the short fuse *after* primeFuse returns.
+        e.explode(&w, e.cart(id).unwrap().pos + DVec3::X * 4., 2.);
+        assert!(e.cart(id).unwrap().fuse.is_some_and(|ticks| ticks <= 38));
+        for _ in 0..40 {
+            e.tick_minecarts(&mut w, &[]);
+        }
+        assert!(e.cart(id).is_none());
+        assert!(e.pending_sounds.is_empty() && e.items.is_empty(), "no ignition sound, blast or drop");
+
+        let id = e.place_cart(&w, CartKind::Tnt, p).unwrap();
+        e.tick_minecarts(&mut w, &[]);
+        e.tnt_explodes = true;
+        e.tick_minecarts(&mut w, &[]);
+        assert_eq!(e.cart(id).unwrap().fuse, Some(79), "still on the powered rail");
+        e.tnt_explodes = false;
+        e.tick_minecarts(&mut w, &[]);
+        assert_eq!(e.cart(id).unwrap().fuse, Some(78), "a lit fuse keeps counting down");
+        assert_eq!(e.pending_sounds.len(), 1);
+    }
+
+    #[test]
+    fn a_burning_arrow_lights_an_unprimed_cart_even_when_its_immediate_blast_is_disabled() {
+        let mut w = world();
+        let mut e = super::super::Entities::new(7);
+        e.tnt_explodes = false;
+        let id = e.spawn_cart(CartKind::Tnt, DVec3::new(8.5, 140., 8.5));
+        e.shoot_cart(id, 1., true, true, false, DVec3::X * 20.);
+        let c = e.cart(id).unwrap();
+        assert!(c.fuse.is_some_and(|f| f <= 38) && c.pending_blast.is_none());
+        // A second burning arrow hits a primed cart. The attempted
+        // explosion discards it even though the rule suppresses the blast.
+        e.shoot_cart(id, 1., true, true, false, DVec3::X * 20.);
+        e.tick_minecarts(&mut w, &[]);
+        assert!(e.cart(id).is_none() && e.pending_sounds.is_empty() && e.items.is_empty());
     }
 
     #[test]
@@ -3191,7 +3381,7 @@ mod tests {
             match kind {
                 CartKind::Rideable => assert!(c.eject),
                 CartKind::Hopper => assert!(c.disabled),
-                CartKind::Tnt => assert_eq!(c.fuse, Some(80)),
+                CartKind::Tnt => assert_eq!(c.fuse, Some(79), "the rail's 80-tick fuse ticks after movement"),
                 _ => unreachable!(),
             }
         }

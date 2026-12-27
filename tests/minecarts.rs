@@ -273,6 +273,52 @@ fn wet_rails_keep_their_water_and_slow_carts_like_water() {
 }
 
 #[test]
+fn a_survival_punch_then_a_charged_sword_hit_on_a_moving_tnt_cart() {
+    use voxelcraft::item::{Tier, ToolKind};
+    let mut w = world();
+    track(&mut w, Z, 20);
+    w.set_block(IVec3::new(6, Y - 1, Z - 2), Block::STONE);
+    let mut agent = Agent::new(DVec3::new(6.5, Y as f64, Z as f64 - 1.5));
+    let mut e = Entities::new(3);
+    for _ in 0..5 {
+        agent.tick(&mut w, &mut e);
+    }
+    let id = e.place_cart(&w, CartKind::Tnt, IVec3::new(5, Y, Z)).unwrap();
+    e.cart_mut(id).unwrap().vel.x = 0.24;
+    let attack = |agent: &mut Agent, w: &mut World, e: &mut Entities| {
+        let to = cart(e, id).pos + DVec3::Y * 0.35 - agent.player.eye();
+        agent.player.yaw = to.z.atan2(to.x) as f32;
+        agent.player.pitch = to.y.atan2(to.with_y(0.).length()) as f32;
+        agent.execute(Command::Attack, w, e, &[]).unwrap();
+    };
+    // This ray enters the rail cell just before it hits the cart, but
+    // would only meet the rail's actual outline behind the cart.
+    attack(&mut agent, &mut w, &mut e);
+    assert_eq!(cart(&e, id).fuse, None);
+    let mut look = serde_json::json!({});
+    cart(&e, id).write_boat_look(&mut look);
+    assert_eq!(look["hurt"], serde_json::json!([10, true, 10.0]));
+    agent.inventory.slots[0] = Some(Stack::new(Item::tool(ToolKind::Sword, Tier::Diamond), 1));
+    for _ in 0..15 {
+        agent.tick(&mut w, &mut e);
+        ticks(&mut w, &mut e, 1);
+    }
+    assert!(cart(&e, id).vel.x > 0.1);
+    attack(&mut agent, &mut w, &mut e);
+    let fuse = cart(&e, id).fuse.expect("the sword breaks the moving cart");
+    assert!(fuse <= 38 && e.items.is_empty());
+    let mut props = BTreeMap::new();
+    e.save_props(&mut props);
+    let mut loaded = Entities::new(3);
+    loaded.load_props(&props);
+    assert_eq!(cart(&loaded, id).fuse, Some(fuse));
+    ticks(&mut w, &mut loaded, usize::from(fuse));
+    assert_eq!(cart(&loaded, id).fuse, Some(0));
+    ticks(&mut w, &mut loaded, 1);
+    assert!(loaded.cart(id).is_none() && loaded.items.is_empty());
+}
+
+#[test]
 fn a_primed_tnt_carts_blast_spares_rails_and_what_holds_them() {
     let mut w = world();
     let floor = Y - 1;
