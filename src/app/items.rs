@@ -473,7 +473,8 @@ fn weapon_pitches_are_fixed_unless_java_rolls_the_instance() {
         let mut pitches = Vec::new();
         for _ in 0..32 {
             weapon_sound(&mut audio, cue, at);
-            let (sound, pos, gain, (lo, hi), source) = audio.tap.as_mut().unwrap().pop().unwrap();
+            let (sound, pos, gain, (lo, hi), source, hurt) = audio.tap.as_mut().unwrap().pop().unwrap();
+            assert_eq!(hurt, None);
             assert_eq!((sound, pos, gain, source), (Sound::Weapon(cue), Some(at), 1.0, sound.source()));
             assert_eq!(lo, hi, "{cue:?} rerolls for each listener");
             assert!((min..=max).contains(&lo), "{cue:?} at {lo}");

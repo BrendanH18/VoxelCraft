@@ -97,7 +97,8 @@ fn a_vault_forwards_one_pitched_block_sound_per_reward() {
     let plays: Vec<_> = tapped.iter().filter(|p| p.0 == sound).collect();
     assert_eq!(plays.len(), n as usize);
     let center = cell.as_dvec3() + DVec3::splat(0.5);
-    for (i, &&(_, pos, gain, (lo, hi), source)) in plays.iter().enumerate() {
+    for (i, &&(_, pos, gain, (lo, hi), source, hurt)) in plays.iter().enumerate() {
+        assert_eq!(hurt, None);
         assert_eq!((pos, gain, lo, source), (Some(center), 1.0, hi, SoundSource::Blocks));
         let expected = if n == 1 { 1.2 } else { 0.8 + 0.4 * i as f32 / (n - 1) as f32 };
         assert!((lo - expected).abs() < 1e-6);

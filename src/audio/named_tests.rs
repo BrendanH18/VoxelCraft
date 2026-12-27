@@ -217,7 +217,7 @@ fn loud_replacements_use_the_instance_volume_and_the_selected_entry() {
     let heard = ear.heard();
     let [h] = heard.as_slice() else { panic!("{heard:?}") };
     assert_eq!((h.sound, h.stream, h.gain, h.range, h.event), (None, false, 8., 192., Some(horn.into())));
-    assert_eq!(a.tap.as_ref().unwrap()[0], (horn, Some(AT), 1., (1., 1.), SoundSource::Records));
+    assert_eq!(a.tap.as_ref().unwrap()[0], (horn, Some(AT), 1., (1., 1.), SoundSource::Records, None));
     check_caption(&mut a, AT, 192., "subtitles.test.horn");
 
     // A streamed file through two events: 16 × 0.25 × 0.5 = 2.
@@ -350,7 +350,7 @@ fn a_parrot_uses_the_wardens_clicks_and_the_dragons_call_in_its_own_category() {
         assert_eq!((h.sound, h.source, h.event), (Some(call), SoundSource::Neutral, Some(bird.into())));
         assert_eq!((h.gain, h.pitch, h.range), (0.7 * gain, 0.9 * rate, 16.));
         let tap = a.tap.as_mut().unwrap().pop().unwrap();
-        assert_eq!(tap, (bird, Some(AT), 0.7, (0.9, 0.9), SoundSource::Neutral));
+        assert_eq!(tap, (bird, Some(AT), 0.7, (0.9, 0.9), SoundSource::Neutral, None));
 
         // On a player's shoulder, the final pitch is clamped after scaling.
         a.play_event_with(cue, Some(AT), Some(SoundSource::Players), 1., 1.15);
