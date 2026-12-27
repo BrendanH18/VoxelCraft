@@ -1096,7 +1096,7 @@ impl PlayerSession {
         for id in self.advancements.take_rewards() {
             let rewards = &tree[id.0 as usize].rewards;
             if rewards.needs_server() {
-                self.advancements.defer(id);
+                self.advancements.defer_in(tree, id);
             }
             if !rewards.recipes.is_empty() {
                 self.recipe_book.unlock_names(&rewards.recipes);

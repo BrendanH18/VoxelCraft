@@ -514,7 +514,7 @@ fn a_lan_guest_on_the_harness_host_gets_its_rewards() {
             ("data/demo/function/thanks.mcfunction", "execute if predicate demo:in_room run give @s emerald 2\n"),
         ],
     );
-    let (manager, ..) = voxelcraft::datapack::PackManager::open_world(&dir, &Default::default(), &[]).unwrap();
+    let (mut manager, ..) = voxelcraft::datapack::PackManager::open_world(&dir, &Default::default(), &[]).unwrap();
     manager.install();
     std::fs::write(
         dir.join(voxelcraft::lan::headless::PLAYERS_FILE),
@@ -563,6 +563,18 @@ fn a_lan_guest_on_the_harness_host_gets_its_rewards() {
         assert!(Instant::now() < deadline, "the guest never got its reward");
         std::thread::sleep(Duration::from_millis(1));
     }
+    // A reload after the session tick can give the old index to an unrelated advancement.
+    host.players.get_mut("Guest").unwrap().session.advancements.defer(id);
+    pack(&dir, "other", &[("data/demo/advancement/first.json", r#"{"criteria":{"x":{"trigger":"impossible"}}}"#)]);
+    manager.reload_with(&["vanilla", "file/rewards", "file/other"]).unwrap();
+    let new_id = advancement::by_key("demo:prize").unwrap();
+    assert_ne!(id, new_id);
+    host.give_advancement_rewards();
+    assert_eq!(count(&host.players["Guest"].session.inventory, Item::EMERALD), 4);
+    host.players.get_mut("Guest").unwrap().session.advancements.defer(new_id);
+    manager.reload_with(&["vanilla"]).unwrap();
+    host.give_advancement_rewards();
+    assert_eq!(count(&host.players["Guest"].session.inventory, Item::EMERALD), 4);
     client.close("Player left");
     local.close("Player left");
     drop(host);

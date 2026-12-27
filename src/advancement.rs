@@ -485,8 +485,9 @@ pub struct Progress {
     /// yet given. Not saved.
     rewards: Vec<AdvancementId>,
     /// Of those, the ones whose loot and function the game still has to
-    /// give (the session gave the recipes). Not saved.
-    deferred: Vec<AdvancementId>,
+    /// give (the session gave the recipes). Keep keys across the boundary
+    /// between a session tick and its server, which may reload packs.
+    deferred: Vec<String>,
 }
 
 impl Progress {
@@ -503,9 +504,10 @@ impl Progress {
                 (!criteria.is_empty()).then_some((next, criteria))
             })
             .collect();
-        for events in [&mut self.completed, &mut self.rewards, &mut self.deferred] {
+        for events in [&mut self.completed, &mut self.rewards] {
             *events = events.drain(..).filter_map(remap).collect();
         }
+        self.deferred.retain(|key| by_key(key).is_some());
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -590,12 +592,26 @@ impl Progress {
 
     /// Leaves an advancement's loot and function for the game to give.
     pub fn defer(&mut self, id: AdvancementId) {
-        self.deferred.push(id);
+        self.defer_in(&all(), id);
+    }
+
+    pub(crate) fn defer_in(&mut self, tree: &Table, id: AdvancementId) {
+        if let Some(entry) = tree.get(usize::from(id.0)) {
+            self.deferred.push(entry.key.clone());
+        }
+    }
+
+    pub(crate) fn take_deferred_keys(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.deferred)
     }
 
     /// The advancements whose loot and function the game must give now.
     pub fn take_deferred(&mut self) -> Vec<AdvancementId> {
-        std::mem::take(&mut self.deferred)
+        if self.deferred.is_empty() {
+            return Vec::new();
+        }
+        let tree = all();
+        self.take_deferred_keys().into_iter().filter_map(|key| tree.by_key(&key)).collect()
     }
 
     /// `{"story/root": {"crafting_table": 1764800000}}`.

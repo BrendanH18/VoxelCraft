@@ -856,11 +856,11 @@ impl HeadlessHost {
     /// the function run as it, with the installed packs' functions and
     /// loot tables.
     pub fn give_advancement_rewards(&mut self) {
-        let due: Vec<(usize, crate::advancement::AdvancementId)> = self
+        let due: Vec<_> = self
             .players
             .values_mut()
             .enumerate()
-            .flat_map(|(i, a)| a.session.advancements.take_deferred().into_iter().map(move |id| (i, id)))
+            .flat_map(|(i, a)| a.session.advancements.take_deferred_keys().into_iter().map(move |key| (i, key)))
             .collect();
         if due.is_empty() {
             // An idle host might never pay another reward after a reload.
@@ -871,8 +871,10 @@ impl HeadlessHost {
         }
         self.with_command_server(Dimension::Overworld, |server, packs| {
             let tree = crate::advancement::tree_in(packs);
-            for (i, id) in due {
-                server.advancement_rewards(i, &tree[id.0 as usize].rewards);
+            for (i, key) in due {
+                if let Some(id) = tree.by_key(&key) {
+                    server.advancement_rewards(i, &tree[usize::from(id.0)].rewards);
+                }
             }
         });
         // The harness plays no sounds and shows no chat: the outputs go.
