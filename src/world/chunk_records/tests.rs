@@ -44,6 +44,13 @@ fn nether(dir: &std::path::Path, saved: Option<LevelInfo>) -> World {
         if let Some(redstone) = info.props.get("redstone") {
             w.load_redstone(redstone);
         }
+        if let Some(text) = info.props.get("chests") {
+            w.load_chests(text);
+        }
+        if let Some(text) = info.props.get("inhabited") {
+            w.load_inhabited(text);
+        }
+        w.load_fluid_state(&info.props);
     } else {
         w.attach_regions(store, Some(FxHashSet::default()), 0, true);
     }
@@ -53,11 +60,14 @@ fn nether(dir: &std::path::Path, saved: Option<LevelInfo>) -> World {
 fn save_nether(w: &mut World, level: &Storage) {
     w.save_records(Vec::new());
     w.flush_regions().unwrap();
-    let props = BTreeMap::from([
+    let mut props = BTreeMap::from([
         ("redstone".to_owned(), w.redstone_to_string()),
+        ("chests".to_owned(), w.chests_to_string()),
+        ("inhabited".to_owned(), w.inhabited_to_string()),
         (REGION_KEY.to_owned(), w.region_chunks_to_string()),
         (GENERATION_KEY.to_owned(), w.save_generation().to_string()),
     ]);
+    w.save_fluid_state(&mut props);
     level.save_level(&LevelInfo { seed: 12345, player: None, props }).unwrap();
 }
 
@@ -304,6 +314,60 @@ fn an_unread_region_keeps_its_own_chest_entities_and_fires_across_saves_and_evic
         drop(w);
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn saving_before_revisiting_an_unread_row_cannot_claim_the_generated_state() {
+    let dir = temp("unread-second-save");
+    let level = Storage::new(&dir);
+    let c = IVec3::ZERO;
+    let chest = IVec3::splat(4);
+    let extra = chest + IVec3::X;
+    let gems = Some(Stack::new(Item::DIAMOND, 9));
+    let batch = vec![("mobs".to_owned(), "saved batch".to_owned())];
+    let mut w = nether(&dir, None);
+    assert!(w.load_chunk_now(c));
+    assert!(w.set_block(chest, Block::CHEST));
+    w.chest_mut(chest).unwrap().slots[3] = gems;
+    w.set_inhabited_time(chest, 731);
+    w.unload_test_column(IVec2::ZERO);
+    w.store_entities(vec![(c, batch.clone())]);
+    save_nether(&mut w, &level);
+    drop(w);
+
+    let mut w = nether(&dir, Some(level.load_level().unwrap()));
+    w.regions().unwrap().set_region_readable(c, false);
+    assert!(w.load_chunk_now(c));
+    assert_eq!(w.chunks[&c].record, RecordStatus::Unread);
+    w.regions().unwrap().set_region_readable(c, true);
+    // A generated chest the player previously removed, and time spent
+    // nearby. Neither means the row's saved state was successfully read.
+    w.chests.insert(extra, Default::default());
+    w.set_inhabited_time(extra, 34);
+    let other = IVec3::new(37, 4, 4);
+    assert!(w.load_chunk_now(chunk_of(other)));
+    w.set_inhabited_time(other, 91);
+    save_nether(&mut w, &level);
+    assert_eq!(w.inhabited_time(chest), 34);
+    assert!(w.chest(extra).is_some());
+    drop(w);
+
+    // Optimize World, or a quick save after opening elsewhere, before
+    // either chunk has streamed in.
+    let mut w = nether(&dir, Some(level.load_level().unwrap()));
+    assert!(!w.level_owns(c));
+    save_nether(&mut w, &level);
+    drop(w);
+    let mut w = nether(&dir, Some(level.load_level().unwrap()));
+    assert!(w.load_chunk_now(c));
+    assert_eq!(w.chest(chest).and_then(|ch| ch.slots[3]), gems);
+    assert!(w.chest(extra).is_none());
+    assert_eq!(w.inhabited_time(chest), 731);
+    assert_eq!(w.take_entity_records(), [(c, vec![batch])]);
+    assert!(w.load_chunk_now(chunk_of(other)));
+    assert_eq!(w.inhabited_time(other), 91);
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
