@@ -330,20 +330,6 @@ impl Server<'_> {
             return Ok(self.roll_pack_table(source, &t, &roll));
         }
         let active = self.sequence_level()?;
-        if id == FISHING {
-            let level = self.level_of(source.dimension).unwrap_or(active);
-            let p = roll.origin.floor().as_ivec3();
-            let jungle = self.levels[level].world.generator.shape == crate::world::terrain::Dimension::Overworld
-                && self.levels[level].world.biome_at(p).is_jungle();
-            let world = &mut *self.levels[active].world;
-            let seed = world.generator.seed;
-            let mut rng = *world.loot_sequences.get(seed, FISHING);
-            // No hook: `fishing_hook{in_open_water}` fails, so no treasure.
-            let ctx = crate::entity::CatchContext { open_water: false, jungle };
-            let caught = crate::entity::roll_catch(&mut rng, 0, ctx);
-            *world.loot_sequences.get(seed, FISHING) = rng;
-            return Ok(caught.into_iter().collect());
-        }
         if let Some(key) = crate::world::loot::builtin_table_key(id) {
             // The server keeps the sequence and map numbers on its active
             // world. Explorer searches and conditions use the source level.
@@ -363,8 +349,10 @@ impl Server<'_> {
             *self.levels[active].world.loot_sequences.get(seed, id) = rng;
             return Ok(items);
         }
-        // v1.8 Track 1: Java's other built-in tables (blocks, mobs,
-        // gameplay), rolled as data with the command's context.
+        // Like Java's NestedLootTable, roll built-ins such as gameplay/fishing
+        // as data so pack children inherit the command or reward context
+        // and the parent's random sequence. Only a real hook can pass its
+        // open-water treasure condition.
         match crate::loot_data::builtin::referenced(id) {
             Some(t) => Ok(self.roll_pack_table(source, t, &roll)),
             None => Err(format!("Can't find element '{id}' in registry 'minecraft:loot_table'")),
@@ -481,8 +469,6 @@ impl Server<'_> {
         Ok((level, p))
     }
 }
-
-const FISHING: &str = "minecraft:gameplay/fishing";
 
 /// `getRandomItems`: stacks split to their size.
 fn split(drops: Vec<Stack>) -> Vec<Stack> {

@@ -31,7 +31,7 @@ use voxelcraft::session::PlayerSession;
 use voxelcraft::world::World;
 use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::ChunkData;
-use voxelcraft::world::loot::LootRandom;
+use voxelcraft::world::loot::{LootRandom, Xoroshiro};
 use voxelcraft::world::terrain::{Dimension, Generator};
 
 fn empty_sky() -> rustc_hash::FxHashMap<IVec3, Arc<ChunkData>> {
@@ -614,6 +614,184 @@ fn pack_loot_sees_the_tridents_fire_at_impact_after_a_reload() {
         assert_eq!(kinds(&loaded), expected, "{before_save:?} then {at_hit:?} owned={owned}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+const FISHING: &str = "minecraft:gameplay/fishing";
+
+#[test]
+fn builtin_fishing_without_overrides_keeps_the_catch_and_sequence() {
+    use voxelcraft::agent::PermissionLevel;
+    use voxelcraft::entity::{CatchContext, roll_catch};
+
+    let _held = lock();
+    let mut w = world();
+    let mut entities = Entities::new(3);
+    let mut ada = PlayerSession::new(PlayerId::HOST, AT.as_dvec3());
+    let rules = GameRules::default();
+    let mut server = Server::new(
+        vec![PlayerRef { name: "Ada".into(), selected: 0, session: &mut ada }],
+        Dimension::Overworld,
+        vec![LevelRef { dimension: Dimension::Overworld, world: &mut w, entities: &mut entities }],
+        &rules,
+        4,
+    );
+    // Java 26.4.1 seeds for fish and each junk entry, including bamboo,
+    // damaged gear, the water bottle and the stack of ten ink sacs.
+    for (biome, jungle) in [("plains", false), ("jungle", true)] {
+        assert!(server.levels[0].world.biome_edits.set_block(AT, biome));
+        for seed in [1, 8, 16, 44, 58, 60, 90, 91, 143, 341, 359, 384, 584, 1352] {
+            let mut rng = Xoroshiro::sequence(seed, FISHING);
+            server.levels[0].world.loot_sequences.sequences.insert(FISHING.into(), rng);
+            let expected = roll_catch(&mut rng, 0, CatchContext { open_water: false, jungle });
+            let line = "loot replace entity @s hotbar.0 fish minecraft:gameplay/fishing 1 129 1";
+            let report = server.run(0, PermissionLevel::Owners, line);
+            assert!(report.errors.is_empty(), "{report:?}");
+            assert_eq!(server.players[0].session.inventory.slots[0], expected, "{biome} {seed}");
+            assert_eq!(server.levels[0].world.loot_sequences.sequences[FISHING], rng, "{biome} {seed}");
+        }
+    }
+}
+
+/// With Java 26.4.1's RandomSequence at seed 74, a player rolls fish
+/// (11 of 95), but an open-water hook rolls treasure (12 of 100).
+#[test]
+fn builtin_fishing_children_distinguish_the_command_tool_from_a_live_hook() {
+    use voxelcraft::agent::PermissionLevel;
+    use voxelcraft::datapack::game_loot;
+
+    let _held = lock();
+    let dir = world_dir("pack-context", "fish-child");
+    let fish = r##"{"type":"fishing","random_sequence":"demo:child","pools":[{
+        "rolls":1,"condition":{"type":"all_of","terms":[
+          {"type":"match_tool","predicate":{"items":"fishing_rod",
+            "predicates":{"minecraft:enchantments":[{"enchantments":"luck_of_the_sea","levels":3}]}}},
+          {"type":"location_check","predicate":{"position":{"x":1.5,"y":129.5,"z":1.5}}},
+          {"type":"entity_properties","entity":"this","predicate":{"minecraft:entity_type":"player"}}
+        ]},"entries":[{"type":"item","name":"book",
+          "modifier":{"type":"enchant_randomly","options":"#demo:catch"}}]
+    }]}"##;
+    pack(
+        &dir,
+        "catch",
+        &[
+            ("data/minecraft/loot_table/gameplay/fishing/fish.json", fish),
+            ("data/minecraft/loot_table/gameplay/fishing/treasure.json", &table(&[pool(Item::DIAMOND, "")])),
+            ("data/demo/tags/enchantment/catch.json", r#"{"values":["minecraft:mending"]}"#),
+        ],
+    );
+    install(&dir);
+    let loot = game_loot::registries().unwrap();
+    assert!(loot.errors.is_empty(), "{:?}", loot.errors);
+    let mut w = world();
+    let mut entities = Entities::new(3);
+    let pos = DVec3::new(8.25, 130., 8.75);
+    let initial = Xoroshiro::sequence(74, FISHING);
+    let mut hook_rng = initial;
+    entities.cast_bobber(PlayerId::HOST, pos, DVec3::X, 0, 0);
+    entities.bobbers[0].biting = true;
+    assert_eq!(entities.reel(PlayerId::HOST, pos, 0, &w, &mut hook_rng), Some(1));
+    assert_eq!(items(&entities), [(Item::DIAMOND, 1)]);
+
+    assert!(w.biome_edits.set_block(AT, "plains"));
+    w.loot_sequences.sequences.insert(FISHING.into(), initial);
+    let mut ada = PlayerSession::new(PlayerId::HOST, pos);
+    let mut rod = Stack::new(Item::FISHING_ROD, 1);
+    rod.enchants.set(Enchantment::LuckOfTheSea, 3);
+    ada.inventory.offhand = Some(rod);
+    let rules = GameRules::default();
+    let mut server = Server::new(
+        vec![PlayerRef { name: "Ada".into(), selected: 0, session: &mut ada }],
+        Dimension::Overworld,
+        vec![LevelRef { dimension: Dimension::Overworld, world: &mut w, entities: &mut entities }],
+        &rules,
+        4,
+    );
+    server.loot.registries = Some(&loot);
+    let line = "loot give @s fish minecraft:gameplay/fishing 1 129 1 offhand";
+    let report = server.run(0, PermissionLevel::Owners, line);
+    assert!(report.errors.is_empty(), "{report:?}");
+    let mut book = Stack::new(Item::ENCHANTED_BOOK, 1);
+    book.enchants.set(Enchantment::Mending, 1);
+    assert_eq!(server.players[0].session.inventory.slots[0], Some(book), "{report:?}");
+
+    // The child's enchantment draw uses the parent sequence. Luck of the
+    // Sea on the command tool does not change the next roll (junk).
+    let mut expected = initial;
+    assert_eq!(expected.next_int(95), 11);
+    expected.next_int(1); // Mending is the tag's only entry.
+    assert_eq!(server.levels[0].world.loot_sequences.sequences[FISHING], expected);
+    let report = server.run(0, PermissionLevel::Owners, line);
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert_eq!(ada.inventory.slots[1], Some(Stack::new(Item::LEATHER, 1)));
+    assert_eq!(expected.next_int(95), 7);
+    expected.next_int(100); // The unmodified junk table.
+    assert_eq!(w.loot_sequences.sequences.len(), 1);
+    assert_eq!(w.loot_sequences.sequences[FISHING], expected);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn builtin_fishing_junk_uses_the_command_origin_and_the_reward_players_level() {
+    use voxelcraft::agent::PermissionLevel;
+    use voxelcraft::datapack::game_loot;
+
+    let _held = lock();
+    let dir = world_dir("pack-context", "junk-child");
+    let junk = table(&[
+        pool(Item::EMERALD, r#"{"type":"location_check","predicate":{"position":{"x":4.25,"y":130,"z":1.75}}}"#),
+        pool(Item::DIAMOND, r#"{"type":"location_check","predicate":{"position":{"x":1.25,"y":129,"z":1.75}}}"#),
+        pool(
+            Item::GOLD_INGOT,
+            r#"{"type":"all_of","terms":[
+              {"type":"entity_properties","entity":"this","predicate":{"minecraft:type_specific/player":{"level":17}}},
+              {"type":"environment_attribute_check","attribute":"gameplay/water_evaporates","value":true},
+              {"type":"time_check","clock":"overworld","value":54000}
+            ]}"#,
+        ),
+    ]);
+    pack(&dir, "junk", &[("data/minecraft/loot_table/gameplay/fishing/junk.json", &junk)]);
+    install(&dir);
+    let loot = game_loot::registries().unwrap();
+    assert!(loot.errors.is_empty(), "{:?}", loot.errors);
+    let mut home = world();
+    let mut nether = World::new_headless(Arc::new(home.generator.sibling(Dimension::Nether)), empty_sky(), 1);
+    nether.loot_day_time = Some(0);
+    // Java 26.4.1's server-wide fishing sequence rolls junk twice.
+    let mut expected = Xoroshiro::sequence(57, FISHING);
+    home.loot_sequences.sequences.insert(FISHING.into(), expected);
+    let mut other = Entities::new(1);
+    let mut hell = Entities::new(2);
+    let mut ada = PlayerSession::new(PlayerId::HOST, DVec3::ZERO);
+    let mut bea = PlayerSession::new(PlayerId(2), DVec3::new(1.25, 129., 1.75));
+    bea.vitals.xp.level = 17;
+    let rules = GameRules::default();
+    let mut server = Server::new(
+        vec![
+            PlayerRef { name: "Ada".into(), selected: 0, session: &mut ada },
+            PlayerRef { name: "Bea".into(), selected: 0, session: &mut bea },
+        ],
+        Dimension::Overworld,
+        vec![
+            LevelRef { dimension: Dimension::Overworld, world: &mut home, entities: &mut other },
+            LevelRef { dimension: Dimension::Nether, world: &mut nether, entities: &mut hell },
+        ],
+        &rules,
+        4,
+    );
+    server.player_levels = vec![(Dimension::Overworld, true), (Dimension::Nether, true)];
+    server.loot.registries = Some(&loot);
+    server.loot.day_time = Some(54_000);
+    let line = "execute positioned 4.25 130 1.75 run loot give Ada loot minecraft:gameplay/fishing";
+    let report = server.run(1, PermissionLevel::Owners, line);
+    assert!(report.errors.is_empty(), "{report:?}");
+    server.advancement_rewards(1, &advancement::Rewards { loot: vec![FISHING.into()], ..Default::default() });
+    let contents = |inv: &Inventory| inv.slots.iter().flatten().map(|s| s.item).collect::<Vec<_>>();
+    assert_eq!(contents(&ada.inventory), [Item::EMERALD, Item::GOLD_INGOT], "{report:?}");
+    assert_eq!(contents(&bea.inventory), [Item::DIAMOND, Item::GOLD_INGOT]);
+    assert_eq!([expected.next_int(95), expected.next_int(95)], [4, 8]);
+    assert_eq!(home.loot_sequences.sequences[FISHING], expected);
+    assert!(nether.loot_sequences.sequences.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// `FishingHook.retrieve(rod)`: a pack's fishing table tests the rod the
