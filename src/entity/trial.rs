@@ -483,7 +483,8 @@ impl Entities {
 
     /// `TrialSpawner.ejectReward`: each stack pops up out of the top.
     fn eject_reward(&mut self, world: &mut World, p: IVec3, table: &str) {
-        let items = world.loot_stacks(table, p);
+        // TrialSpawner.ejectReward creates EMPTY parameters on this level.
+        let items = world.loot_stacks_at(table, None);
         let from = p.as_dvec3() + DVec3::new(0.5, 1.2, 0.5);
         for stack in items {
             self.eject_up(stack, from);
@@ -517,8 +518,7 @@ impl Entities {
         }
         // `getDispensingItems`: the ominous drop table, rolled per spawner.
         let config = d.config(true);
-        let items =
-            crate::world::loot::roll_items(config.items_to_drop_when_ominous, &mut LootRng(&mut self.rng), |_| None);
+        let items = world.roll_level_items(config.items_to_drop_when_ominous, &mut LootRng(&mut self.rng), None);
         let Some(&item) = items.get(self.rng.next_int(items.len().max(1) as u32) as usize) else { return };
         // `selectEntityToSpawnItemAbove`: a random current mob or a random
         // player in range, by a coin flip.
@@ -634,7 +634,7 @@ impl Entities {
         let center = p.as_dvec3() + DVec3::splat(0.5);
         // `shouldCycleDisplayItem`: every 20 ticks while active.
         if now % tv::DISPLAY_CYCLE == 0 && state == VaultState::Active {
-            let items = crate::world::loot::roll_items(tv::loot_table(ominous), &mut LootRng(&mut self.rng), |_| None);
+            let items = world.roll_level_items(tv::loot_table(ominous), &mut LootRng(&mut self.rng), Some(p));
             v.display = items.get(self.rng.next_int(items.len().max(1) as u32) as usize).copied();
         }
         let mut next = state;
@@ -685,11 +685,8 @@ impl Entities {
                 VaultState::Active if state == VaultState::Inactive => {
                     self.cue(Cue::VaultActivate, center);
                     if v.display.is_none() {
-                        let items = crate::world::loot::roll_items(
-                            tv::loot_table(ominous),
-                            &mut LootRng(&mut self.rng),
-                            |_| None,
-                        );
+                        let items =
+                            world.roll_level_items(tv::loot_table(ominous), &mut LootRng(&mut self.rng), Some(p));
                         v.display = items.first().copied();
                     }
                 }

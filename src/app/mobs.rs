@@ -148,6 +148,17 @@ impl Breaks {
 }
 
 impl Game {
+    /// Publish the clock and faded weather before player actions, block
+    /// drops and the mob pass, in the focused level and background levels.
+    pub(super) fn update_level_environment(&mut self) {
+        let weather = self.dimension.can_have_weather();
+        self.world.raining = weather && self.weather.is_raining();
+        self.world.rain_level = if weather { self.weather.rain_level() } else { 0.0 };
+        self.world.thunder_level = if weather { self.weather.thunder_level() } else { 0.0 };
+        self.world.loot_day_time = Some(self.day_ticks());
+        self.mobs.entities.set_loot_level(&self.world);
+    }
+
     /// Game loot runs inside the world or entities' mutable tick, where
     /// lending them the command server would alias the same level. Share
     /// one read-only view after the tick functions have run.
@@ -512,7 +523,7 @@ impl Game {
         if self.dimension != crate::world::terrain::Dimension::Overworld || !self.gamerules.bool("spawn_mobs") {
             return;
         }
-        let clock = self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
+        let clock = self.day_ticks();
         let enemies = self.gamerules.bool("spawn_monsters")
             && self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful;
         self.mobs.entities.siege_tick(&self.world, ctx, clock, enemies);
@@ -581,8 +592,7 @@ impl Game {
             _ => self.day_count.rem_euclid(8) as u8,
         };
         self.mobs.entities.moon_brightness = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][usize::from(phase)];
-        self.mobs.entities.clock_time =
-            self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
+        self.mobs.entities.clock_time = self.day_ticks();
         // Natural spawning checks distance to the shared spawn only in its level.
         self.mobs.entities.world_spawn = (self.dimension == self.world_spawn_dimension).then_some(self.world_spawn);
         self.mobs.entities.trader_spawning =

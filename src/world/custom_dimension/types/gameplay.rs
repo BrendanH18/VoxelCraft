@@ -40,6 +40,15 @@ pub struct BedRule {
     pub destroy_on_use: bool,
     pub destroy_on_leave: bool,
     pub error_message: Option<Cow<'static, str>>,
+    // Loot compares components, including their translation key and
+    // style. Two different components can render the same English line.
+    error_component: Option<BedError>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum BedError {
+    NotDark,
+    Other(Box<Value>),
 }
 
 impl BedRule {
@@ -54,24 +63,41 @@ impl BedRule {
             } else {
                 Some(Cow::Borrowed(crate::simulation::sleep::BedProblem::NotDark.message()))
             },
+            error_component: if destroy { None } else { Some(BedError::NotDark) },
         }
     }
 
-    fn parse(v: &Value) -> Result<Self, String> {
-        let error_message = v
-            .get("error_message")
-            .map(|msg| {
-                crate::text::from_json(msg)
-                    .map(|text| Cow::Owned(text.into_string()))
-                    .ok_or("invalid error_message component")
-            })
-            .transpose()?;
+    pub(crate) fn parse(v: &Value) -> Result<Self, String> {
+        let (error_message, error_component) = match v.get("error_message") {
+            None => (None, None),
+            Some(msg) => {
+                let mut msg = msg.clone();
+                let text = crate::text::from_json(&msg).ok_or("invalid error_message component")?;
+                if let Some(obj) = msg.as_object_mut() {
+                    obj.remove("type");
+                    if obj.len() == 1
+                        && let Some(s) = obj.get("text")
+                    {
+                        msg = s.clone();
+                    }
+                }
+                if msg == serde_json::json!({"translate":"block.minecraft.bed.no_sleep"}) {
+                    (
+                        Some(Cow::Borrowed(crate::simulation::sleep::BedProblem::NotDark.message())),
+                        Some(BedError::NotDark),
+                    )
+                } else {
+                    (Some(Cow::Owned(text.into_string())), Some(BedError::Other(Box::new(msg))))
+                }
+            }
+        };
         Ok(Self {
             sleep: When::parse(v, "can_sleep")?,
             spawn: When::parse(v, "can_set_spawn")?,
             destroy_on_use: boolean(v, "destroy_on_use", Some(false))?,
             destroy_on_leave: boolean(v, "destroy_on_leave", Some(false))?,
             error_message,
+            error_component,
         })
     }
 
@@ -114,7 +140,7 @@ pub struct Gameplay {
 impl Gameplay {
     /// `None` gives the attribute registry's defaults for an inline type.
     /// Only the named built-ins have the extra values of their data files.
-    const fn new(d: Option<Dimension>) -> Self {
+    pub(crate) const fn new(d: Option<Dimension>) -> Self {
         let nether = matches!(d, Some(Dimension::Nether));
         let destroy = nether || matches!(d, Some(Dimension::End));
         Self {

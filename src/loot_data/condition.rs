@@ -40,9 +40,7 @@ pub enum Condition {
     IntValueCheck(super::number::Int, IntRange),
     FloatValueCheck(Float, FloatRange),
     EnchantmentActiveCheck(bool),
-    /// `environment_attribute_check`: the game has no environment
-    /// attributes, so it never holds.
-    EnvironmentAttributeCheck(String),
+    EnvironmentAttributeCheck(Box<super::environment::Check>),
 }
 
 /// A composite condition takes one predicate, a list or a tag. Tags
@@ -125,7 +123,9 @@ impl Condition {
                 opt_bool(v, "active", false)
                     .and_then(|b| if v.get("active").is_some() { Ok(b) } else { Err("No key active".to_string()) })?,
             ),
-            "environment_attribute_check" => Condition::EnvironmentAttributeCheck(full_id(string(v, "attribute")?)),
+            "environment_attribute_check" => Condition::EnvironmentAttributeCheck(Box::new(
+                super::environment::Check::parse(string(v, "attribute")?, field(v, "value")?)?,
+            )),
             k => return Err(format!("Unknown loot condition type: {k}")),
         })
     }
@@ -224,7 +224,7 @@ impl Condition {
                 range.test(ctx, v)
             }
             Condition::EnchantmentActiveCheck(active) => ctx.enchantment_active == Some(*active),
-            Condition::EnvironmentAttributeCheck(_) => false,
+            Condition::EnvironmentAttributeCheck(check) => check.test(ctx),
         }
     }
 }

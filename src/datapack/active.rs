@@ -51,7 +51,7 @@ impl<T: ?Sized> std::ops::Deref for View<T> {
 }
 
 /// The tag folders the game reads (`tags/<kind>`; v1.8 Track 2: biome tags).
-pub const TAG_KINDS: [&str; 9] = [
+pub const TAG_KINDS: [&str; 10] = [
     "item",
     "block",
     "entity_type",
@@ -61,6 +61,7 @@ pub const TAG_KINDS: [&str; 9] = [
     "block_sound_set",
     "mob_effect",
     "potion",
+    "enchantment",
 ];
 
 /// One install's data.
@@ -104,6 +105,11 @@ pub(super) const LOOT: u16 = 256;
 static FEATURES: AtomicU16 = AtomicU16::new(0);
 static ACTIVE: RwLock<Option<Arc<Active>>> = RwLock::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Death tables may be in any namespace, including a custom mob's own.
+pub(crate) fn has_loot_tables() -> bool {
+    FEATURES.load(Ordering::Acquire) & LOOT != 0
+}
 
 /// The installed packs' data, or `None` with only the built-in data.
 pub fn active() -> Option<Arc<Active>> {
@@ -332,6 +338,7 @@ fn exists(kind: &str, id: &str) -> bool {
         "item" => crate::java_registry::registry_names()["items"].get(bare).is_some(),
         "block" => crate::java_registry::registry_names()["blocks"].get(bare).is_some(),
         "potion" => crate::potion::Potion::from_id(bare).is_some(),
+        "enchantment" => crate::loot_data::enchantments::by_id(bare).is_some(),
         _ => true,
     }
 }
@@ -356,7 +363,7 @@ fn resolve_kinds(packs: &DataPacks) -> BTreeMap<&'static str, BTreeMap<String, V
     TAG_KINDS.into_iter().map(|kind| (kind, resolve_kind(packs, kind))).collect()
 }
 
-fn resolve_kind(packs: &DataPacks, kind: &str) -> BTreeMap<String, Vec<String>> {
+pub(crate) fn resolve_kind(packs: &DataPacks, kind: &str) -> BTreeMap<String, Vec<String>> {
     let raw = packs.tags(&format!("tags/{kind}"));
     resolve_tags(&raw, |id| exists(kind, id))
         .into_iter()
@@ -598,6 +605,9 @@ pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
         Some(t) => format!("#minecraft:{}", super::bare(t)),
         None => format!("minecraft:{}", super::bare(v)),
     };
+    crate::loot_data::enchantments::builtin_tags(|tag, values| {
+        add("enchantment", tag, values.iter().map(|v| namespaced(v)).collect());
+    });
     // 26.4's five potion tags. The order for a random potion is the
     // same one used for a fletcher's offer.
     for tag in ["douses_fire", "extinguishes_entities", "hurts_water_sensitive_entities", "rehydrates_axolotls"] {

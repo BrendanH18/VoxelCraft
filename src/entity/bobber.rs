@@ -467,7 +467,7 @@ impl Bobber {
     #[cfg(test)]
     pub(super) fn retrieve<R: Random>(&self, rng: &mut Rng, loot: &mut R, owner_luck: i32, jungle: bool) -> Retrieve {
         let biome = Some(if jungle { "jungle" } else { "plains" });
-        let env = EntityEnv { dimension: crate::world::terrain::Dimension::Overworld, text: None, biome };
+        let env = EntityEnv { dimension: crate::world::terrain::Dimension::Overworld, text: None, biome, level: None };
         self.retrieve_in_level(rng, loot, owner_luck, &env, None)
     }
 

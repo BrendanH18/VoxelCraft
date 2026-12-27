@@ -82,6 +82,211 @@ fn table(pools: &[String]) -> String {
     format!(r#"{{"pools":[{}]}}"#, pools.join(","))
 }
 
+#[test]
+fn pack_conditions_follow_the_loaded_dimension_clock_and_edited_origin() {
+    use serde_json::json;
+    use voxelcraft::agent::PermissionLevel;
+    use voxelcraft::datapack::game_loot;
+    use voxelcraft::world::custom_dimension::Registry;
+
+    let _held = lock();
+    let dir = world_dir("pack-context", "environment");
+    let checks = json!({"type":"all_of","terms":[
+        {"type":"environment_attribute_check","attribute":"gameplay/fast_lava","value":true},
+        {"type":"environment_attribute_check","attribute":"gameplay/water_evaporates","value":false},
+        {"type":"environment_attribute_check","attribute":"gameplay/sky_light_level","value":7.5},
+        {"type":"int_value_check","value":{"type":"from_float","input":"demo:light"},"test":7},
+        {"type":"environment_attribute_check","attribute":"gameplay/snow_golem_melts","value":true},
+        {"type":"environment_attribute_check","attribute":"visual/moon_phase","value":"full_moon"},
+        {"type":"environment_attribute_check","attribute":"visual/fog_color","value":"#123456"},
+        {"type":"environment_attribute_check","attribute":"audio/firefly_bush_sounds","value":true}
+    ]})
+    .to_string();
+    let reward = pool(Item::DIAMOND, r#""demo:local""#);
+    let rewards = table(std::slice::from_ref(&reward));
+    let brush = format!(r#"{{"random_sequence":"demo:brush","pools":[{reward}]}}"#);
+    pack(
+        &dir,
+        "environment",
+        &[
+            ("data/demo/predicate/local.json", &checks),
+            (
+                "data/demo/predicate/hot.json",
+                r#"{"type":"environment_attribute_check","attribute":"gameplay/water_evaporates","value":true}"#,
+            ),
+            (
+                "data/demo/context_float_provider/light.json",
+                r#"{"type":"environment_attribute","attribute":"gameplay/sky_light_level"}"#,
+            ),
+            ("data/minecraft/loot_table/blocks/dirt.json", &rewards),
+            ("data/minecraft/loot_table/entities/zombie.json", &rewards),
+            ("data/minecraft/loot_table/chests/simple_dungeon.json", &rewards),
+            ("data/minecraft/loot_table/archaeology/desert_well.json", &brush),
+            ("data/demo/loot_table/local.json", &rewards),
+        ],
+    );
+    let _manager = install(&dir);
+    let loot = game_loot::registries().unwrap();
+    assert!(loot.errors.is_empty(), "{:?}", loot.errors);
+    let registry = Registry::from_text(
+        &json!({"demo:ember":{
+            "type":{"min_y":-64,"height":384,"logical_height":128,"coordinate_scale":1,
+                "has_ceiling":false,"has_skylight":true,"has_ender_dragon_fight":false,
+                "ambient_light":0.0,"infiniburn":"#minecraft:infiniburn_overworld",
+                "monster_spawn_block_light_limit":0,"monster_spawn_light_level":7,
+                "timelines":["minecraft:moon"],
+                "attributes":{
+                    "gameplay/fast_lava":{"modifier":"xor","argument":true},
+                    "gameplay/sky_light_level":{"modifier":"multiply","argument":0.5},
+                    "visual/fog_color":"#123456","audio/firefly_bush_sounds":true
+                }},
+            "generator":{"type":"noise","settings":"overworld","biome_source":{"type":"fixed","biome":"plains"}}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let custom = registry.custom()[0];
+    let root = Generator::new(1);
+    let make = |dimension| World::new_headless(Arc::new(root.sibling(dimension)), empty_sky(), 1);
+    let mut level = make(custom);
+    let block = IVec3::new(-1, 129, -1);
+    let origin = DVec3::new(-0.1, 129.9, -0.9);
+    let drop = |world: &mut World| world.pack_block_drops(block, Block::DIRT, Default::default()).unwrap();
+    let chest = |world: &mut World| {
+        world.structure_loot("simple_dungeon", Some(12), block).slots.into_iter().flatten().collect::<Vec<_>>()
+    };
+    let mut entities = Entities::new(2);
+    let mut kill = |world: &mut World| {
+        entities.items.clear();
+        entities.with_sequences(world, |e| e.drop_loot_killed(MobKind::Zombie, origin, 0, false));
+        kinds(&entities)
+    };
+    // The custom type hasn't been published by name. Both clocks and
+    // attributes must follow this level's handle even so.
+    assert!(drop(&mut level).is_empty() && chest(&mut level).is_empty() && kill(&mut level).is_empty());
+    assert!(level.biome_edits.set_block(block, "desert"));
+    let diamonds = [Stack::new(Item::DIAMOND, 1)];
+    assert_eq!(drop(&mut level), diamonds);
+    assert_eq!(chest(&mut level), diamonds);
+    assert_eq!(kill(&mut level), [Item::DIAMOND]);
+    level.loot_day_time = Some(24_000);
+    assert!(drop(&mut level).is_empty() && chest(&mut level).is_empty() && kill(&mut level).is_empty());
+    level.loot_day_time = Some(0);
+    level.rain_level = 0.5;
+    assert!(drop(&mut level).is_empty() && chest(&mut level).is_empty() && kill(&mut level).is_empty());
+    level.rain_level = 0.0;
+    assert!(level.biome_edits.set_block(block, "plains"));
+    assert!(kill(&mut level).is_empty());
+    assert!(level.biome_edits.set_block(block, "desert"));
+
+    // A brush rolls once at the suspicious block's centre.
+    use voxelcraft::world::archaeology;
+    level.load_test_column(glam::IVec2::ZERO, 0);
+    for (p, biome, seed) in [(AT, "desert", 42), (AT + IVec3::X, "plains", 0)] {
+        level.biome_edits.set_block(p, biome);
+        level.set_block(p - IVec3::Y, Block::STONE);
+        level.set_block(p, archaeology::SAND);
+        assert!(level.set_archaeology_loot(p, archaeology::Table::DesertWell, seed));
+        assert!(!level.brush_block(p, IVec3::X));
+        assert_eq!(level.loot_sequences.sequences.contains_key("demo:brush"), seed == 0);
+        assert!(!level.loot_sequences.sequences.contains_key("minecraft:archaeology/desert_well"));
+    }
+    assert_eq!(level.emerging_items().collect::<Vec<_>>(), [(AT, diamonds[0], IVec3::X)]);
+    let mut restored = make(custom);
+    restored.load_archaeology(&level.archaeology_to_string());
+    assert_eq!(restored.emerging_items().collect::<Vec<_>>(), [(AT, diamonds[0], IVec3::X)]);
+    assert!(restored.buried_table(AT).is_none() && restored.buried_table(AT + IVec3::X).is_none());
+
+    let mut nether = make(Dimension::Nether);
+    let mut overworld = world();
+    let mut other = Entities::new(3);
+    let mut hell = Entities::new(4);
+    let mut host = PlayerSession::new(PlayerId::HOST, origin);
+    let rules = GameRules::default();
+    let mut server = Server::new(
+        vec![PlayerRef { name: "Ada".into(), selected: 0, session: &mut host }],
+        Dimension::Overworld,
+        vec![
+            LevelRef { dimension: Dimension::Overworld, world: &mut overworld, entities: &mut other },
+            LevelRef { dimension: Dimension::Nether, world: &mut nether, entities: &mut hell },
+            LevelRef { dimension: custom, world: &mut level, entities: &mut entities },
+        ],
+        &rules,
+        4,
+    );
+    registry.install();
+    server.loot.registries = Some(&loot);
+    let mut run = |line| server.run(0, PermissionLevel::Owners, line);
+    let nether = run("execute in the_nether if predicate demo:hot");
+    let home = run("execute if predicate demo:hot");
+    let check = run("execute in demo:ember if predicate demo:local");
+    let compute = run("execute in demo:ember run compute default float demo:light");
+    let rolled = run("execute in demo:ember run loot give @s loot demo:local");
+    Registry::default().install();
+    assert_eq!(nether.feedback, ["Test passed"], "{nether:?}");
+    assert_eq!(home.errors, ["Test failed"], "{home:?}");
+    assert_eq!(check.feedback, ["Test passed"], "{check:?}");
+    assert_eq!(compute.feedback, ["demo:light returned value 7.5 (rounded to 7)"], "{compute:?}");
+    assert!(rolled.errors.is_empty(), "{rolled:?}");
+    assert!(host.inventory.slots.iter().flatten().any(|s| s.item == Item::DIAMOND), "{rolled:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn nether_environment_uses_registry_defaults_only_for_missing_positions() {
+    use serde_json::json;
+    use voxelcraft::datapack::game_loot::WorldEnv;
+    use voxelcraft::loot_data::{Condition, Ctx};
+
+    let _held = lock();
+    let mut nether = World::new_headless(Arc::new(Generator::new(1).sibling(Dimension::Nether)), empty_sky(), 1);
+    let block = IVec3::new(-1, 129, -1);
+    let origin = DVec3::new(-0.1, 129.9, -0.9);
+    assert!(nether.biome_edits.set_block(block, "crimson_forest"));
+    let env = WorldEnv(&nether);
+    let mut rng = LootRandom::new(3);
+    let mut ctx = Ctx::new(&env, &mut rng);
+    let matches = |ctx: &mut Ctx, name: &str, value| {
+        Condition::parse(&json!({"type":"environment_attribute_check","attribute":name,"value":value}))
+            .unwrap()
+            .test(ctx)
+    };
+    assert!(matches(&mut ctx, "gameplay/fast_lava", json!(true)));
+    assert!(matches(&mut ctx, "gameplay/sky_light_level", json!(4)));
+    assert!(matches(&mut ctx, "gameplay/water_evaporates", json!(false)));
+    assert!(matches(&mut ctx, "visual/fog_end_distance", json!(1024)));
+    ctx.origin = Some(origin);
+    assert!(matches(&mut ctx, "gameplay/water_evaporates", json!(true)));
+    assert!(matches(&mut ctx, "visual/fog_end_distance", json!(96)));
+    assert!(matches(
+        &mut ctx,
+        "gameplay/bed_rule",
+        json!({"can_set_spawn":"never","can_sleep":"never","destroy_on_use":true})
+    ));
+    assert!(matches(&mut ctx, "visual/default_dripstone_particle", json!({"type":"dripping_dripstone_lava"})));
+    assert!(!matches(&mut ctx, "visual/default_dripstone_particle", json!({"type":"dripping_dripstone_water"})));
+    assert!(matches(
+        &mut ctx,
+        "visual/ambient_particles",
+        json!([{"particle":{"type":"crimson_spore"},"probability":0.025}])
+    ));
+    assert!(!matches(&mut ctx, "visual/ambient_particles", json!([])));
+    assert!(matches(
+        &mut ctx,
+        "audio/background_music",
+        json!({"default":{"sound":"minecraft:music.nether.crimson_forest","min_delay":12000,"max_delay":24000}})
+    ));
+    assert!(!matches(&mut ctx, "audio/background_music", json!({})));
+    assert!(matches(
+        &mut ctx,
+        "audio/ambient_sounds",
+        json!({"loop":"ambient.crimson_forest.loop",
+          "mood":{"sound":"ambient.crimson_forest.mood","tick_delay":6000,"block_search_extent":8,"offset":2},
+          "additions":{"sound":"ambient.crimson_forest.additions","tick_chance":0.0111}})
+    ));
+    assert!(!matches(&mut ctx, "audio/ambient_sounds", json!({})));
+}
+
 /// A pack's table names built-in tables (`loot_table` entries, by id and
 /// inline), which a pack's own file of that id replaces in turn.
 #[test]
@@ -360,7 +565,7 @@ fn pack_loot_sees_the_tridents_fire_at_impact_after_a_reload() {
 }
 
 /// `FishingHook.retrieve(rod)`: a pack's fishing table tests the rod the
-/// player reels with, not a fresh one.
+/// player reels with and the level holding the hook.
 #[test]
 fn pack_fishing_tables_see_the_players_own_rod() {
     let _held = lock();
@@ -372,24 +577,33 @@ fn pack_fishing_tables_see_the_players_own_rod() {
         "rod",
         &[(
             "data/minecraft/loot_table/gameplay/fishing.json",
-            &table(&[pool(Item::DIAMOND, r#"{"type":"minecraft:survives_explosion"}"#), pool(Item::EMERALD, mended)]),
+            &table(&[
+                pool(Item::DIAMOND, r#"{"type":"minecraft:survives_explosion"}"#),
+                pool(Item::EMERALD, mended),
+                pool(
+                    Item::GOLD_INGOT,
+                    r#"{"type":"environment_attribute_check","attribute":"gameplay/water_evaporates","value":true}"#,
+                ),
+            ]),
         )],
     );
     install(&dir);
     let w = world();
     let mut rod = Stack::new(Item::FISHING_ROD, 1);
     rod.enchants.set(Enchantment::Mending, 1);
-    let reel = |rod: Option<Stack>| {
+    let reel = |level: &World, rod: Option<Stack>| {
         let mut e = Entities::new(5);
         let at = DVec3::new(0.5, 140.0, 0.5);
         e.cast_bobber(PlayerId::HOST, at, DVec3::X, 0, 0);
         e.bobbers[0].biting = true;
-        assert_eq!(e.reel_with(PlayerId::HOST, at, 0, &w, &mut LootRandom::new(1), rod), Some(1));
+        assert_eq!(e.reel_with(PlayerId::HOST, at, 0, level, &mut LootRandom::new(1), rod), Some(1));
         e.items.iter().map(|i| i.stack.item).collect::<Vec<_>>()
     };
-    assert_eq!(reel(None), [Item::DIAMOND]);
-    assert_eq!(reel(Some(Stack::new(Item::FISHING_ROD, 1))), [Item::DIAMOND]);
-    assert_eq!(reel(Some(rod)), [Item::DIAMOND, Item::EMERALD]);
+    assert_eq!(reel(&w, None), [Item::DIAMOND]);
+    assert_eq!(reel(&w, Some(Stack::new(Item::FISHING_ROD, 1))), [Item::DIAMOND]);
+    assert_eq!(reel(&w, Some(rod)), [Item::DIAMOND, Item::EMERALD]);
+    let nether = World::new_headless(Arc::new(w.generator.sibling(Dimension::Nether)), empty_sky(), 1);
+    assert_eq!(reel(&nether, None), [Item::DIAMOND, Item::GOLD_INGOT]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -13,8 +13,9 @@ use crate::atmosphere::{self, Rgb, Rgba, argb, rgb};
 use crate::commands::{display, parse::Particle};
 use crate::datapack::bare;
 use crate::particles::Kind;
+pub(crate) use attribute::expected_color;
 use attribute::{Entry, unit};
-use sound::{AmbientSounds, BackgroundMusic};
+pub(crate) use sound::{AmbientSounds, BackgroundMusic};
 
 /// Decode once. Ambient ticks can sample this list 1,334 times.
 fn provider(v: &Value) -> Result<Particle, String> {
@@ -153,7 +154,7 @@ impl Visuals {
         Ok(out)
     }
 
-    fn set(&mut self, name: &str, value: &Value) -> Result<(), String> {
+    pub(crate) fn set(&mut self, name: &str, value: &Value) -> Result<(), String> {
         let e = Entry::read(value)?;
         match name {
             "visual/fog_color" => self.fog_color = e.rgb(self.fog_color)?,

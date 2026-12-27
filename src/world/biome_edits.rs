@@ -17,6 +17,7 @@
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
+use std::sync::Arc;
 
 /// The most cells a level keeps (about 268 million blocks of biome).
 pub const MAX_CELLS: usize = 1 << 22;
@@ -31,9 +32,11 @@ pub fn quart(p: IVec3) -> IVec3 {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BiomeEdits {
-    cells: FxHashMap<IVec3, &'static str>,
+    // A mob pass can hold a read-only view while the level is mutably
+    // borrowed. Cloning that view must not copy millions of edits.
+    cells: Arc<FxHashMap<IVec3, &'static str>>,
     /// v1.9 Track 7: single blocks, by block position.
-    blocks: FxHashMap<IVec3, &'static str>,
+    blocks: Arc<FxHashMap<IVec3, &'static str>>,
     revision: u32,
 }
 
@@ -57,7 +60,7 @@ impl BiomeEdits {
         if self.len() >= MAX_CELLS && !self.blocks.contains_key(&p) {
             return false;
         }
-        self.blocks.insert(p, biome);
+        Arc::make_mut(&mut self.blocks).insert(p, biome);
         self.revision = self.revision.wrapping_add(1);
         true
     }
@@ -72,7 +75,7 @@ impl BiomeEdits {
         if self.len() >= MAX_CELLS && !self.cells.contains_key(&q) {
             return false;
         }
-        self.cells.insert(q, biome);
+        Arc::make_mut(&mut self.cells).insert(q, biome);
         self.revision = self.revision.wrapping_add(1);
         true
     }
@@ -142,6 +145,19 @@ impl BiomeEdits {
     }
 }
 
+impl super::terrain::Generator {
+    /// The biome name when the level's loaded column cache is unavailable
+    /// (worker threads and the entity pass).
+    pub(crate) fn biome_name_at(&self, p: IVec3) -> &'static str {
+        use super::terrain::Dimension;
+        match self.shape {
+            Dimension::Overworld | Dimension::Custom(_) => self.biome_at(p).name(),
+            Dimension::Nether => self.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
+            Dimension::End => self.end().map_or("the_end", |e| e.biome_at(p).name()),
+        }
+    }
+}
+
 impl super::World {
     /// The biome generation gives block `p`, by Java name, ignoring
     /// `/fillbiome` (what `execute if biome` read before v1.7).
@@ -149,8 +165,7 @@ impl super::World {
         use super::terrain::Dimension;
         match self.generator.shape {
             Dimension::Overworld | Dimension::Custom(_) => self.generated_biome(p).name(),
-            Dimension::Nether => self.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
-            Dimension::End => self.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
+            Dimension::Nether | Dimension::End => self.generator.biome_name_at(p),
         }
     }
 

@@ -70,8 +70,6 @@ pub enum Int {
     Storage(String, String, Box<Int>),
     Uniform(Box<Int>, Box<Int>),
     Weighted(Vec<(Int, u32)>),
-    /// `environment_attribute`: the game has no environment attributes.
-    Environment(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,7 +102,7 @@ pub enum Float {
     Truncate(Box<Float>),
     Uniform(Box<Float>, Box<Float>),
     Weighted(Vec<(Float, u32)>),
-    Environment(String),
+    Environment(super::environment::Number),
 }
 
 /// `ScoreboardNameProvider`: a fixed name or a context entity.
@@ -241,7 +239,10 @@ impl Int {
             ),
             "uniform" => Int::Uniform(boxed(v, "min", p)?, boxed(v, "max", p)?),
             "weighted_list" => Int::Weighted(weighted(v, p)?),
-            "environment_attribute" => Int::Environment(full_id(string(v, "attribute")?)),
+            // None of 26.4.1's registered attributes have an integer codec.
+            "environment_attribute" => {
+                return Err(format!("{} cannot be converted to an integer", string(v, "attribute")?));
+            }
             k => return Err(format!("Unknown int provider type: {k}")),
         })
     }
@@ -277,7 +278,6 @@ impl Int {
                 }
                 _ => 0,
             },
-            Int::Environment(_) => 0,
             Int::Abs(i) => i.unsafe_get(ctx)?.checked_abs().ok_or(Overflow)?,
             Int::Avg(inputs) => {
                 let inputs = inputs.resolve(ctx.registries).ok_or(Overflow)?;
@@ -478,7 +478,7 @@ impl Float {
             "truncate" => Float::Truncate(boxed(v, "input", p)?),
             "uniform" => Float::Uniform(boxed(v, "min", p)?, boxed(v, "max", p)?),
             "weighted_list" => Float::Weighted(weighted(v, p)?),
-            "environment_attribute" => Float::Environment(full_id(string(v, "attribute")?)),
+            "environment_attribute" => Float::Environment(super::environment::Number::parse(string(v, "attribute")?)?),
             k => return Err(format!("Unknown float provider type: {k}")),
         })
     }
@@ -523,7 +523,7 @@ impl Float {
                 }
                 _ => 0.0,
             },
-            Float::Environment(_) => 0.0,
+            Float::Environment(attribute) => attribute.get(ctx),
             Float::Abs(i) => i.unsafe_get(ctx).abs(),
             Float::Avg(inputs) => {
                 let v = all(ctx, inputs);

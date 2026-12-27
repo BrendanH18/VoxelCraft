@@ -1112,6 +1112,11 @@ pub fn clear_line<W: BlockSource + ?Sized>(world: &W, from: DVec3, to: DVec3) ->
 
 /// World queries mobs need beyond plain block access.
 pub trait MobWorld: BlockSource {
+    /// The real level for a pack's fishing conditions, where available.
+    fn loot_world(&self) -> Option<&World> {
+        None
+    }
+
     /// Whether a gateway without a saved link can use a generated return
     /// destination or search for an exit in this level.
     fn unlinked_gateway_leads(&self, _cell: IVec3) -> bool {
@@ -1319,6 +1324,10 @@ pub trait MobWorld: BlockSource {
 }
 
 impl MobWorld for World {
+    fn loot_world(&self) -> Option<&World> {
+        Some(self)
+    }
+
     fn unlinked_gateway_leads(&self, cell: IVec3) -> bool {
         self.generator.dimension == crate::world::terrain::Dimension::End || self.return_gateway_exit(cell).is_some()
     }
@@ -2006,6 +2015,7 @@ pub struct Entities {
     pub(crate) loot_players: Vec<(PlayerId, crate::loot_data::EntityView)>,
     /// Shared with the level only while a pack resolves loot text.
     pub loot_text: Option<std::sync::Arc<crate::loot_data::lore::GameText>>,
+    loot_level: Option<loot_context::LootLevel>,
     /// v1.13 Track 0: what the entities tell the mods and ask them.
     pub mods: crate::mods::Mods,
     /// v1.13 Track 5: the entities the mods were told of.
@@ -2343,6 +2353,7 @@ impl Entities {
             trade_sequences: None,
             loot_players: Vec::new(),
             loot_text: None,
+            loot_level: None,
             mods: Default::default(),
             told: None,
             foreign_claims: Vec::new(),
@@ -4296,9 +4307,15 @@ impl Entities {
         let bobber = self.bobbers.swap_remove(index);
         // R16b: `FishingRodItem.use`'s `FISHING_BOBBER_RETRIEVE` at the player.
         self.play_cue_at(crate::event_cues::Cue::FishingBobberRetrieve, player_pos + DVec3::Y);
-        let biome = world.cave_biome(bobber.pos.floor().as_ivec3()).name();
-        let env =
-            loot_context::EntityEnv { dimension: self.dimension, text: self.loot_text.as_deref(), biome: Some(biome) };
+        let pos = bobber.pos.floor().as_ivec3();
+        let biome = world.loot_world().map_or_else(|| world.cave_biome(pos).name(), |w| w.biome_name_at(pos));
+        let level = world.loot_world().map(loot_context::LootLevel::new);
+        let env = loot_context::EntityEnv {
+            dimension: self.dimension,
+            text: self.loot_text.as_deref(),
+            biome: Some(biome),
+            level: level.as_ref().or(self.loot_level.as_ref()),
+        };
         let got = bobber.retrieve_in_level(&mut self.rng, loot, owner_luck, &env, rod);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the
         // owner a tick, in blocks a second here.

@@ -1179,6 +1179,7 @@ impl Entities {
 
     /// R13b: lends the world's random sequences to the entity pass.
     pub(crate) fn lend_sequences(&mut self, world: &mut crate::world::World) {
+        self.set_loot_level(world);
         self.trade_sequences = Some((std::mem::take(&mut world.loot_sequences), world.generator.seed));
     }
 

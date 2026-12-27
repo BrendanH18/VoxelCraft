@@ -644,8 +644,8 @@ impl Game {
         self.mods.busy = false;
     }
 
-    /// The time in ticks with the whole days before it.
-    fn day_ticks(&self) -> i64 {
+    /// The absolute Overworld clock shared by mods, commands and level loot.
+    pub(super) fn day_ticks(&self) -> i64 {
         self.day_count.saturating_mul(24_000).saturating_add((self.day_time * 24_000.0).round() as i64)
     }
 

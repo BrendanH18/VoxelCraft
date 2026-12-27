@@ -345,7 +345,14 @@ impl Server<'_> {
             return Ok(caught.into_iter().collect());
         }
         if let Some(key) = crate::world::loot::builtin_table_key(id) {
-            return Ok(self.levels[active].world.loot_stacks(&key, roll.origin.floor().as_ivec3()));
+            // The random sequence belongs to the server's main level.
+            // Conditions and maps belong to the command's source level.
+            let level = self.level_of(source.dimension).unwrap_or(active);
+            let seed = self.levels[active].world.generator.seed;
+            let mut rng = *self.levels[active].world.loot_sequences.get(seed, id);
+            let items = self.levels[level].world.roll_level_items(&key, &mut rng, Some(roll.origin.floor().as_ivec3()));
+            *self.levels[active].world.loot_sequences.get(seed, id) = rng;
+            return Ok(items);
         }
         // v1.8 Track 1: Java's other built-in tables (blocks, mobs,
         // gameplay), rolled as data with the command's context.

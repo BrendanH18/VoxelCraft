@@ -162,6 +162,152 @@ fn plain(name: &str) -> bool {
     holds(name, &mut Script::default(), |_| {})
 }
 
+fn attribute(id: &str, value: Value) -> Condition {
+    Condition::parse(&serde_json::json!({"type":"minecraft:environment_attribute_check",
+        "attribute":id,"value":value}))
+    .unwrap()
+}
+
+#[test]
+fn environment_attributes_decode_their_own_value_and_provider_types() {
+    use serde_json::json;
+    use voxelcraft::loot_data::number::{Float, Int};
+    use voxelcraft::loot_data::validate::{ParamSet, Validator};
+    for (id, bad) in [
+        ("gameplay/water_evaporates", json!("false")),
+        ("gameplay/fast_lava", json!({"modifier":"or","argument":true})),
+        ("gameplay/eyeblossom_open", json!("sometimes")),
+        ("gameplay/bed_rule", json!({"can_sleep":"always"})),
+        ("gameplay/villager_activity", json!("missing")),
+        ("gameplay/sky_light_level", json!(15.1)),
+        ("gameplay/creature_world_gen_spawn_probability", json!(1)),
+        ("gameplay/natural_mob_spawns", json!({"spawns_by_category":{"bogus":[]},"spawn_costs":{}})),
+        ("gameplay/natural_mob_spawns", json!({"spawns_by_category":{},"spawn_costs":{"pig":{"charge":1}}})),
+        ("gameplay/surface_slime_spawn_chance", json!(-0.001)),
+        ("visual/sky_color", json!("#ab")),
+        ("visual/moon_phase", json!(0)),
+        ("visual/fog_end_distance", json!(-1)),
+        ("visual/cloud_height", json!(true)),
+        ("audio/music_volume", json!(1.01)),
+        ("demo:gameplay/fast_lava", json!(false)),
+        ("minecraft:gameplay/missing", json!(false)),
+    ] {
+        let v = json!({"type":"environment_attribute_check","attribute":id,"value":bad});
+        assert!(Condition::parse(&v).is_err(), "{v}");
+    }
+    assert!(Condition::parse(&json!({"type":"environment_attribute_check","attribute":"gameplay/fast_lava"})).is_err());
+    let provider = |id| json!({"type":"environment_attribute","attribute":id});
+    for id in ["gameplay/fast_lava", "visual/sky_color", "unknown", "x:visual/sun_angle"] {
+        assert!(Float::parse(&provider(id)).is_err(), "{id}");
+    }
+    for id in ["gameplay/fast_lava", "gameplay/sky_light_level", "visual/sun_angle"] {
+        assert!(Int::parse(&provider(id)).is_err(), "{id}");
+    }
+    for (name, value, positional) in [
+        ("minecraft:gameplay/fast_lava", json!(true), false),
+        ("gameplay/sky_light_level", json!(4.0), false),
+        ("gameplay/water_evaporates", json!(true), true),
+        ("visual/sun_angle", json!(0), true),
+    ] {
+        let table = Table::parse(&json!({"pools":[{"condition":{"type":"environment_attribute_check",
+            "attribute":name,"value":value},"rolls":1,"entries":[{"type":"item","name":"diamond"}]}]}))
+        .unwrap();
+        let mut v = Validator::new(ParamSet::EMPTY, None);
+        v.table("", &table);
+        assert_eq!(!v.problems.is_empty(), positional, "{name}: {:?}", v.problems);
+    }
+}
+
+#[test]
+fn environment_checks_and_floats_share_an_unrounded_sample_without_random_draws() {
+    use serde_json::json;
+    use voxelcraft::loot_data::number::Float;
+    let env = TestEnv { raining: true, time: Some(24_000 * 2 + 6000) };
+    let mut rng = Script::default();
+    let mut ctx = Ctx::new(&env, &mut rng);
+    let sample = |name| Float::parse(&json!({"type":"minecraft:environment_attribute","attribute":name})).unwrap();
+    // The non-positional sky level still receives weather without ORIGIN.
+    let sky = sample("minecraft:gameplay/sky_light_level");
+    assert_eq!(sky.get(&mut ctx), 11.5625);
+    assert!(attribute("gameplay/sky_light_level", json!(11.5625)).test(&mut ctx));
+    assert!(!attribute("gameplay/sky_light_level", json!(12)).test(&mut ctx));
+    let melts = attribute("gameplay/snow_golem_melts", json!(true));
+    let hive = attribute("gameplay/bees_stay_in_hive", json!(true));
+    let phase = attribute("visual/moon_phase", json!("third_quarter"));
+    let flowers = attribute("gameplay/eyeblossom_open", json!("default"));
+    let slimes = sample("gameplay/surface_slime_spawn_chance");
+    assert!(!melts.test(&mut ctx) && !hive.test(&mut ctx) && !phase.test(&mut ctx));
+    assert!(flowers.test(&mut ctx));
+    assert_eq!(slimes.get(&mut ctx), 0.0);
+    assert!(attribute("visual/sky_color", json!([0.0, 0.0, 0.0])).test(&mut ctx));
+    assert!(!attribute("visual/sky_color", json!([0.0, -0.0, 0.0])).test(&mut ctx));
+    assert!(!attribute("visual/sky_color", json!([0.0, 2.0, 0.0])).test(&mut ctx));
+    let bed = |message: Value| {
+        attribute(
+            "gameplay/bed_rule",
+            json!({"can_set_spawn":"always", "can_sleep":"when_dark", "error_message":message}),
+        )
+    };
+    assert!(bed(json!({"translate":"block.minecraft.bed.no_sleep"})).test(&mut ctx));
+    assert!(!bed(json!("You can sleep only at night or during thunderstorms")).test(&mut ctx));
+    assert!(!bed(json!({"translate":"block.minecraft.bed.no_sleep","bold":true})).test(&mut ctx));
+    // Even identical spawn maps decode to distinct MobSpawnSettings objects.
+    assert!(
+        !attribute("gameplay/natural_mob_spawns", json!({"spawns_by_category":{},"spawn_costs":{}})).test(&mut ctx)
+    );
+    ctx.origin = Some(DVec3::ZERO);
+    assert!(melts.test(&mut ctx) && hive.test(&mut ctx) && phase.test(&mut ctx));
+    assert!(!flowers.test(&mut ctx));
+    assert!(attribute("gameplay/eyeblossom_open", json!(false)).test(&mut ctx));
+    assert!(attribute("gameplay/villager_activity", json!("minecraft:work")).test(&mut ctx));
+    assert!(attribute("gameplay/monsters_burn", json!(true)).test(&mut ctx));
+    assert!(!attribute("gameplay/can_pillager_patrol_spawn", json!(true)).test(&mut ctx));
+    assert_eq!(slimes.get(&mut ctx), 0.25);
+    assert_eq!(sample("visual/sun_angle").get(&mut ctx), 0.0);
+    assert!(attribute("visual/moon_angle", json!(180)).test(&mut ctx));
+    let night = TestEnv { raining: false, time: Some(24_000 * 5 + 21_062) };
+    ctx.env = &night;
+    assert!(attribute("gameplay/creaking_active", json!(true)).test(&mut ctx));
+    assert!(attribute("gameplay/eyeblossom_open", json!(true)).test(&mut ctx));
+    assert!(attribute("gameplay/can_pillager_patrol_spawn", json!(true)).test(&mut ctx));
+    assert!(!attribute("gameplay/monsters_burn", json!(true)).test(&mut ctx));
+    assert_eq!(sky.get(&mut ctx), 4.);
+    assert_eq!(sample("gameplay/turtle_egg_hatch_chance").get(&mut ctx), 1.);
+    assert!(rng.used_up());
+}
+
+#[test]
+fn loot_enchantment_options_preserve_holder_order_and_compatibility() {
+    use Enchantment::*;
+    use serde_json::json;
+    let apply = |v: Value, name: &str, draws: &[u32]| {
+        let mut rng = Script::ints(draws);
+        let mut ctx = Ctx::new(&NoEnv, &mut rng);
+        let result = Function::parse(&v).unwrap().apply(Some(Stack::new(item(name), 1)), &mut ctx).unwrap();
+        assert!(rng.used_up(), "{v}");
+        result
+    };
+    let pick = |options| json!({"type":"enchant_randomly","options":options});
+    // Omission walks all 43 registry entries in resource path order.
+    assert_eq!(apply(json!({"type":"enchant_randomly"}), "book", &[42, 2]), enchanted("enchanted_book", WindBurst, 3));
+    assert_eq!(apply(pick(json!("#missing")), "book", &[]), Stack::new(Item::BOOK, 1));
+    assert_eq!(apply(pick(json!("#curse")), "book", &[0]), enchanted("enchanted_book", BindingCurse, 1));
+    assert_eq!(apply(pick(json!("#minecraft:curse")), "book", &[1]), enchanted("enchanted_book", VanishingCurse, 1));
+    assert_eq!(apply(pick(json!(["mending", "silk_touch"])), "book", &[1]), enchanted("enchanted_book", SilkTouch, 1));
+    assert_eq!(apply(pick(json!("minecraft:mending")), "book", &[0]), enchanted("enchanted_book", Mending, 1));
+    for options in [json!([]), json!("#smelts_loot"), json!("#missing")] {
+        assert_eq!(apply(pick(options), "stick", &[]), Stack::new(Item::STICK, 1));
+    }
+    assert_eq!(
+        apply(json!({"type":"enchant_randomly","only_compatible":false,"options":"#smelts_loot"}), "stick", &[0, 1]),
+        enchanted("stick", FireAspect, 2)
+    );
+    assert!(Function::parse(&pick(json!(["#curse"]))).is_err());
+    for bad in [json!(false), json!(null), json!([1])] {
+        assert!(Function::parse(&pick(bad)).is_err());
+    }
+}
+
 #[test]
 fn composite_conditions() {
     assert!(plain("inverted"), "no player killed it");

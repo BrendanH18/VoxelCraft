@@ -282,32 +282,37 @@ impl Default for Context {
 }
 
 impl Context {
-    /// Biome attributes replace the entire background music object, so
-    /// an absent creative/underwater choice falls back to *its* default.
-    fn dimension_track(self) -> Option<Track> {
-        let preset = |s: Situation| Track { event: self.builtin_event(s), rules: s.rules() };
+    /// The unselected attribute, also used for loot comparisons. A biome
+    /// replaces the whole object, including any absent choices.
+    pub(crate) fn background_music(self) -> crate::world::custom_dimension::BackgroundMusic {
+        use crate::world::custom_dimension::BackgroundMusic;
+        let track = |event| Some(Track { event, rules: Situation::Game.rules() });
         if self.biome == Biome::PaleGarden {
-            return None;
+            return BackgroundMusic::default();
         }
         if let Some(biome) = self.biome.nether() {
-            return Some(preset(Situation::nether(biome)));
+            return BackgroundMusic {
+                default: track(self.builtin_event(Situation::nether(biome))),
+                ..Default::default()
+            };
         }
         if let Some(event) = biome_music(self.biome) {
-            return Some(Track { event, rules: Situation::Game.rules() });
+            return BackgroundMusic { default: track(event), ..Default::default() };
         }
         if self.biome.is_river()
             || (self.biome.is_ocean() && !matches!(self.biome, Biome::FrozenOcean | Biome::DeepFrozenOcean))
         {
-            let situation = if self.underwater {
-                Situation::Underwater
-            } else if self.creative {
-                Situation::Creative
-            } else {
-                Situation::Game
+            return BackgroundMusic {
+                default: track("music.game"),
+                creative: track("music.creative"),
+                underwater: track("music.under_water"),
             };
-            return Some(preset(situation));
         }
-        self.dimension.visuals().background_music.select(self.creative, self.underwater)
+        self.dimension.visuals().background_music
+    }
+
+    fn dimension_track(self) -> Option<Track> {
+        self.background_music().select(self.creative, self.underwater)
     }
 
     fn selection(self) -> Option<Selection> {

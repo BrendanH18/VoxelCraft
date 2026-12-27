@@ -254,13 +254,40 @@ impl World {
         Some(self.archaeology.get(&p)?.table?.key().trim_start_matches("minecraft:"))
     }
 
+    /// BrushableBlockEntity keeps the first stack. An explicit seed takes
+    /// precedence over a pack table's random_sequence, just as for chests.
+    fn brush_loot(&mut self, p: IVec3, table: Table, seed: u64) -> Option<Stack> {
+        use crate::datapack::game_loot::{self, WorldEnv};
+        let Some(over) = game_loot::lookup(table.key()) else {
+            return if seed != 0 {
+                table.roll(&mut loot::LootRandom::new(seed))
+            } else {
+                table.roll(self.loot_sequences.get(self.generator.seed, table.key()))
+            };
+        };
+        let mut sequences = std::mem::take(&mut self.loot_sequences);
+        let mut fallback = game_loot::SplitMix(self.rng_state());
+        let mut seeded = loot::LootRandom::new(seed);
+        let rng: &mut dyn Random = if seed == 0 { &mut fallback } else { &mut seeded };
+        let items = game_loot::roll_in(
+            &over,
+            &WorldEnv(self),
+            (seed == 0).then_some((&mut sequences, self.generator.seed)),
+            rng,
+            |ctx| ctx.origin = Some(p.as_dvec3() + 0.5),
+        );
+        self.loot_sequences = sequences;
+        self.set_rng_state(fallback.0);
+        items.into_iter().next()
+    }
+
     /// An accepted stroke; true only on completion (one point of brush wear).
     pub fn brush_block(&mut self, p: IVec3, face: IVec3) -> bool {
         let Some((gravel, _)) = self.get_block(p).and_then(decode) else {
             return false;
         };
         let now = self.maps.game_ticks;
-        let b = self.archaeology.entry(p).or_default();
+        let mut b = self.archaeology.entry(p).or_default();
         b.face.get_or_insert(face.to_array());
         b.reset_at = now + 40;
         if now < b.cooldown {
@@ -268,11 +295,9 @@ impl World {
         }
         b.cooldown = now + 10;
         if let Some(table) = b.table.take() {
-            let item = if b.seed != 0 {
-                table.roll(&mut loot::LootRandom::new(b.seed))
-            } else {
-                table.roll(self.loot_sequences.get(self.generator.seed, table.key()))
-            };
+            let seed = b.seed;
+            let item = self.brush_loot(p, table, seed);
+            b = self.archaeology.get_mut(&p).expect("brushable");
             b.item = stack_to_string(item);
         }
         b.count += 1;

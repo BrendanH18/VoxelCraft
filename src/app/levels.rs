@@ -540,13 +540,11 @@ impl Game {
         }
         // `hasActiveTickets`, then `emptyTime`.
         let running = self.empty_time.tick(self.tickets.keep_active() || attended);
+        self.update_level_environment();
         if attended {
             self.tick_level_players(dt);
         }
         self.sync_owned_pearls();
-        self.world.raining = self.weather.is_raining() && self.dimension.can_have_weather();
-        // R18: the faded level, for `BEES_STAY_IN_HIVE`.
-        self.world.rain_level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
         let ticks = self.environment_day_tick();
         let darken = crate::simulation::lighting::SpawnLight::for_dimension(
             self.dimension,

@@ -189,10 +189,7 @@ impl Game {
         // v1.14 Track 4: after the weather, and in a frozen game too, as in
         // `ServerLevel.tick`.
         self.update_sleep();
-        // Java's isRaining compares the faded rain level, not the target state.
-        self.world.raining = self.weather.is_raining() && self.dimension.can_have_weather();
-        // R18: the faded level, for `BEES_STAY_IN_HIVE`.
-        self.world.rain_level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
+        self.update_level_environment();
         self.update_weathering(runs);
         if host {
             self.tick_host_vitals(dt, arriving, moved);

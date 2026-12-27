@@ -148,7 +148,11 @@ pub fn registries() -> Option<Arc<Registries>> {
 /// Whether any pack replaces a table under `minecraft:<folder>/`, so a
 /// caller can skip building its context otherwise.
 pub fn any_under(folder: &str) -> bool {
-    active::read(active::LOOT, |a| Some(a.game_loot.folders.contains(folder))).unwrap_or(false)
+    overrides_any(&[folder])
+}
+
+pub(crate) fn overrides_any(folders: &[&str]) -> bool {
+    active::read(active::LOOT, |a| Some(folders.iter().any(|f| a.game_loot.folders.contains(*f)))).unwrap_or(false)
 }
 
 /// Whether a pack may have a table for `block`: any of the game's blocks'
@@ -304,6 +308,23 @@ impl Env for WorldEnv<'_> {
 
     fn dimension(&self) -> String {
         crate::commands::parse::dimension_id(self.0.generator.dimension).to_string()
+    }
+
+    fn level(&self) -> Option<crate::world::terrain::Dimension> {
+        Some(self.0.generator.dimension)
+    }
+
+    fn clock(&self, clock: &str) -> Option<i64> {
+        (clock == "minecraft:overworld")
+            .then(|| self.0.loot_day_time.unwrap_or_else(|| self.0.gameplay_day_tick().into()))
+    }
+
+    fn weather(&self) -> crate::atmosphere::Weather {
+        crate::atmosphere::Weather { rain: self.0.rain_level, thunder: self.0.thunder_level }
+    }
+
+    fn thundering(&self) -> bool {
+        f64::from(self.0.thunder_level) > crate::simulation::weather::THUNDERING_ABOVE
     }
 
     fn light(&self, p: IVec3) -> i32 {

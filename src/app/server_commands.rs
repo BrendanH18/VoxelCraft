@@ -139,6 +139,7 @@ impl Game {
         // v1.11 Track 0: a dedicated server has no host among its players,
         // so no selector finds one.
         let no_host = !self.has_host();
+        let day_time = self.day_ticks();
         // v1.13 Track 7: what a mod sees when a command calls it.
         let view = voxelcraft::commands::modded::any().then(|| self.mod_view());
         // Each new level occupies one stable slot until all borrowed
@@ -267,7 +268,11 @@ impl Game {
         server.loot.registries = Some(&self.loot_registries);
         // v1.8 Track 7: what `/dialog show` finds by id.
         server.dialogs = Some(&self.dialogs.registry);
-        server.loot.day_time = Some(self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64);
+        server.loot.day_time = Some(day_time);
+        server.loot.weather = Some(voxelcraft::atmosphere::Weather {
+            rain: self.weather.rain_level(),
+            thunder: self.weather.thunder_level(),
+        });
         server.loot.thundering = self.weather.thundering;
         // v1.13 Track 7.
         server.mods = self.mods.server.clone();
@@ -859,6 +864,72 @@ mod sound_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_and_block_loot_share_the_clock_and_reloaded_enchantments() {
+        use crate::app::server::tests::{open_test_server, start_test_server};
+        use std::fs;
+        use voxelcraft::datapack::repository::new_pack_mcmeta;
+        use voxelcraft::enchant::Enchantment::{Mending, SilkTouch};
+        use voxelcraft::world::block::Block;
+
+        if !crate::app::isolated_pack_test() {
+            return;
+        }
+        let (mut game, dir) = open_test_server("loot-environment");
+        let pack = game.data_packs.dir().unwrap().join("test");
+        let write = |name: &str, data: &str| {
+            let file = pack.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, data).unwrap();
+        };
+        write("pack.mcmeta", &new_pack_mcmeta("loot environment"));
+        write(
+            "data/demo/predicate/moon.json",
+            r#"{"type":"environment_attribute_check","attribute":"visual/moon_phase","value":"third_quarter"}"#,
+        );
+        write(
+            "data/minecraft/loot_table/blocks/dirt.json",
+            r##"{"type":"block","pools":[{"rolls":1,"condition":"demo:moon","entries":[
+              {"type":"item","name":"book","modifier":{"type":"enchant_randomly","options":"#demo:gift"}}
+            ]}]}"##,
+        );
+        let gift = "data/demo/tags/enchantment/gift.json";
+        write(gift, r#"{"values":["mending"]}"#);
+        assert_eq!(game.run_console_command("reload"), ["Reloading!"]);
+        let check = |game: &mut Game, expected| {
+            game.update_level_environment();
+            let reply = game.run_console_command("execute if predicate demo:moon");
+            let items = game.world.pack_block_drops(game.world_spawn, Block::DIRT, Default::default()).unwrap();
+            if let Some(enchantment) = expected {
+                assert_eq!(reply, ["Test passed"]);
+                assert_eq!(items.len(), 1);
+                assert_eq!(items[0].enchants.level(enchantment), 1);
+            } else {
+                assert_eq!(reply, ["Test failed"]);
+                assert!(items.is_empty());
+            }
+        };
+        game.day_count = 1;
+        game.day_time = 0.25;
+        check(&mut game, None);
+        game.day_count = 2;
+        check(&mut game, Some(Mending));
+        write(gift, r#"{"values":["silk_touch"]}"#);
+        assert_eq!(game.run_console_command("reload"), ["Reloading!"]);
+        check(&mut game, Some(SilkTouch));
+        assert!(game.stop_server());
+        drop(game);
+        let mut game = start_test_server(&dir);
+        check(&mut game, Some(SilkTouch));
+        // An extreme saved day count must saturate identically in both views.
+        game.day_count = i64::MAX;
+        game.update_level_environment();
+        assert_eq!(game.world.loot_day_time, Some(i64::MAX));
+        assert_eq!(game.with_command_server(None, |s, _| s.loot.day_time), Some(Some(i64::MAX)));
+        drop(game);
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn desktop_chat_hears_only_the_lines_enabled_when_they_were_sent() {

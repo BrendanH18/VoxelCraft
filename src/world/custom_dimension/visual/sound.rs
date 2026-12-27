@@ -102,7 +102,7 @@ impl AmbientSounds {
     }
 }
 
-#[derive(Default, Debug, PartialEq)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct BackgroundMusic {
     pub default: Option<Track>,
     pub creative: Option<Track>,

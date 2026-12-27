@@ -1,5 +1,6 @@
 //! LootTable.fill ordering and Java's persistent named random sequences.
 use super::chest::Chest;
+use crate::loot_data::enchantments;
 use crate::{enchant::JavaRandom, inventory::Stack};
 use std::collections::BTreeMap;
 
@@ -290,20 +291,44 @@ pub struct RolledChest {
 impl RolledChest {
     pub fn roll(g: &super::terrain::Generator, name: &str, seed: u64, origin: glam::IVec3) -> Self {
         let mut maps = Vec::new();
-        let biome = g.biome_at(origin);
-        let chest = table_with_random_at(name, &mut LootRandom::new(seed), Some(biome.name()), |s| {
+        let mut rng = LootRandom::new(seed);
+        let items = roll_items_dyn(name, &mut rng, &BiomeEnv::Generated(g), Some(origin), &mut |s| {
             let data = super::maps::explorer_map_stack(g, origin, s, 50)?;
             let id = UNNUMBERED_MAP + maps.len() as u32;
             maps.push((s.item, data));
             Some(Stack { map_id: Some(id), ..Stack::new(s.item, 1) })
         });
-        Self { chest, maps, origin }
+        Self { chest: filled(name, items, &mut rng), maps, origin }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn worker_conditions_use_the_seeded_chests_level_and_block() {
+        use crate::loot_data::{Ctx, Env};
+        use crate::world::terrain::{Dimension, Generator};
+
+        let root = Generator::new(42);
+        let nether = root.sibling(Dimension::Nether);
+        let p = glam::IVec3::new(-23, 64, -87);
+        let env = BiomeEnv::Generated(&nether);
+        let mut rng = LootRandom::new(5);
+        let mut ctx = Ctx::new(&env, &mut rng);
+        assert_eq!(env.biome(p), Some(format!("minecraft:{}", nether.nether_biome_at(p).unwrap().name())));
+        let hot =
+            serde_json::json!({"type":"environment_attribute_check","attribute":"gameplay/fast_lava","value":true});
+        let dry = serde_json::json!({"type":"environment_attribute_check","attribute":"gameplay/water_evaporates","value":true});
+        assert!(condition_holds(&hot, &mut ctx));
+        assert!(!condition_holds(&dry, &mut ctx));
+        ctx.origin = Some(p.as_dvec3() + 0.5);
+        assert!(condition_holds(&dry, &mut ctx));
+        let home = BiomeEnv::Generated(&root);
+        ctx.env = &home;
+        assert!(!condition_holds(&hot, &mut ctx) && !condition_holds(&dry, &mut ctx));
+    }
+
     #[test]
     fn structure_loot_skips_unrepresentable_weights_without_consuming_randomness() {
         let table = serde_json::json!({"pools": [
@@ -314,7 +339,7 @@ mod tests {
             {"rolls": 1, "entries": [{"name": "minecraft:stick"}]}
         ]});
         let mut rng = LootRandom::new(7);
-        let mut ctx = crate::loot_data::Ctx::new(&BiomeEnv(""), &mut rng);
+        let mut ctx = crate::loot_data::Ctx::new(&crate::loot_data::NoEnv, &mut rng);
         let mut out = Vec::new();
         roll_table(&table, &mut ctx, &mut Some, &mut out, 0, None);
         assert_eq!(out, [Stack::new(crate::item::Item::STICK, 1)]);
@@ -327,13 +352,13 @@ mod tests {
             {"rolls": 2147483647, "entries": [{"name": "minecraft:stick"}]}
         ]});
         let mut rng = LootRandom::new(7);
-        let mut ctx = crate::loot_data::Ctx::new(&BiomeEnv(""), &mut rng);
+        let mut ctx = crate::loot_data::Ctx::new(&crate::loot_data::NoEnv, &mut rng);
         let mut out = Vec::new();
         roll_table(&table, &mut ctx, &mut Some, &mut out, 0, None);
         assert!(ctx.exhausted());
         assert!(out.is_empty());
-        assert_eq!(uniform(&serde_json::json!({"min":0, "max": 4294967295u32}), &mut rng), 0);
-        assert_eq!(uniform(&serde_json::json!(4294967297u64), &mut rng), 0);
+        assert_eq!(amount(&serde_json::json!({"min":0, "max": 4294967295u32}), &mut ctx), 0);
+        assert_eq!(amount(&serde_json::json!(4294967297u64), &mut ctx), 0);
     }
 
     #[test]
@@ -482,7 +507,12 @@ fn facts() -> &'static serde_json::Value {
     static DATA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
     DATA.get_or_init(|| serde_json::from_str(include_str!("loot_tables.json")).expect("structure loot facts"))
 }
-fn uniform(v: &serde_json::Value, rng: &mut dyn Random) -> u32 {
+/// A pack may use a conditional or convert an environment float to an
+/// integer here. Keep the checked literal and legacy min/max forms.
+fn amount(v: &serde_json::Value, ctx: &mut crate::loot_data::Ctx) -> u32 {
+    if v.is_string() || v.get("type").is_some() {
+        return crate::loot_data::number::Int::parse(v).map_or(0, |n| n.get(ctx).max(0) as u32);
+    }
     if let Some(n) = v.as_u64() {
         u32::try_from(n).unwrap_or(0)
     } else {
@@ -493,23 +523,8 @@ fn uniform(v: &serde_json::Value, rng: &mut dyn Random) -> u32 {
         } else if hi - lo >= i32::MAX as u32 {
             0
         } else {
-            lo + rng.bounded(hi - lo + 1)
+            lo + ctx.rng.bounded(hi - lo + 1)
         }
-    }
-}
-/// The enchantments `options` names. A pack may name one the game doesn't
-/// have, which can't be rolled.
-fn enchant_options(v: &serde_json::Value) -> Vec<&str> {
-    fn known(e: &serde_json::Value) -> Option<&str> {
-        let name = e.as_str()?.trim_start_matches("minecraft:");
-        facts()["enchantments"].get(name).map(|_| name)
-    }
-    if let Some(options) = v.as_array() {
-        options.iter().filter_map(known).collect()
-    } else if v.as_str().is_some_and(|s| !s.starts_with('#')) {
-        known(v).into_iter().collect()
-    } else {
-        facts()["enchantment_order"].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect()
     }
 }
 fn contains(v: &serde_json::Value, name: &str) -> bool {
@@ -527,26 +542,24 @@ fn apply_enchantment(stack: &mut Stack, name: &str, level: u8) {
     }
 }
 /// `enchant_randomly` (shared with `loot_data`'s item modifiers).
-pub(crate) fn enchant_random(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut dyn Random) {
-    let options: Vec<_> = enchant_options(&modifier["options"])
-        .into_iter()
-        .filter(|e| {
-            name == "book"
-                || modifier["only_compatible"].as_bool() == Some(false)
-                || contains(&facts()["enchantments"][e]["supported"], name)
-        })
-        .collect();
+pub(crate) fn enchant_random(
+    stack: &mut Stack,
+    name: &str,
+    only_compatible: bool,
+    ids: Option<&crate::loot_data::Ids>,
+    ctx: &mut crate::loot_data::Ctx,
+) {
+    let mut options = enchantments::options(ids, ctx.registries);
+    if only_compatible && name != "book" {
+        options.retain(|e| contains(&facts()["enchantments"][e]["supported"], name));
+    }
     if options.is_empty() {
         return;
     }
-    let e = options[rng.bounded(options.len() as u32) as usize];
+    let e = options[ctx.rng.bounded(options.len() as u32) as usize];
     let max = facts()["enchantments"][e]["max_level"].as_u64().unwrap() as u32;
-    let level = if max <= 1 { 1 } else { 1 + rng.bounded(max) };
+    let level = if max <= 1 { 1 } else { 1 + ctx.rng.bounded(max) };
     apply_enchantment(stack, e, level as u8);
-}
-fn enchant_levels(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut dyn Random) {
-    let cost = uniform(&modifier["levels"], rng);
-    enchant_with_cost(stack, name, cost, &modifier["options"], rng);
 }
 
 /// `EnchantmentHelper.enchantItem` at a drawn `cost` (`enchant_with_levels`,
@@ -554,10 +567,11 @@ fn enchant_levels(stack: &mut Stack, name: &str, modifier: &serde_json::Value, r
 pub(crate) fn enchant_with_cost(
     stack: &mut Stack,
     name: &str,
-    mut cost: u32,
-    options: &serde_json::Value,
-    rng: &mut dyn Random,
+    cost: i32,
+    ids: Option<&crate::loot_data::Ids>,
+    ctx: &mut crate::loot_data::Ctx,
 ) {
+    let rng = &mut *ctx.rng;
     let mut enchantability = stack.enchantability();
     if enchantability == 0 && (name.ends_with("_spear") || name.ends_with("_sword")) {
         enchantability = match name.split('_').next().unwrap_or("") {
@@ -574,11 +588,12 @@ pub(crate) fn enchant_with_cost(
     if enchantability == 0 {
         return;
     }
-    cost += 1 + rng.bounded(enchantability / 4 + 1) + rng.bounded(enchantability / 4 + 1);
+    let extra = 1 + rng.bounded(enchantability / 4 + 1) + rng.bounded(enchantability / 4 + 1);
+    let cost = cost.wrapping_add(extra as i32);
     let span = (rng.float() + rng.float() - 1.0) * 0.15;
-    cost = ((cost as f32 + cost as f32 * span + 0.5).floor() as u32).max(1);
+    let mut cost = ((cost as f32 + cost as f32 * span).round() as i32).max(1) as u32;
     let mut available = Vec::new();
-    for e in enchant_options(options) {
+    for e in enchantments::options(ids, ctx.registries) {
         let data = &facts()["enchantments"][e];
         if name != "book" && !contains(&data["primary"], name) {
             continue;
@@ -589,7 +604,9 @@ pub(crate) fn enchant_with_cost(
                     + (level as u32 - 1) * data[key]["per_level_above_first"].as_u64().unwrap() as u32
             };
             if (at("min_cost")..=at("max_cost")).contains(&cost) {
-                available.push((e, level, data["weight"].as_u64().unwrap() as u32));
+                if let Some(enchantment) = enchantments::by_id(e) {
+                    available.push((enchantment, level, data["weight"].as_u64().unwrap() as u32));
+                }
                 break;
             }
         }
@@ -600,7 +617,7 @@ pub(crate) fn enchant_with_cost(
         let mut roll = rng.bounded(total);
         for &(e, l, w) in &available {
             if roll < w {
-                apply_enchantment(stack, e, l);
+                stack.enchants.set(e, l);
                 last = Some(e);
                 break;
             }
@@ -610,11 +627,7 @@ pub(crate) fn enchant_with_cost(
             break;
         }
         if let Some(last) = last {
-            available.retain(|(e, _, _)| {
-                *e != last
-                    && !contains(&facts()["enchantments"][last]["exclusive"], e)
-                    && !contains(&facts()["enchantments"][e]["exclusive"], last)
-            });
+            available.retain(|(e, _, _)| enchantments::compatible(ctx.registries, last, *e));
         }
         cost /= 2;
     }
@@ -635,9 +648,13 @@ pub fn table_with_random_at(
     name: &str,
     rng: &mut impl Random,
     biome: Option<&str>,
-    mut resolve: impl FnMut(Stack) -> Option<Stack>,
+    resolve: impl FnMut(Stack) -> Option<Stack>,
 ) -> Chest {
-    let items = roll_items_dyn(name, rng, biome, &mut resolve);
+    let items = roll_items_at(name, rng, biome, resolve);
+    filled(name, items, rng)
+}
+
+fn filled(name: &str, items: Vec<Stack>, rng: &mut dyn Random) -> Chest {
     let mut chest = Chest::default();
     let size = if name == "jungle_temple_dispenser" || name.starts_with("dispensers/") { 9 } else { 27 };
     fill_dyn(&mut chest, items, rng, size);
@@ -658,18 +675,18 @@ pub fn roll_items_at(
     biome: Option<&str>,
     mut resolve: impl FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
-    roll_items_dyn(name, rng, biome, &mut resolve)
+    roll_items_dyn(name, rng, &BiomeEnv::Known(biome), biome.map(|_| glam::IVec3::ZERO), &mut resolve)
 }
 
 fn roll_items_dyn(
     name: &str,
     rng: &mut dyn Random,
-    biome: Option<&str>,
+    env: &dyn crate::loot_data::Env,
+    origin: Option<glam::IVec3>,
     resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
-    let env = BiomeEnv(biome.unwrap_or(""));
-    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
-    ctx.origin = biome.map(|_| glam::DVec3::ZERO);
+    let mut ctx = crate::loot_data::Ctx::new(env, rng);
+    ctx.origin = origin.map(|p| p.as_dvec3() + glam::DVec3::splat(0.5));
     let active = crate::datapack::active::active();
     ctx.registries = active.as_ref().map(|a| &*a.game_loot.registries);
     roll_items_in(name, &mut ctx, active.as_deref(), resolve)
@@ -716,12 +733,29 @@ pub(crate) fn builtin_ids() -> impl Iterator<Item = String> {
     facts()["tables"].as_object().expect("built-in loot tables").keys().map(|key| sequence_key(key))
 }
 
-/// The world a structure table's conditions see: the container's biome at
-/// its origin (v1.6 Track 3: conditions run through `loot_data`).
-struct BiomeEnv<'a>(&'a str);
+/// Standalone rolls and generation workers. Once a world is available
+/// rolls use WorldEnv for the clock, weather and block-level biome edits.
+enum BiomeEnv<'a> {
+    Known(Option<&'a str>),
+    Generated(&'a super::terrain::Generator),
+}
 impl crate::loot_data::Env for BiomeEnv<'_> {
-    fn biome(&self, _p: glam::IVec3) -> Option<String> {
-        Some(format!("minecraft:{}", self.0))
+    fn dimension(&self) -> String {
+        self.level().unwrap_or_default().id().into()
+    }
+
+    fn level(&self) -> Option<super::terrain::Dimension> {
+        Some(match self {
+            Self::Known(_) => super::terrain::Dimension::Overworld,
+            Self::Generated(g) => g.dimension,
+        })
+    }
+
+    fn biome(&self, p: glam::IVec3) -> Option<String> {
+        match self {
+            Self::Known(b) => b.map(crate::loot_data::full_id),
+            Self::Generated(g) => Some(crate::loot_data::full_id(g.biome_name_at(p))),
+        }
     }
 }
 
@@ -753,9 +787,6 @@ fn roll_table(
         {
             continue;
         }
-        // The only conditional entry in this corpus requires sulfur_caves,
-        // a biome this generator cannot produce. Java excludes it before
-        // summing weights, rather than rolling it as an empty item.
         // Java drops entries whose conditions fail before summing weights.
         let Some(entries) = pool["entries"].as_array() else { continue };
         if !ctx.spend(entries.len() + 1) {
@@ -763,7 +794,7 @@ fn roll_table(
         }
         let entries: Vec<_> = entries
             .iter()
-            .filter(|e| e.get("condition").is_none_or(|c| ctx.origin.is_some() && condition_holds(c, ctx)))
+            .filter(|e| e.get("condition").is_none_or(|c| condition_holds(c, ctx)))
             // These built-in entries have no quality adjustment.
             // Only positive weights participate, including in the test
             // for a single possible entry that needs no random draw.
@@ -782,7 +813,7 @@ fn roll_table(
             log::warn!("Loot pool weight exceeds the random source's range");
             continue;
         };
-        let rolls = uniform(&pool["rolls"], ctx.rng) as usize;
+        let rolls = amount(&pool["rolls"], ctx) as usize;
         if !ctx.spend(rolls.saturating_mul(entries.len())) {
             return;
         }
@@ -801,17 +832,18 @@ fn roll_table(
             }) else {
                 continue;
             };
-            if entry["type"].as_str() == Some("minecraft:loot_table") {
+            if entry["type"].as_str().map(crate::loot_data::short_id) == Some("loot_table") {
                 if depth < 4 {
                     match &entry["value"] {
                         serde_json::Value::String(n) => {
                             // A pack can replace a child of a built-in
                             // chest table. It inherits this same opener,
                             // luck and random, including for bonus rolls.
-                            if ctx.registries.is_some_and(|r| r.removed_tables.contains(n)) {
+                            let id = crate::loot_data::full_id(n);
+                            if ctx.registries.is_some_and(|r| r.removed_tables.contains(&id)) {
                                 continue;
                             }
-                            if let Some(t) = ctx.registries.and_then(|r| r.loot_tables.get(n)) {
+                            if let Some(t) = ctx.registries.and_then(|r| r.loot_tables.get(&id)) {
                                 t.roll_raw(ctx, &[], depth + 1, items);
                             } else if let Some(nested) = loot_table(&crate::datapack::active::loot_key(n), active) {
                                 roll_table(nested, ctx, resolve, items, depth + 1, active);
@@ -835,7 +867,7 @@ fn roll_table(
             for list in [&entry["modifier"], &pool["modifier"], &table["modifier"]] {
                 match list {
                     serde_json::Value::Array(a) => mods.extend(a.iter()),
-                    serde_json::Value::Object(_) => mods.push(list),
+                    serde_json::Value::Object(_) | serde_json::Value::String(_) => mods.push(list),
                     _ => {}
                 }
             }
@@ -852,8 +884,17 @@ fn roll_table(
                         Some(changed) => stack = changed,
                         None => discard = true,
                     },
-                    "enchant_randomly" => enchant_random(&mut stack, name, m, ctx.rng),
-                    "enchant_with_levels" => enchant_levels(&mut stack, name, m, ctx.rng),
+                    kind @ ("enchant_randomly" | "enchant_with_levels") => {
+                        let Ok(ids) = enchantments::parse(m) else { continue };
+                        if kind == "enchant_randomly" {
+                            let compatible = crate::loot_data::json_bool(&m["only_compatible"]).unwrap_or(true);
+                            enchant_random(&mut stack, name, compatible, ids.as_ref(), ctx);
+                        } else {
+                            let Ok(provider) = crate::loot_data::number::Int::parse(&m["levels"]) else { continue };
+                            let cost = provider.get(ctx);
+                            enchant_with_cost(&mut stack, name, cost, ids.as_ref(), ctx);
+                        }
+                    }
                     // Fixed levels; an enchantment another track has not
                     // added yet leaves this entry blank (integration hook).
                     "set_enchantments" => {
@@ -879,7 +920,7 @@ fn roll_table(
                         }
                     }
                     "set_ominous_bottle_amplifier" => {
-                        let amplifier = uniform(&m["amplifier"], ctx.rng).min(4) as u8;
+                        let amplifier = amount(&m["amplifier"], ctx).min(4) as u8;
                         stack.item = super::trial::ominous_bottle(amplifier);
                     }
                     "set_instrument" => {
@@ -926,7 +967,7 @@ fn roll_table(
                     "set_stew_effect" => {
                         if let Some(effects) = m["effects"].as_array().filter(|e| !e.is_empty()) {
                             let e = &effects[ctx.rng.bounded(effects.len() as u32) as usize];
-                            let duration = uniform(&e["duration"], ctx.rng);
+                            let duration = amount(&e["duration"], ctx);
                             // v1.4 Track 4: the stew keeps the effect drawn.
                             if stack.item == crate::item::Item::SUSPICIOUS_STEW
                                 && let Some(code) = e["type"]
@@ -958,27 +999,50 @@ pub fn table(seed: u64, name: &str) -> Chest {
 pub fn single_slot(seed: u64, name: &str) -> Option<Stack> {
     let mut rng = LootRandom::new(seed);
     let items = roll_items(name, &mut rng, |_| None);
+    fill_slot(items, &mut rng)
+}
+
+fn fill_slot(items: Vec<Stack>, rng: &mut LootRandom) -> Option<Stack> {
     let mut chest = Chest::default();
-    fill(&mut chest, items, &mut rng, 1);
+    fill(&mut chest, items, rng, 1);
     chest.slots[0]
 }
 
 impl super::World {
+    pub(super) fn pot_loot(&mut self, seed: u64, name: &str, p: glam::IVec3) -> Option<Stack> {
+        let mut rng = LootRandom::new(seed);
+        let items = self.roll_level_items(name, &mut rng, Some(p));
+        fill_slot(items, &mut rng)
+    }
+
+    /// The level owns the maps to number, but all other context state is
+    /// read-only during the roll, as in fill_container_loot.
+    pub(crate) fn roll_level_items(
+        &mut self,
+        name: &str,
+        rng: &mut dyn Random,
+        origin: Option<glam::IVec3>,
+    ) -> Vec<Stack> {
+        let mut maps = std::mem::take(&mut self.maps);
+        let env = crate::datapack::game_loot::WorldEnv(self);
+        let items =
+            roll_items_dyn(name, rng, &env, origin, &mut |s| maps.explorer_stack(&self.generator, origin?, s, 50));
+        self.maps = maps;
+        items
+    }
+
     /// A zero/absent loot seed follows the table's persistent world sequence,
     /// as LootParams.Builder.withOptionalRandomSeed does in Java.
     pub fn structure_loot(&mut self, name: &str, seed: Option<u64>, origin: glam::IVec3) -> Chest {
-        // `location_check` conditions test the container's biome.
-        let biome = self.generator.biome_at(origin).name();
         if let Some(seed) = seed.filter(|&s| s != 0) {
-            table_with_random_at(name, &mut LootRandom::new(seed), Some(biome), |s| {
-                self.maps.explorer_stack(&self.generator, origin, s, 50)
-            })
+            let mut rng = LootRandom::new(seed);
+            let items = self.roll_level_items(name, &mut rng, Some(origin));
+            filled(name, items, &mut rng)
         } else {
             let key = sequence_key(name);
             let mut sequence = *self.loot_sequences.get(self.generator.seed, &key);
-            let chest = table_with_random_at(name, &mut sequence, Some(biome), |s| {
-                self.maps.explorer_stack(&self.generator, origin, s, 50)
-            });
+            let items = self.roll_level_items(name, &mut sequence, Some(origin));
+            let chest = filled(name, items, &mut sequence);
             *self.loot_sequences.get(self.generator.seed, &key) = sequence;
             chest
         }
@@ -1016,13 +1080,13 @@ impl super::World {
     /// `LootTable.getRandomItems` with the table's persistent named random
     /// sequence (vault rewards, trial spawner ejections).
     pub fn loot_stacks(&mut self, name: &str, origin: glam::IVec3) -> Vec<Stack> {
+        self.loot_stacks_at(name, Some(origin))
+    }
+
+    pub(crate) fn loot_stacks_at(&mut self, name: &str, origin: Option<glam::IVec3>) -> Vec<Stack> {
         let key = sequence_key(name);
         let mut sequence = *self.loot_sequences.get(self.generator.seed, &key);
-        // Which camp an abandoned camp's map leads to depends on the biome.
-        let biome = self.generator.biome_at(origin).name();
-        let items = roll_items_at(name, &mut sequence, Some(biome), |s| {
-            self.maps.explorer_stack(&self.generator, origin, s, 50)
-        });
+        let items = self.roll_level_items(name, &mut sequence, origin);
         *self.loot_sequences.get(self.generator.seed, &key) = sequence;
         items
     }
@@ -1184,23 +1248,42 @@ mod pool_modifier_tests {
                 for (name, by_cost) in [("book", "enchanted_book"), ("diamond_sword", "diamond_sword")] {
                     let plain = |name| Stack::new(crate::item::Item::from_name(name).unwrap(), 1);
                     let mut stack = plain(name);
-                    let modifier = serde_json::json!({"options": options, "only_compatible": false});
-                    enchant_random(&mut stack, name, &modifier, &mut LootRandom::new(1));
+                    let ids = crate::loot_data::Ids::parse(&options).unwrap();
+                    let mut random = LootRandom::new(1);
+                    let mut ctx = crate::loot_data::Ctx::new(&crate::loot_data::NoEnv, &mut random);
+                    enchant_random(&mut stack, name, false, Some(&ids), &mut ctx);
                     assert_eq!(stack, plain(name), "{options} on {name}");
-                    enchant_with_cost(&mut stack, name, 30, &options, &mut LootRandom::new(1));
+                    enchant_with_cost(&mut stack, name, 30, Some(&ids), &mut ctx);
                     assert_eq!(stack, plain(by_cost), "{options} on {name}");
                 }
             }
         }
         let known = serde_json::json!(["mypack:foo", "minecraft:sharpness"]);
         let mut book = Stack::new(crate::item::Item::BOOK, 1);
-        enchant_random(&mut book, "book", &serde_json::json!({"options": known}), &mut LootRandom::new(1));
+        let ids = crate::loot_data::Ids::parse(&known).unwrap();
+        let mut random = LootRandom::new(1);
+        let mut ctx = crate::loot_data::Ctx::new(&crate::loot_data::NoEnv, &mut random);
+        enchant_random(&mut book, "book", true, Some(&ids), &mut ctx);
         assert!(book.enchants.level(crate::enchant::Enchantment::Sharpness) > 0);
     }
     #[test]
-    fn a_single_enchantment_option_is_not_the_random_loot_tag() {
-        assert_eq!(enchant_options(&serde_json::json!("minecraft:soul_speed")), ["soul_speed"]);
-        assert!(enchant_options(&serde_json::json!("#minecraft:on_random_loot")).len() > 1);
+    fn direct_enchantment_options_tags_and_all_registered_holders() {
+        let options = |id: &str| {
+            let ids = crate::loot_data::Ids::parse(&serde_json::json!(id)).unwrap();
+            enchantments::options(Some(&ids), None).into_iter().map(String::from).collect::<Vec<_>>()
+        };
+        assert_eq!(options("minecraft:soul_speed"), ["soul_speed"]);
+        assert_eq!(options("#minecraft:smelts_loot"), ["fire_aspect"]);
+        assert_eq!(options("#exclusive_set/mining"), ["fortune", "silk_touch"]);
+        assert_eq!(options("#curse"), ["binding_curse", "vanishing_curse"]);
+        assert_eq!(options("#treasure"), options("#double_trade_price"));
+        assert_eq!(options("#non_treasure"), options("#in_enchanting_table"));
+        assert_eq!(options("#on_random_loot"), *facts()["enchantment_order"].as_array().unwrap());
+        assert!(options("#demo:missing").is_empty());
+        let all = enchantments::options(None, None);
+        assert_eq!(all.len(), crate::enchant::Enchantment::COUNT);
+        assert!(all.is_sorted() && all.contains(&"soul_speed"));
+        assert!(all.iter().all(|id| facts()["enchantments"].get(id).is_some()));
         let mut book = Stack::new(crate::item::Item::BOOK, 1);
         apply_enchantment(&mut book, "unknown_enchantment", 1);
         assert_eq!(book.item, crate::item::Item::BOOK);

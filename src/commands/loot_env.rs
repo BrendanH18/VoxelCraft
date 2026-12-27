@@ -19,6 +19,8 @@ pub struct LootHooks<'a> {
     pub registries: Option<&'a loot_data::Registries>,
     /// The Overworld clock's total ticks (`time_check`'s `minecraft:overworld`).
     pub day_time: Option<i64>,
+    /// Faded strengths shared by the server's levels.
+    pub weather: Option<crate::atmosphere::Weather>,
     pub thundering: bool,
     /// The level random a predicate's or modifier's context draws from
     /// (`LootContext.Builder.create(Optional.empty())`).
@@ -30,6 +32,7 @@ impl LootHooks<'_> {
         Self {
             registries: None,
             day_time: None,
+            weather: None,
             thundering: false,
             rng: RefCell::new(Rng::new(seed ^ 0x6c6f_6f74_7072_6564)),
         }
@@ -186,6 +189,16 @@ impl Env for LevelEnv<'_, '_> {
         self.dimension.id().into()
     }
 
+    fn level(&self) -> Option<Dimension> {
+        Some(self.dimension)
+    }
+
+    fn weather(&self) -> crate::atmosphere::Weather {
+        self.server.loot.weather.unwrap_or_else(|| {
+            self.world().map_or_else(Default::default, |w| crate::datapack::game_loot::WorldEnv(w).weather())
+        })
+    }
+
     fn light(&self, p: IVec3) -> i32 {
         self.world().and_then(|w| w.raw_brightness(p, 0)).map_or(0, i32::from)
     }
@@ -203,7 +216,10 @@ impl Env for LevelEnv<'_, '_> {
     }
 
     fn clock(&self, clock: &str) -> Option<i64> {
-        (clock == "minecraft:overworld").then_some(self.server.loot.day_time).flatten()
+        if clock != "minecraft:overworld" {
+            return None;
+        }
+        self.server.loot.day_time.or_else(|| crate::datapack::game_loot::WorldEnv(self.world()?).clock(clock))
     }
 
     fn score(&self, holder: &str, objective: &str) -> Option<i32> {

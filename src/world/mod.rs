@@ -373,7 +373,10 @@ impl GeneratedChunk {
                 let l = local_of(*p);
                 let block = data.get(l.x as usize, l.y as usize, l.z as usize);
                 let (name, seed) = spawner::chest_loot(generator, block, *p, feature)?;
-                (seed != 0).then(|| (*p, loot::RolledChest::roll(generator, name, seed, *p)))
+                // Pack tables may need the live clock, weather or edited
+                // biomes. In that case register the chest on the level.
+                (seed != 0 && !crate::datapack::game_loot::overrides_any(&["chests", "barrels", "dispensers"]))
+                    .then(|| (*p, loot::RolledChest::roll(generator, name, seed, *p)))
             })
             .collect();
         let block_ticks =
@@ -900,6 +903,10 @@ pub struct World {
     /// `raining`: the faded level, which `BEES_STAY_IN_HIVE`'s weather layer
     /// reads ([`World::bees_stay_for_rain`]).
     pub rain_level: f32,
+    /// Transient clock and faded storm strength for pack rolls. Like
+    /// `rain_level`, the host supplies these from the level simulation.
+    pub loot_day_time: Option<i64>,
+    pub thunder_level: f32,
     mesh_uploads: Vec<(IVec3, MeshData)>,
     mesh_removals: Vec<IVec3>,
 }
@@ -1488,6 +1495,8 @@ impl World {
             bell_shakes: Default::default(),
             raining: false,
             rain_level: 0.0,
+            loot_day_time: None,
+            thunder_level: 0.0,
             mesh_uploads: Vec::new(),
             mesh_removals: Vec::new(),
         }

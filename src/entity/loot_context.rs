@@ -9,6 +9,39 @@ use super::trident::Owner;
 use super::{Entities, Mob, MobKind, PlayerId};
 use crate::inventory::Stack;
 use crate::loot_data::{DamageView, EffectView, EntityView, Flags, full_id};
+use crate::world::{World, biome_edits::BiomeEdits, terrain::Generator};
+use std::sync::Arc;
+
+/// Deaths and gifts can be resolved deep inside the mob pass while it
+/// borrows the world mutably. Keep the same read-only inputs as WorldEnv.
+#[derive(Clone)]
+pub(super) struct LootLevel {
+    generator: Arc<Generator>,
+    edits: BiomeEdits,
+    time: i64,
+    weather: crate::atmosphere::Weather,
+    raining: bool,
+}
+
+impl std::fmt::Debug for LootLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LootLevel").field("dimension", &self.generator.dimension).finish_non_exhaustive()
+    }
+}
+
+impl LootLevel {
+    pub(super) fn new(world: &World) -> Self {
+        use crate::loot_data::Env;
+        let env = crate::datapack::game_loot::WorldEnv(world);
+        Self {
+            generator: world.generator.clone(),
+            edits: world.biome_edits.clone(),
+            time: env.clock("minecraft:overworld").unwrap_or(0),
+            weather: env.weather(),
+            raining: world.raining,
+        }
+    }
+}
 
 /// The level loaned to entity drops, gifts and fishing. The hook also
 /// supplies its biome for the table's location conditions.
@@ -16,18 +49,42 @@ pub(super) struct EntityEnv<'a> {
     pub(super) dimension: crate::world::terrain::Dimension,
     pub(super) text: Option<&'a crate::loot_data::lore::GameText>,
     pub(super) biome: Option<&'a str>,
+    pub(super) level: Option<&'a LootLevel>,
 }
 
 impl crate::loot_data::Env for EntityEnv<'_> {
     fn dimension(&self) -> String {
-        crate::commands::parse::dimension_id(self.dimension).into()
+        self.level().unwrap_or(self.dimension).id().into()
+    }
+
+    fn level(&self) -> Option<crate::world::terrain::Dimension> {
+        Some(self.level.map_or(self.dimension, |l| l.generator.dimension))
+    }
+
+    fn clock(&self, clock: &str) -> Option<i64> {
+        (clock == "minecraft:overworld").then_some(self.level?.time)
+    }
+
+    fn weather(&self) -> crate::atmosphere::Weather {
+        self.level.map_or_else(Default::default, |l| l.weather)
+    }
+
+    fn raining(&self) -> bool {
+        self.level.is_some_and(|l| l.raining)
+    }
+
+    fn thundering(&self) -> bool {
+        f64::from(self.weather().thunder) > crate::simulation::weather::THUNDERING_ABOVE
     }
 
     fn loot_text(&self) -> Option<&crate::loot_data::lore::GameText> {
         self.text
     }
 
-    fn biome(&self, _p: glam::IVec3) -> Option<String> {
+    fn biome(&self, p: glam::IVec3) -> Option<String> {
+        if let Some(l) = self.level {
+            return Some(full_id(l.edits.get(p).unwrap_or_else(|| l.generator.biome_name_at(p))));
+        }
         self.biome.map(full_id)
     }
 }
@@ -326,6 +383,12 @@ impl Entities {
         Death { this, attacker, direct, attacking_player, damage, luck }
     }
 
+    /// Refresh on the host tick and whenever the entities borrow a world's
+    /// sequences. No snapshot is retained without pack loot tables.
+    pub fn set_loot_level(&mut self, world: &World) {
+        self.loot_level = crate::datapack::active::has_loot_tables().then(|| LootLevel::new(world));
+    }
+
     /// Rolls a pack's table for a death (`ENTITY`) with `death`'s
     /// parameters, from the world's sequences while the entities hold
     /// them (`getLootTableSeed` 0: the table's own sequence).
@@ -336,7 +399,12 @@ impl Entities {
         origin: DVec3,
     ) -> Vec<Stack> {
         use crate::datapack::game_loot as pack;
-        let env = EntityEnv { dimension: self.dimension, text: self.loot_text.as_deref(), biome: None };
+        let env = EntityEnv {
+            dimension: self.dimension,
+            text: self.loot_text.as_deref(),
+            biome: None,
+            level: self.loot_level.as_ref(),
+        };
         let sequences = self.trade_sequences.as_mut().map(|(s, seed)| (s, *seed));
         let mut random = pack::RngRandom(&mut self.rng);
         pack::roll_in(over, &env, sequences, &mut random, |ctx| {
@@ -396,7 +464,13 @@ impl Entities {
         }
         let over = pack::lookup(id)?;
         let view = this.and_then(|i| self.mobs.get(i)).map(Mob::loot_view);
-        let env = EntityEnv { dimension: self.dimension, text: self.loot_text.as_deref(), biome: None };
+        let current = world.as_deref().map(LootLevel::new);
+        let env = EntityEnv {
+            dimension: self.dimension,
+            text: self.loot_text.as_deref(),
+            biome: None,
+            level: current.as_ref().or(self.loot_level.as_ref()),
+        };
         let sequences = match world {
             Some(w) => Some((&mut w.loot_sequences, w.generator.seed)),
             None => self.trade_sequences.as_mut().map(|(s, seed)| (s, *seed)),
@@ -404,7 +478,8 @@ impl Entities {
         let mut random = pack::RngRandom(&mut self.rng);
         Some(pack::roll_in(&over, &env, sequences, &mut random, |ctx| {
             ctx.this = view.as_ref();
-            ctx.origin = Some(origin);
+            // PiglinAi supplies only THIS_ENTITY to PIGLIN_BARTER.
+            ctx.origin = (id != "minecraft:gameplay/piglin_bartering").then_some(origin);
             if tool.is_some() {
                 ctx.tool = Some(tool);
             }

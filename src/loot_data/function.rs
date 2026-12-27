@@ -39,10 +39,9 @@ pub enum Kind {
     Sequence(super::HolderSet<Function>),
     SetCount(Int, bool),
     SetItem(String),
-    /// `enchant_with_levels`: the levels and the raw options.
-    EnchantWithLevels(Int, Value),
-    /// `enchant_randomly`, kept raw for `world::loot`'s enchanting.
-    EnchantRandomly(Value),
+    EnchantWithLevels(Int, Option<super::Ids>),
+    /// The holder set and `only_compatible`.
+    EnchantRandomly(Option<super::Ids>, bool),
     SetEnchantments(Vec<(String, Int)>, bool),
     SmeltItem(bool),
     EnchantedCountIncrease(String, Float, i32),
@@ -275,10 +274,10 @@ impl Function {
             "sequence" => Kind::Sequence(super::HolderSet::parse(field(v, "functions")?, Function::parse)?),
             "set_count" => Kind::SetCount(int("count")?, opt_bool(v, "add", false)?),
             "set_item" => Kind::SetItem(full_id(string(v, "item")?)),
-            "enchant_with_levels" => {
-                Kind::EnchantWithLevels(int("levels")?, v.get("options").cloned().unwrap_or(Value::Null))
+            "enchant_with_levels" => Kind::EnchantWithLevels(int("levels")?, super::enchantments::parse(v)?),
+            "enchant_randomly" => {
+                Kind::EnchantRandomly(super::enchantments::parse(v)?, opt_bool(v, "only_compatible", true)?)
             }
-            "enchant_randomly" => Kind::EnchantRandomly(v.clone()),
             "set_enchantments" => Kind::SetEnchantments(
                 v.get("enchantments")
                     .map(|m| {
@@ -467,9 +466,11 @@ impl Function {
             },
             Kind::EnchantWithLevels(levels, options) => {
                 let cost = levels.get(ctx);
-                crate::world::loot::enchant_with_cost(s, &name, cost.max(0) as u32, options, ctx.rng);
+                crate::world::loot::enchant_with_cost(s, &name, cost, options.as_ref(), ctx);
             }
-            Kind::EnchantRandomly(raw) => crate::world::loot::enchant_random(s, &name, raw, ctx.rng),
+            Kind::EnchantRandomly(options, compatible) => {
+                crate::world::loot::enchant_random(s, &name, *compatible, options.as_ref(), ctx);
+            }
             Kind::SetEnchantments(list, add) => {
                 if s.item == Item::BOOK {
                     s.item = Item::ENCHANTED_BOOK;
