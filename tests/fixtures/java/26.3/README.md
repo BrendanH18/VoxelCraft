@@ -187,11 +187,13 @@ generated item's `layer0` texture, every sound event's vanilla weight
 screen's keys. It is read from the pinned client jar (SHA-1
 `e877b6a07acd633fb3bb475002175cec036e7b87`, its blockstates, models, item
 definitions and `en_us.json`) and the asset index's `sounds.json` (SHA-1
-`7975165ad4a3c0cb3c05078b914eac0f2c3b5f5f`); only JSON is read
+`7975165ad4a3c0cb3c05078b914eac0f2c3b5f5f`). The extractor checks both
+hashes and reads the version and pack format from the original jar. It uses
+the JSON files and samples the grass colour map for item tints
 ([record](../../../../docs/verification/2026-12-06-v1.6-track-4-resource-packs.md)).
 
 ```sh
-python3 tools/extract_java_resource_pack_fixtures.py /path/to/unpacked-client-jar /path/to/sounds.json target/resource_packs.json
+python3 tools/extract_java_resource_pack_fixtures.py /path/to/client.jar /path/to/sounds.json target/resource_packs.json
 diff tests/fixtures/java/26.3/resource_packs.json target/resource_packs.json
 ```
 
