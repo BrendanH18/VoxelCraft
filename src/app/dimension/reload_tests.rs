@@ -1,4 +1,4 @@
-//! What a world holds in the Overworld as it closes is there when it opens
+//! What a dimension holds as the world closes is there when it opens
 //! again. The Overworld's state shares the root level file with the player's
 //! and passes [`DIMENSION_KEYS`] on its way back; the other dimensions'
 //! level files are read whole.
@@ -71,6 +71,49 @@ pub(super) fn load(game: &mut Game, at: DVec3) {
         game.world.update_background();
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+#[test]
+fn the_end_boss_keeps_its_position_heading_and_phase_across_a_world_restart() {
+    use crate::entity::dragon::{Blow, Hit, Part, Phase};
+
+    let f = Folder::new("end-boss");
+    let open = || {
+        let args = ["--screenshot", "unused.png", "--seed", "42", "--dimension", "end"];
+        let args = crate::parse_args_from(args.map(String::from)).unwrap();
+        let installed = Arc::new(Installed::none());
+        let storage = Storage::new(f.0.join("world"));
+        let level = crate::app::read_level(&storage, false).unwrap();
+        let data = WorldData::open(&storage, level, None, &installed).unwrap();
+        Game::start(f.shell(installed, true), &args, &f.0, "world", None, data)
+    };
+    let mut game = open();
+    let fight = game.mobs.entities.fight.as_mut().unwrap();
+    let dragon = fight.dragon.as_mut().unwrap();
+    let pos = DVec3::new(0.375, 67.8125, -0.125);
+    let yaw = -90.0;
+    dragon.pos = pos;
+    dragon.yaw = yaw;
+    dragon.phase = Phase::SittingScanning;
+    let head = Hit::Dragon(Part::Head);
+    assert!(fight.strike(head, Blow::melee(35.0)));
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+
+    let mut game = open();
+    let fight = game.mobs.entities.fight.as_mut().unwrap();
+    let dragon = fight.dragon.as_ref().unwrap();
+    assert_eq!((dragon.pos, dragon.yaw, dragon.phase), (pos, yaw, Phase::SittingScanning));
+    assert_eq!((dragon.previous_pos, dragon.previous_yaw), (pos, yaw));
+    assert_eq!(dragon.latency(63), (yaw, pos.y));
+    assert_eq!(dragon.health, 165.0);
+    // Its lowered head is hittable before the first tick. The next blow
+    // crosses the 50 damage threshold for taking off.
+    let hit = fight.hit_at(pos + DVec3::new(-6.5, -0.5, 0.0)).unwrap();
+    assert_eq!(hit, head);
+    assert!(fight.strike(hit, Blow::melee(16.0)));
+    assert_eq!(fight.dragon.as_ref().unwrap().phase, Phase::Takeoff);
 }
 
 #[test]

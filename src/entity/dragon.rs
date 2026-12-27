@@ -625,14 +625,17 @@ impl Fight {
             }
             _ => {}
         }
-        // v1.10 Track 6: the dragon's score holder UUID.
         if let Some(d) = fight.dragon.as_mut() {
+            if let Some(flight) = sections.iter().find_map(|s| s.strip_prefix("flight ")) {
+                d.restore_flight(flight);
+            }
             d.portal_cooldown = sections.iter().find_map(|s| s.strip_prefix("pc=")?.parse().ok()).unwrap_or_default();
             d.map_data = sections
                 .iter()
                 .find_map(|s| s.strip_prefix("map="))
                 .map(super::flags::MapData::decode)
                 .unwrap_or_default();
+            // v1.10 Track 6: the dragon's score holder UUID.
             d.uuid = sections
                 .iter()
                 .find_map(|s| s.strip_prefix("uuid ").and_then(super::holder::Uuid::parse))
@@ -653,8 +656,9 @@ impl Fight {
     /// `state,previously_killed,health,-,gateways,unbuilt mask` then
     /// `;a b c d e f` per gateway link, `;check_respawn` for a pending
     /// ritual check, `;death_flight` while the dying dragon flies to the
-    /// portal, and `;r stage time x,y,z ...` during the ritual.
-    /// The coordinates are the crystals' feet. The state is 0
+    /// portal, `;flight {json}` while the dragon is present, and
+    /// `;r stage time x,y,z ...` during the ritual. The ritual coordinates
+    /// are the crystals' feet. The state is 0
     /// for dead, 1 alive, 2 dying (health holds the death's ticks so far)
     /// and 3 dead with the exit portal still to open. The fourth field was
     /// the pillar crystal mask before crystals were saved as entities.
@@ -688,6 +692,12 @@ impl Fight {
             out += &format!(";tags {}", d.tags.serialize());
         }
         if let Some(d) = &self.dragon {
+            // The fight header and death marker stay readable by older builds.
+            let flight = serde_json::json!({
+                "pos": d.pos.to_array(), "yaw": d.yaw, "motion": d.vel.to_array(),
+                "phase": phase_code(d.phase), "sitting_damage": d.sitting_damage,
+            });
+            out += &format!(";flight {flight}");
             if let Some(field) = d.map_data.field().strip_prefix(',') {
                 out += &format!(";{field}");
             }
@@ -1947,6 +1957,32 @@ impl Dragon {
         let mut d = Self::new(pos);
         d.random = crate::enchant::JavaRandom::new(seed);
         d
+    }
+
+    /// Java 26.4.1's `Entity.load` and `EnderDragon.readAdditionalSaveData`.
+    /// A missing or unreadable flight keeps the old spawn or death position.
+    fn restore_flight(&mut self, text: &str) {
+        use super::saved_projectiles::{read_f32, read_v3};
+        let Ok(flight) = serde_json::from_str::<serde_json::Value>(text) else { return };
+        let Some(pos) = read_v3(&flight["pos"]) else { return };
+        let limit = DVec3::new(30_000_512.0, 20_000_000.0, 30_000_512.0);
+        self.pos = pos.clamp(-limit, limit);
+        self.yaw = read_f32(&flight, "yaw", 0.0) % 360.0;
+        if let Some(motion) = read_v3(&flight["motion"]) {
+            self.vel = DVec3::from_array(motion.to_array().map(|v| if v.abs() > 10.0 { 0.0 } else { v }));
+        }
+        self.sitting_damage = read_f32(&flight, "sitting_damage", 0.0).max(0.0);
+        // The header and death marker own DYING. As for wild dragons,
+        // a strafe or charge has no saved target and goes back to circling.
+        match phase_from_code(flight["phase"].as_u64().unwrap_or(0)) {
+            Phase::Strafe(_) | Phase::Charging | Phase::Dying => {}
+            phase => self.set_phase(phase),
+        }
+        // Draw and hit the reloaded dragon where it stands, even before it ticks.
+        self.previous_pos = self.pos;
+        self.previous_yaw = self.yaw;
+        self.history.fill((self.yaw, self.pos.y));
+        self.place_parts();
     }
 
     /// R12b: `LivingEntity.getVoicePitch`'s two draws (the pitch of the
@@ -3434,13 +3470,83 @@ mod tests {
     }
 
     #[test]
+    fn a_fight_reloads_the_dragons_flight_but_never_invents_an_attack_target() {
+        let end = EndGen::new(5);
+        let (mut fight, mut crystals) = fresh(&end);
+        let island = Island(*end.pillars());
+        let mut rng = Rng::new(1);
+        let mut events = Vec::new();
+        for _ in 0..30 {
+            fight.update(TICK, &island, &ctx(Vec::new()), &mut rng, &mut crystals, &mut events);
+        }
+        let d = fight.dragon.as_ref().unwrap();
+        let (pos, yaw, motion) = (d.pos, d.yaw, d.vel);
+        assert!(pos != SPAWN && yaw != 0.0 && motion != DVec3::ZERO);
+        for phase in [
+            Phase::HoldingPattern,
+            Phase::LandingApproach,
+            Phase::Landing,
+            Phase::SittingFlaming,
+            Phase::SittingScanning,
+            Phase::SittingAttacking,
+            Phase::Takeoff,
+            Phase::Hovering,
+            Phase::Strafe(PlayerId(7)),
+            Phase::Charging,
+        ] {
+            fight.dragon.as_mut().unwrap().set_phase(phase);
+            let loaded = Fight::load(&end, Some(&fight.serialize(&crystals)));
+            let d = loaded.dragon.unwrap();
+            assert_eq!((d.pos, d.yaw, d.vel), (pos, yaw, motion));
+            let expected = match phase {
+                Phase::Strafe(_) | Phase::Charging => Phase::HoldingPattern,
+                p => p,
+            };
+            assert_eq!(d.phase, expected, "{phase:?}");
+            assert!(d.target.is_none() && d.strafe_at.is_none());
+            assert_eq!(d.flame_count, u32::from(phase == Phase::SittingFlaming));
+        }
+    }
+
+    #[test]
+    fn optional_flight_data_cannot_change_the_fights_life_cycle() {
+        let end = EndGen::new(3);
+        let at = end.podium().as_dvec3() + DVec3::new(0.5, 30.0, 0.5);
+        // The old header and death marker also work if the new section is damaged.
+        for suffix in ["", ";flight broken", r#";flight {"pos":[1,2,null],"phase":3}"#] {
+            let load = |header: &str| Fight::load(&end, Some(&format!("{header}{suffix}"))).dragon.unwrap();
+            let d = load("1,1,57.5,5");
+            assert_eq!((d.pos, d.yaw, d.phase, d.health), (SPAWN, 0.0, Phase::HoldingPattern, 57.5));
+            let d = load("1,0,1,-,0,0;death_flight");
+            assert_eq!((d.pos, d.phase, d.health), (SPAWN, Phase::Dying, 1.0));
+            let d = load("2,0,100,-,0,0");
+            assert_eq!((d.pos, d.phase, d.death_ticks), (at, Phase::Dying, 100));
+        }
+        let flight = r#";flight {"pos":[4,100,7],"yaw":45,"phase":3}"#;
+        for state in [0, 3] {
+            let fight = Fight::load(&end, Some(&format!("{state},1,0,-,0,0{flight}")));
+            assert!(fight.dragon.is_none());
+            assert_eq!(fight.unopened, state == 3);
+        }
+        let d = Fight::load(&end, Some(&format!("2,0,12,-,0,0{flight}"))).dragon.unwrap();
+        assert_eq!((d.phase, d.health, d.death_ticks), (Phase::Dying, 0.0, 12));
+
+        // A stale DYING phase cannot kill a living dragon. Entity.load
+        // drops an invalid rotation and each excessive motion component.
+        let live = r#"1,0,86,-,0,0;flight {"pos":[4,100,7],"yaw":1e60,"phase":9,"motion":[10,11,-2]}"#;
+        let d = Fight::load(&end, Some(live)).dragon.unwrap();
+        assert_eq!((d.phase, d.health, d.yaw), (Phase::HoldingPattern, 86.0, 0.0));
+        assert_eq!(d.vel, DVec3::new(10.0, 0.0, -2.0));
+    }
+
+    #[test]
     fn a_new_fight_has_a_crystal_on_every_pillar_and_saves() {
         let end = EndGen::new(3);
         let (fight, crystals) = fresh(&end);
         assert_eq!(crystals.len(), 10);
         assert!(crystals.list.iter().all(|c| c.show_bottom && !c.invulnerable && c.beam.is_none()));
         assert_eq!(fight.alive_crystals(), 10);
-        assert_eq!(fight.serialize(&crystals), "1,0,200,-,0,0");
+        assert!(fight.serialize(&crystals).starts_with("1,0,200,-,0,0;flight "));
         // An older save's mask still gives its pillars their crystals.
         let mut loaded = Fight::load(&end, Some("1,1,57.5,5"));
         let mut old = Crystals::default();
@@ -3466,8 +3572,12 @@ mod tests {
         for _ in 0..100 {
             dying.update(TICK, &Air, &ctx(Vec::new()), &mut rng, &mut crystals, &mut events);
         }
-        assert_eq!(dying.serialize(&crystals), "2,0,100,-,0,0");
-        let mut reloaded = Fight::load(&end, Some(&dying.serialize(&crystals)));
+        let saved = dying.serialize(&crystals);
+        assert!(saved.starts_with("2,0,100,-,0,0;flight "));
+        let mut reloaded = Fight::load(&end, Some(&saved));
+        let before = dying.dragon.as_ref().unwrap();
+        let after = reloaded.dragon.as_ref().unwrap();
+        assert_eq!((after.pos, after.yaw, after.death_ticks), (before.pos, before.yaw % 360.0, 100));
         for _ in 0..DEATH_TICKS {
             reloaded.update(TICK, &Air, &ctx(Vec::new()), &mut rng, &mut crystals, &mut events);
         }
@@ -3705,8 +3815,9 @@ mod tests {
         // A save in the flight reloads it, still flying to the portal.
         let saved = fight.serialize(&crystals);
         assert!(saved.starts_with("1,0,1,") && saved.contains(";death_flight"), "{saved}");
-        let loaded = Fight::load(&end, Some(&saved));
-        let d = loaded.dragon.as_ref().unwrap();
+        let mut fight = Fight::load(&end, Some(&saved));
+        let d = fight.dragon.as_ref().unwrap();
+        assert_eq!(d.pos, DVec3::new(80.0, 100.0, 30.0));
         assert_eq!((d.phase, d.health), (Phase::Dying, 1.0));
         // The portal's column tops out on the island here (y 60).
         let goal = DVec3::new(0.5, 60.0, 0.5);
