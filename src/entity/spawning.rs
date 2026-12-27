@@ -77,12 +77,12 @@ fn generation_cell<W: MobWorld + ?Sized>(
     x: i32,
     z: i32,
 ) -> Option<IVec3> {
-    let min = dimension.min_y();
-    let mut top = world.world_surface(x, z)?;
     use crate::world::{heightmap::Heightmap, terrain::Generation};
+    let min = dimension.min_y();
     let generation = world.terrain_generation();
     if generation < Generation::V13 && !matches!(dimension, Dimension::Custom(_)) {
         // Preserve the original Overworld heightmap for existing worlds.
+        let mut top = world.world_surface(x, z)?;
         while top > min
             && world.block(IVec3::new(x, top, z)).is_some_and(|b| b.is_leaves() || (!b.is_solid() && !b.is_fluid()))
         {
@@ -92,19 +92,25 @@ fn generation_cell<W: MobWorld + ?Sized>(
     }
     let leaves = matches!(kind, MobKind::Ocelot | MobKind::Parrot);
     let map = if leaves { Heightmap::MotionBlocking } else { Heightmap::MotionBlockingNoLeaves };
-    top = top.min(dimension.max_y() - 1);
-    loop {
-        if top < min {
-            return None;
+    let height = if generation >= Generation::V13 {
+        // First herds are marked once on the loaded column. Unlike the
+        // terrain beneath them they can follow the current pack's tags.
+        world.loaded_heightmap(map, x, z)?
+    } else {
+        // Older custom levels already counted water held in leaves.
+        let mut top = world.world_surface(x, z)?.min(dimension.max_y() - 1);
+        loop {
+            if top < min {
+                return None;
+            }
+            let b = world.block(IVec3::new(x, top, z))?;
+            if map.generated(generation, b) || b.holds_water() {
+                break top + 1;
+            }
+            top -= 1;
         }
-        let b = world.block(IVec3::new(x, top, z))?;
-        // Custom levels already counted water held in leaves.
-        if map.generated(generation, b) || (generation < Generation::V13 && b.holds_water()) {
-            break;
-        }
-        top -= 1;
-    }
-    let mut p = IVec3::new(x, top + 1, z);
+    };
+    let mut p = IVec3::new(x, height, z);
     if dimension.has_ceiling() {
         loop {
             p.y -= 1;

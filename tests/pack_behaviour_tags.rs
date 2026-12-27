@@ -189,6 +189,58 @@ fn the_two_heightmap_tags_can_be_replaced_independently_and_neither_removes_flui
 }
 
 #[test]
+fn first_herds_read_the_live_heightmap_only_from_generation_13() {
+    use voxelcraft::entity::MobWorld;
+    use voxelcraft::physics::BlockSource;
+    use voxelcraft::world::terrain::Generation;
+
+    // Grass is a good spawn floor. The pack only counts the dirt below
+    // it, so the new candidate feet are inside a solid grass block.
+    struct Pasture(Generation);
+    impl BlockSource for Pasture {
+        fn block(&self, p: IVec3) -> Option<Block> {
+            Some(match p.y {
+                ..=62 => Block::DIRT,
+                63 => Block::GRASS,
+                _ => Block::AIR,
+            })
+        }
+    }
+    impl MobWorld for Pasture {
+        fn terrain_generation(&self) -> Generation {
+            self.0
+        }
+        fn loaded(&self, _: IVec3) -> bool {
+            true
+        }
+        fn surface(&self, _: i32, _: i32) -> Option<i32> {
+            Some(63)
+        }
+        fn exposed(&self, p: IVec3) -> bool {
+            p.y >= 64
+        }
+    }
+    let _held = lock();
+    let count = |generation| {
+        let mut e = Entities::new(42);
+        for x in 0..64 {
+            e.spawn_mobs_for_chunk_generation(&Pasture(generation), glam::IVec2::new(x, 0));
+        }
+        e.mobs.len()
+    };
+    let normal = count(Generation::V13);
+    assert!(normal > 0);
+    let dir = world_dir("pack-behaviour", "herd-heightmaps");
+    heightmap_pack(&dir);
+    let mut manager = common::install(&dir);
+    assert_eq!(count(Generation::V13), 0);
+    assert_eq!(count(Generation::V12), normal);
+    manager.reload_with(&["vanilla"]).unwrap();
+    assert_eq!(count(Generation::V13), normal);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn heightmap_pack_does_not_change_regenerated_chunks() {
     use voxelcraft::world::terrain::Generation;
     use voxelcraft::world::world_type::{FlatSettings, WorldKind, WorldOptions};
