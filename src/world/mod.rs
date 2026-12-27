@@ -369,18 +369,7 @@ impl GeneratedChunk {
         } else {
             bubble::seeds(&data, pos * CHUNK_SIZE_I)
         };
-        let rolled = features
-            .iter()
-            .filter_map(|(p, feature)| {
-                let l = local_of(*p);
-                let block = data.get(l.x as usize, l.y as usize, l.z as usize);
-                let (name, seed) = spawner::chest_loot(generator, block, *p, feature)?;
-                // Pack tables may need the live clock, weather or edited
-                // biomes. In that case register the chest on the level.
-                (seed != 0 && !crate::datapack::game_loot::overrides_any(&["chests", "barrels", "dispensers"]))
-                    .then(|| (*p, loot::RolledChest::roll(generator, name, seed, *p)))
-            })
-            .collect();
+        let rolled = Self::roll_chests(generator, &data, &features);
         let block_ticks =
             if generator.shape == terrain::Dimension::Overworld && generator.generation >= terrain::Generation::V7 {
                 eyeblossom::generated(&data, pos)
@@ -390,6 +379,28 @@ impl GeneratedChunk {
         // Java has nothing above tall dry grass.
         data.replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
         Self { data: Arc::new(data), features, fluid_ticks, bubble_seeds, rolled, block_ticks }
+    }
+
+    fn roll_chests(
+        generator: &Generator,
+        data: &ChunkData,
+        features: &[(IVec3, fortress::Feature)],
+    ) -> Vec<(IVec3, loot::RolledChest)> {
+        let mut seen = FxHashSet::default();
+        features
+            .iter()
+            .filter_map(|&(p, feature)| {
+                let l = local_of(p);
+                let block = data.get(l.x as usize, l.y as usize, l.z as usize);
+                let (name, seed) = spawner::chest_loot(generator, block, p, &feature)?;
+                // Registration takes the first chest at each position, even
+                // when it needs the level. A later roll cannot fill its slot.
+                if features.len() > 1 && !seen.insert(p) {
+                    return None;
+                }
+                Some((p, loot::RolledChest::for_worker(generator, name, seed, p)?))
+            })
+            .collect()
     }
 }
 
@@ -2975,7 +2986,9 @@ impl World {
         if let Some(record) = record {
             self.restore_record(pos, record);
         }
-        if let Some((features, rolled)) = generated {
+        if let Some((features, mut rolled)) = generated {
+            // A pack reload can change a table while the chunk is in flight.
+            rolled.retain(|(_, chest)| chest.is_current());
             self.register_features(&data, features, rolled);
             self.register_return_gateways(pos, &data);
         }

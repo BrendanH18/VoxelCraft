@@ -1,8 +1,12 @@
 //! LootTable.fill ordering and Java's persistent named random sequences.
 use super::chest::Chest;
-use crate::loot_data::enchantments;
+use super::terrain::Generator;
+use crate::datapack::active::{self, Active};
+use crate::loot_data::{Registries, enchantments};
 use crate::{enchant::JavaRandom, inventory::Stack};
-use std::collections::BTreeMap;
+use glam::IVec3;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, LazyLock};
 
 pub struct LootRandom(pub JavaRandom);
 impl LootRandom {
@@ -277,6 +281,77 @@ pub(crate) fn md5(bytes: &[u8]) -> [u8; 16] {
 /// Placeholder map ids for a [`RolledChest`]'s maps until the world numbers them.
 const UNNUMBERED_MAP: u32 = u32::MAX - 1024;
 
+const MAX_TABLE_DEPTH: u32 = 4;
+
+/// The names a built-in roll can resolve, including children of inline
+/// tables. Index only the fixed corpus, never traverse pack JSON on workers.
+#[derive(Default)]
+struct TableInputs {
+    keys: BTreeSet<String>,
+    enchantment_tags: BTreeSet<&'static str>,
+}
+
+impl TableInputs {
+    fn builtin(name: &str) -> Option<&'static Self> {
+        static INPUTS: LazyLock<BTreeMap<&str, TableInputs>> = LazyLock::new(|| {
+            let tables = facts()["tables"].as_object().expect("built-in loot tables");
+            tables
+                .iter()
+                .map(|(name, table)| {
+                    let mut inputs = TableInputs::default();
+                    inputs.keys.insert(name.clone());
+                    inputs.visit(table, 0);
+                    (name.as_str(), inputs)
+                })
+                .collect()
+        });
+        INPUTS.get(name)
+    }
+
+    fn visit(&mut self, value: &'static serde_json::Value, depth: u32) {
+        use serde_json::Value;
+        match value {
+            Value::Object(fields) => match value["type"].as_str().map(crate::loot_data::short_id) {
+                Some("loot_table") => {
+                    if depth < MAX_TABLE_DEPTH {
+                        if let Some(id) = value["value"].as_str() {
+                            let key = active::loot_key(id);
+                            if let Some(child) = builtin_json(&key) {
+                                self.visit(child, depth + 1);
+                            }
+                            self.keys.insert(key);
+                        } else {
+                            self.visit(&value["value"], depth + 1);
+                        }
+                    }
+                }
+                Some(kind @ ("enchant_randomly" | "enchant_with_levels")) => {
+                    if let Some(tag) = value["options"].as_str().and_then(|s| s.strip_prefix('#')) {
+                        self.enchantment_tags.insert(tag);
+                    }
+                    if kind == "enchant_with_levels" {
+                        self.enchantment_tags.extend(crate::enchant::ExclusiveSet::ALL.map(|set| set.tag()));
+                    }
+                }
+                _ => fields.values().for_each(|v| self.visit(v, depth)),
+            },
+            Value::Array(entries) => entries.iter().for_each(|v| self.visit(v, depth)),
+            _ => {}
+        }
+    }
+
+    fn overridden(&self, packs: Option<&Active>) -> bool {
+        // Includes files which shadow a built-in table but failed to load.
+        packs.is_some_and(|p| self.keys.iter().any(|key| p.loot_table(key).is_some()))
+    }
+}
+
+struct WorkerRoll {
+    version: u64,
+    inputs: &'static TableInputs,
+    registries: Option<Arc<Registries>>,
+}
+
 /// A seeded structure chest rolled away from the world, as
 /// [`World::structure_loot`] rolls it, with its explorer maps drawn but not
 /// yet numbered. An explorer map's biome preview took 100–190 ms on the M5
@@ -285,20 +360,56 @@ const UNNUMBERED_MAP: u32 = u32::MAX - 1024;
 pub struct RolledChest {
     chest: Chest,
     maps: Vec<(crate::item::Item, super::maps::MapData)>,
-    origin: glam::IVec3,
+    origin: IVec3,
+    worker: Option<WorkerRoll>,
 }
 
 impl RolledChest {
-    pub fn roll(g: &super::terrain::Generator, name: &str, seed: u64, origin: glam::IVec3) -> Self {
+    /// A zero seed needs the world's persistent sequence. A pack table,
+    /// even a nested one, may need its clock, weather or edited biomes.
+    pub(super) fn for_worker(g: &Generator, name: &str, seed: u64, origin: IVec3) -> Option<Self> {
+        if seed == 0 {
+            return None;
+        }
+        let inputs = TableInputs::builtin(name)?;
+        let (version, packs) = active::versioned();
+        if inputs.overridden(packs.as_deref()) {
+            return None;
+        }
+        // Use the same snapshot for the check and the roll, including tags
+        // supplied by packs without any loot tables.
+        let mut rolled = Self::roll_in(g, name, seed, origin, packs.as_deref());
+        let registries = packs.filter(|_| !inputs.enchantment_tags.is_empty()).map(|p| p.game_loot.registries.clone());
+        rolled.worker = Some(WorkerRoll { version, inputs, registries });
+        Some(rolled)
+    }
+
+    pub(super) fn is_current(&self) -> bool {
+        let Some(WorkerRoll { version, inputs, registries }) = &self.worker else { return true };
+        if !active::changed_since(*version) {
+            return true;
+        }
+        let packs = active::active();
+        let old = registries.as_deref();
+        let current = packs.as_ref().map(|p| &*p.game_loot.registries);
+        !inputs.overridden(packs.as_deref())
+            && inputs.enchantment_tags.iter().all(|tag| enchantments::tag(old, tag) == enchantments::tag(current, tag))
+    }
+
+    pub fn roll(g: &Generator, name: &str, seed: u64, origin: IVec3) -> Self {
+        Self::roll_in(g, name, seed, origin, active::active().as_deref())
+    }
+
+    fn roll_in(g: &Generator, name: &str, seed: u64, origin: IVec3, packs: Option<&Active>) -> Self {
         let mut maps = Vec::new();
         let mut rng = LootRandom::new(seed);
-        let items = roll_items_dyn(name, &mut rng, &BiomeEnv::Generated(g), Some(origin), &mut |s| {
+        let items = roll_items_dyn(name, &mut rng, &BiomeEnv::Generated(g), Some(origin), packs, &mut |s| {
             let data = super::maps::explorer_map_stack(g, origin, s, 50)?;
             let id = UNNUMBERED_MAP + maps.len() as u32;
             maps.push((s.item, data));
             Some(Stack { map_id: Some(id), ..Stack::new(s.item, 1) })
         });
-        Self { chest: filled(name, items, &mut rng), maps, origin }
+        Self { chest: filled(name, items, &mut rng), maps, origin, worker: None }
     }
 }
 
@@ -675,7 +786,8 @@ pub fn roll_items_at(
     biome: Option<&str>,
     mut resolve: impl FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
-    roll_items_dyn(name, rng, &BiomeEnv::Known(biome), biome.map(|_| glam::IVec3::ZERO), &mut resolve)
+    let packs = active::active();
+    roll_items_dyn(name, rng, &BiomeEnv::Known(biome), biome.map(|_| glam::IVec3::ZERO), packs.as_deref(), &mut resolve)
 }
 
 fn roll_items_dyn(
@@ -683,13 +795,13 @@ fn roll_items_dyn(
     rng: &mut dyn Random,
     env: &dyn crate::loot_data::Env,
     origin: Option<glam::IVec3>,
+    active: Option<&Active>,
     resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
     let mut ctx = crate::loot_data::Ctx::new(env, rng);
     ctx.origin = origin.map(|p| p.as_dvec3() + glam::DVec3::splat(0.5));
-    let active = crate::datapack::active::active();
-    ctx.registries = active.as_ref().map(|a| &*a.game_loot.registries);
-    roll_items_in(name, &mut ctx, active.as_deref(), resolve)
+    ctx.registries = active.map(|a| &*a.game_loot.registries);
+    roll_items_in(name, &mut ctx, active, resolve)
 }
 
 /// The structure table's map and item handling with the caller's actual
@@ -833,7 +945,7 @@ fn roll_table(
                 continue;
             };
             if entry["type"].as_str().map(crate::loot_data::short_id) == Some("loot_table") {
-                if depth < 4 {
+                if depth < MAX_TABLE_DEPTH {
                     match &entry["value"] {
                         serde_json::Value::String(n) => {
                             // A pack can replace a child of a built-in
@@ -1025,8 +1137,10 @@ impl super::World {
     ) -> Vec<Stack> {
         let mut maps = std::mem::take(&mut self.maps);
         let env = crate::datapack::game_loot::WorldEnv(self);
-        let items =
-            roll_items_dyn(name, rng, &env, origin, &mut |s| maps.explorer_stack(&self.generator, origin?, s, 50));
+        let packs = active::active();
+        let items = roll_items_dyn(name, rng, &env, origin, packs.as_deref(), &mut |s| {
+            maps.explorer_stack(&self.generator, origin?, s, 50)
+        });
         self.maps = maps;
         items
     }
@@ -1051,7 +1165,7 @@ impl super::World {
     /// `rolled`'s chest with its explorer maps numbered, in roll order, as
     /// [`World::structure_loot`] would have numbered them.
     pub(super) fn number_maps(&mut self, rolled: RolledChest) -> Chest {
-        let RolledChest { mut chest, maps, origin } = rolled;
+        let RolledChest { mut chest, maps, origin, .. } = rolled;
         for (i, (item, data)) in maps.into_iter().enumerate() {
             let unnumbered = Some(UNNUMBERED_MAP + i as u32);
             // R7c: an abandoned camp map's destination, from its name.
@@ -1304,6 +1418,147 @@ mod rolled_chest_tests {
     use crate::world::terrain::{Dimension, Generator};
     use glam::IVec3;
     use std::sync::Arc;
+
+    /// A pack install is process-wide. Keep it out of other unit tests.
+    fn isolated_pack_test() -> bool {
+        let test = std::thread::current();
+        let name = test.name().unwrap();
+        if std::env::var("VC_TEST_PACK_CHILD").as_deref() == Ok(name) {
+            return true;
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("VC_TEST_PACK_CHILD", name)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        false
+    }
+
+    fn install(files: &[(&str, &str)]) {
+        use crate::datapack::{DataPacks, LoadedPack};
+        let files = files.iter().map(|&(path, data)| (path.to_owned(), data.as_bytes().to_vec()));
+        active::install(Arc::new(DataPacks::from_packs(vec![LoadedPack::from_files("test", files)])));
+    }
+
+    #[test]
+    fn worker_draws_maps_despite_unrelated_container_overrides() {
+        use crate::world::{GeneratedChunk, block::Block, chunk::ChunkData, fortress::Feature};
+        if !isolated_pack_test() {
+            return;
+        }
+        let g = Generator::new(12345);
+        let at = IVec3::new(1944, 35, -241);
+        let roll = |name| RolledChest::for_worker(&g, name, 7, at);
+        assert!(RolledChest::for_worker(&g, "simple_dungeon", 0, at).is_none());
+        install(&[
+            ("minecraft/loot_table/chests/simple_dungeon.json", "{}"),
+            ("minecraft/loot_table/barrels/abandoned_camp_barrel.json", "{}"),
+            ("minecraft/loot_table/dispensers/trial_chambers/water.json", "invalid"),
+        ]);
+        let features = [
+            (at + IVec3::X, Feature::DungeonChest(7)),
+            (at + IVec3::X, Feature::StructureLoot(8, "shipwreck_treasure")),
+            (at, Feature::StructureLoot(7, "shipwreck_map")),
+        ];
+        let mut rolled = GeneratedChunk::roll_chests(&g, &ChunkData::Uniform(Block::CHEST), &features);
+        assert_eq!(rolled.len(), 1, "a later feature cannot fill the deferred dungeon chest");
+        let (p, ship) = rolled.pop().unwrap();
+        assert_eq!(p, at);
+        assert!(!ship.maps.is_empty(), "the worker drew the shipwreck map");
+        assert!(roll("barrels/abandoned_camp_barrel").is_none());
+        assert!(roll("dispensers/trial_chambers/water").is_none());
+        assert!(roll("abandoned_camp_common_chest").is_some());
+        assert!(roll("abandoned_camp_secret_chest").is_some());
+        let ruin = roll("underwater_ruin_small").unwrap();
+        install(&[("demo/loot_table/chests/shipwreck_map.json", "{}")]);
+        assert!(ship.is_current(), "a different namespace leaves the drawn map alone");
+        assert!(ruin.is_current(), "the ruin's enchantment choices are unchanged");
+        assert!(roll("simple_dungeon").is_some(), "the old override is gone");
+    }
+
+    #[test]
+    fn worker_defers_builtin_parents_and_rechecks_them_when_the_level_installs_the_chunk() {
+        use crate::world::block::Block;
+        use crate::world::chunk::{ChunkData, chunk_of, local_of};
+        use crate::world::fortress::Feature;
+        use crate::world::{GeneratedChunk, InstallLight};
+        if !isolated_pack_test() {
+            return;
+        }
+
+        const PARENT: &str = "trial_chambers/reward";
+        let g = Arc::new(Generator::new(12345));
+        let at = IVec3::new(1944, 35, -241);
+        let roll = |name| RolledChest::for_worker(&g, name, 7, at);
+        let before = roll(PARENT).unwrap();
+        install(&[(
+            "minecraft/loot_table/chests/trial_chambers/reward_common.json",
+            r#"{"pools":[{"rolls":1,"condition":{"type":"all_of","terms":[
+                {"type":"time_check","clock":"minecraft:overworld","value":30111},
+                {"type":"weather_check","thundering":true},
+                {"type":"location_check","predicate":{"biomes":"minecraft:desert"}}
+            ]},"entries":[{"type":"item","name":"minecraft:stick"}]}]}"#,
+        )]);
+        assert!(!before.is_current());
+        assert!(roll(PARENT).is_none());
+        assert!(roll("trial_chambers/reward_ominous").is_some());
+
+        // The reload landed between generation and installation. The stale
+        // parent must be rolled anew using this level's context.
+        let mut w = World::new_headless(g.clone(), Default::default(), 1);
+        w.loot_day_time = Some(30111);
+        w.thunder_level = 1.0;
+        w.biome_edits.set_block(at, "desert");
+        let mut data = ChunkData::Uniform(Block::AIR);
+        let l = local_of(at);
+        data.set(l.x as usize, l.y as usize, l.z as usize, Block::CHEST);
+        let chunk = GeneratedChunk {
+            data: Arc::new(data),
+            features: vec![(at, Feature::StructureLoot(7, PARENT))],
+            rolled: vec![(at, before)],
+            fluid_ticks: Vec::new(),
+            bubble_seeds: Vec::new(),
+            block_ticks: Vec::new(),
+        };
+        w.insert_generated(chunk_of(at), chunk, None, InstallLight::Now);
+        let expected = w.structure_loot(PARENT, Some(7), at);
+        assert!(expected.slots.iter().flatten().any(|s| s.item == Item::STICK));
+        assert_eq!(w.chest(at), Some(&expected));
+        assert!(w.loot_sequences.sequences.is_empty());
+
+        install(&[
+            ("minecraft/loot_table/chests/trial_chambers/reward_unique.json", "invalid"),
+            ("minecraft/loot_table/equipment/trial_chamber.json", "{}"),
+        ]);
+        assert!(roll(PARENT).is_none(), "a broken child still shadows the built-in");
+        assert!(roll("equipment/trial_chamber_melee").is_none());
+    }
+
+    #[test]
+    fn worker_rolls_with_the_current_enchantment_tags_even_without_pack_tables() {
+        if !isolated_pack_test() {
+            return;
+        }
+        let g = Generator::new(12345);
+        let at = IVec3::new(1944, 35, -241);
+        let ruin = RolledChest::for_worker(&g, "underwater_ruin_small", 7, at).unwrap();
+        install(&[("minecraft/tags/enchantment/on_random_loot.json", r#"{"replace":true,"values":["mending"]}"#)]);
+        assert!(!ruin.is_current(), "a new enchantment tag invalidates the ruin roll");
+        let book = (1..200)
+            .map(|seed| RolledChest::for_worker(&g, "simple_dungeon", seed, at).unwrap())
+            .find(|r| r.chest.slots.iter().flatten().any(|s| s.item == Item::ENCHANTED_BOOK))
+            .unwrap();
+        assert!(book.chest.slots.iter().flatten().any(|s| s.enchants.level(crate::enchant::Enchantment::Mending) > 0));
+        active::reset();
+        assert!(!book.is_current());
+        assert!(ruin.is_current(), "the built-in tags are back");
+    }
 
     /// v0.15 integration review: a decorated pot's one slot keeps the whole
     /// rolled stack, as `LootTable.fill` into a one-slot container does.

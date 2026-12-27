@@ -148,11 +148,7 @@ pub fn registries() -> Option<Arc<Registries>> {
 /// Whether any pack replaces a table under `minecraft:<folder>/`, so a
 /// caller can skip building its context otherwise.
 pub fn any_under(folder: &str) -> bool {
-    overrides_any(&[folder])
-}
-
-pub(crate) fn overrides_any(folders: &[&str]) -> bool {
-    active::read(active::LOOT, |a| Some(folders.iter().any(|f| a.game_loot.folders.contains(*f)))).unwrap_or(false)
+    active::read(active::LOOT, |a| Some(a.game_loot.folders.contains(folder))).unwrap_or(false)
 }
 
 /// Whether a pack may have a table for `block`: any of the game's blocks'
