@@ -522,14 +522,23 @@ pub fn java_double(v: f64) -> String {
 
 /// Java's `Float.toString`.
 pub fn java_float(v: f32) -> String {
-    java_number(
-        v.is_nan(),
-        v.is_infinite() && v > 0.0,
-        v.is_infinite(),
-        v == 0.0,
-        v.is_sign_negative(),
-        &format!("{v:e}"),
-    )
+    let mut exp = format!("{v:e}");
+    // Float.toString considers at least two significant digits. For the
+    // smallest subnormals e.g. 1e-45 and 1.4e-45 both read back as 1 bit,
+    // but 1.4e-45 is closer. On a tie Java picks the even last digit.
+    if let Some((m, _)) = exp.split_once('e') {
+        if let Some((_, fraction)) = m.split_once('.') {
+            if fraction.as_bytes().last().is_some_and(|n| n % 2 == 1) {
+                let rounded = format!("{v:.p$e}", p = fraction.len());
+                if rounded != exp && rounded.parse::<f32>() == Ok(v) {
+                    exp = rounded;
+                }
+            }
+        } else if v.is_subnormal() {
+            exp = format!("{v:.1e}");
+        }
+    }
+    java_number(v.is_nan(), v.is_infinite() && v > 0.0, v.is_infinite(), v == 0.0, v.is_sign_negative(), &exp)
 }
 
 fn java_number(nan: bool, positive_infinity: bool, infinite: bool, zero: bool, negative: bool, exp: &str) -> String {
@@ -1668,6 +1677,11 @@ mod tests {
         assert_eq!(java_float(0.1), "0.1");
         assert_eq!(java_float(20.0), "20.0");
         assert_eq!(java_float(3.4028235e38), "3.4028235E38");
+        assert_eq!(java_float(f32::from_bits(1)), "1.4E-45");
+        assert_eq!(java_float(f32::from_bits(7)), "9.8E-45");
+        let halfway = f32::from_bits(0x4800_0008); // 131072.125
+        assert_eq!(java_float(halfway), "131072.12");
+        assert_eq!(java_float(-halfway), "-131072.12");
     }
 
     #[test]

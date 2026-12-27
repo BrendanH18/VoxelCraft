@@ -570,6 +570,15 @@ fn advancements_are_granted_and_revoked() {
 }
 
 #[test]
+fn printed_damage_uses_javas_plain_and_scientific_ranges() {
+    for (input, shown) in [("0.0001", "1.0E-4"), ("0.001", "0.001"), ("9999999", "9999999.0"), ("10000000", "1.0E7")] {
+        let mut g = Game::new();
+        g.spawn(MobKind::Cow, 2.0);
+        assert_eq!(g.ok(&format!("damage @n[type=cow] {input}")), format!("Applied {shown} damage to Cow"));
+    }
+}
+
+#[test]
 fn damage_and_kill_hurt_players_and_mobs() {
     let mut g = Game::new();
     g.spawn(MobKind::Cow, 2.0);
@@ -649,6 +658,20 @@ fn effects_enchantments_and_experience_take_targets() {
         g.err("xp set Bo 1000 points"),
         "Cannot set experience points above the maximum points for the player's current level"
     );
+}
+
+#[test]
+fn teleport_includes_the_negative_edges_and_excludes_the_positive_edges() {
+    let mut g = Game::new();
+    g.ok("tp Bo -30000000.0 -20000000 -30000000.0");
+    let corner = DVec3::new(-30_000_000.0, -20_000_000.0, -30_000_000.0);
+    assert_eq!(g.session(1).player.pos, corner);
+    for coords in
+        ["-30000000.01 0 0", "0 -20000000.01 0", "0 0 -30000000.01", "30000000.0 0 0", "0 20000000 0", "0 0 30000000.0"]
+    {
+        assert_eq!(g.err(&format!("tp Bo {coords}")), "Invalid position for teleport");
+        assert_eq!(g.session(1).player.pos, corner);
+    }
 }
 
 #[test]

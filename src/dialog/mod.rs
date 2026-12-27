@@ -248,17 +248,7 @@ pub fn number_text(v: f32) -> String {
     if int as f32 == v {
         return int.to_string();
     }
-    let abs = v.abs();
-    if (1e-3..1e7).contains(&abs) {
-        let s = format!("{v}");
-        if s.contains('.') { s } else { format!("{s}.0") }
-    } else {
-        // Java's computerized notation: `1.0E-4`.
-        let s = format!("{v:e}");
-        let (mantissa, exponent) = s.split_once('e').unwrap_or((&s, "0"));
-        let mantissa = if mantissa.contains('.') { mantissa.to_string() } else { format!("{mantissa}.0") };
-        format!("{mantissa}E{exponent}")
-    }
+    crate::nbt::java_float(v)
 }
 
 /// What a control gives the actions (`Action.ValueGetter`): the text a

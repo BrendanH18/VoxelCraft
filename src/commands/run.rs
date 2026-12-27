@@ -38,9 +38,13 @@ pub(super) const TOO_MUCH: &str = "The command does too much at once and stopped
 
 /// `Level.isInSpawnableBounds(BlockPos.containing(pos))` includes each
 /// negative edge, and excludes the positive one.
-pub(super) fn check_spawn_bounds(pos: DVec3) -> Result<(), String> {
+fn in_spawn_bounds(pos: DVec3) -> bool {
     let extent = DVec3::new(30_000_000.0, 20_000_000.0, 30_000_000.0);
-    if pos.cmpge(-extent).all() && pos.cmplt(extent).all() { Ok(()) } else { Err("Invalid position for summon".into()) }
+    pos.cmpge(-extent).all() && pos.cmplt(extent).all()
+}
+
+pub(super) fn check_spawn_bounds(pos: DVec3) -> Result<(), String> {
+    if in_spawn_bounds(pos) { Ok(()) } else { Err("Invalid position for summon".into()) }
 }
 
 /// v1.13 Track 7: takes the fuel for `n` of work from what a mod allows.
@@ -855,8 +859,7 @@ impl Server<'_> {
         pos: DVec3,
         rotation: Option<[f64; 2]>,
     ) -> Result<(), String> {
-        // `Level.isInSpawnableBounds`.
-        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
+        if !in_spawn_bounds(pos) {
             return Err("Invalid position for teleport".into());
         }
         let from = self.dimension_of(t);
