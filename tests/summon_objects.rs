@@ -693,6 +693,54 @@ fn owner_references_drive_execute_on_origin_and_survive_reloading() {
 }
 
 #[test]
+fn rockets_and_fireballs_keep_left_owner_independent_of_the_owner_uuid() {
+    let mut g = Game::new();
+    let kinds = ["firework_rocket", "small_fireball", "fireball"];
+    for kind in kinds {
+        g.ok(&format!("summon {kind} ~ ~ ~ {{Owner:[I;1,2,3,4],LeftOwner:1b}}"));
+        g.check(kind, "LeftOwner", "1b");
+    }
+
+    // Java 26.4.1 Projectile stores the flag even if the shooter isn't loaded.
+    g.reload();
+    for kind in kinds {
+        let target = format!("@e[type={kind},limit=1]");
+        let get = format!("data get entity {target} LeftOwner");
+        g.check(kind, "LeftOwner", "1b");
+        g.ok(&format!("data merge entity {target} {{LeftOwner:0b}}"));
+        assert_eq!(g.err(&get), "Found no elements matching LeftOwner");
+        g.check(kind, "Owner", "[I; 1, 2, 3, 4]");
+
+        g.ok(&format!("data merge entity {target} {{LeftOwner:2}}"));
+        g.check(kind, "LeftOwner", "1b");
+        g.ok(&format!("data remove entity {target} Owner"));
+        assert_eq!(g.err(&format!("data get entity {target} Owner")), "Found no elements matching Owner");
+        g.check(kind, "LeftOwner", "1b");
+        g.ok(&format!("data remove entity {target} LeftOwner"));
+        assert_eq!(g.err(&get), "Found no elements matching LeftOwner");
+    }
+}
+
+#[test]
+fn commands_see_rockets_and_small_fireballs_clear_their_shooter_on_tick() {
+    let mut g = Game::new();
+    g.ok("summon pig 5 150 5 {UUID:[I;1,2,3,4],NoAI:1b}");
+    g.ok("summon firework_rocket 12 151 5 {Owner:[I;1,2,3,4],LifeTime:40}");
+    g.ok("summon small_fireball 12 151 6 {Owner:[I;1,2,3,4],LeftOwner:0b}");
+    let kinds = ["firework_rocket", "small_fireball"];
+    for kind in kinds {
+        let get = format!("data get entity @e[type={kind},limit=1] LeftOwner");
+        assert_eq!(g.err(&get), "Found no elements matching LeftOwner");
+    }
+    g.tick();
+    for kind in kinds {
+        g.check(kind, "LeftOwner", "1b");
+        let query = format!("execute as @e[type={kind}] on origin if entity @s[type=pig]");
+        assert_eq!(g.ok(&query), "Test passed. Count: 1", "{kind}");
+    }
+}
+
+#[test]
 fn commanded_arrow_hits_a_mob_with_its_base_damage_after_reload() {
     let mut g = Game::new();
     for x in 5..=12 {

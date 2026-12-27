@@ -80,7 +80,7 @@ pub struct Rocket {
     /// The mob that launched it (a celebrating villager).
     pub shooter: Option<u32>,
     /// Projectile.LeftOwner, independent of the rocket's fuse.
-    left_owner: bool,
+    pub(crate) left_owner: bool,
     /// v1.0 gap Track 8d: `remainingFireTicks` (it applies block effects,
     /// `FireworkRocketEntity.tick`). Saved (v1.0 gap Track 8e), as Java's `Fire`.
     pub(crate) fire: u16,

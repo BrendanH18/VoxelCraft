@@ -132,14 +132,17 @@ impl Server<'_> {
                 out.put(reference.field(), uuid_tag(id));
             }
         }
-        match key {
-            Key::Trident(i) if e.tridents[i].left_owner => {
-                out.put("LeftOwner", Tag::bool(true));
-            }
-            Key::Passing(Passing::Potion(i)) if e.potions[i].left_owner => {
-                out.put("LeftOwner", Tag::bool(true));
-            }
-            _ => {}
+        // Java 26.4.1 Projectile.addAdditionalSaveData omits false
+        // and writes true even when the owner is absent.
+        let left_owner = match key {
+            Key::Trident(i) => e.tridents[i].left_owner,
+            Key::Passing(Passing::Potion(i)) => e.potions[i].left_owner,
+            Key::Passing(Passing::Rocket(i)) => e.fireworks[i].left_owner,
+            Key::Passing(Passing::Fireball(i)) => e.fireballs[i].left_owner,
+            _ => false,
+        };
+        if left_owner {
+            out.put("LeftOwner", Tag::bool(true));
         }
     }
 
@@ -153,14 +156,16 @@ impl Server<'_> {
                 reference.set(self.levels[l].entities, id.unwrap_or_default(), actor);
             }
         }
-        match key {
-            Key::Trident(i) if changed(old, new, "LeftOwner") => {
-                self.levels[l].entities.tridents[i].left_owner = new.boolean("LeftOwner").unwrap_or(false);
-            }
-            Key::Passing(Passing::Potion(i)) if changed(old, new, "LeftOwner") => {
-                self.levels[l].entities.potions[i].left_owner = new.boolean("LeftOwner").unwrap_or(false);
-            }
-            _ => {}
+        let e = &mut *self.levels[l].entities;
+        let left_owner = match key {
+            Key::Trident(i) => &mut e.tridents[i].left_owner,
+            Key::Passing(Passing::Potion(i)) => &mut e.potions[i].left_owner,
+            Key::Passing(Passing::Rocket(i)) => &mut e.fireworks[i].left_owner,
+            Key::Passing(Passing::Fireball(i)) => &mut e.fireballs[i].left_owner,
+            _ => return,
+        };
+        if changed(old, new, "LeftOwner") {
+            *left_owner = new.boolean("LeftOwner").unwrap_or(false);
         }
     }
 }

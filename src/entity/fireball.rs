@@ -50,7 +50,7 @@ pub struct Fireball {
     /// them), none from a dispenser. TNT it primes or sets off names them.
     pub owner: Option<Owner>,
     /// A small fireball must clear the shooter and their whole riding group.
-    left_owner: bool,
+    pub(crate) left_owner: bool,
     /// The last mob to turn it back (`Projectile.lastDeflectedBy`), not saved.
     deflector: Option<u32>,
     /// The mob this fireball just hit, by index; taken by the caller.
