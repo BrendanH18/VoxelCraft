@@ -687,7 +687,7 @@ fn parse_item(v: &Json) -> Result<crate::inventory::Stack> {
         Json::Object(o) => (string(o, "id")?, int_in(o, "count", 1, 1, 99)?, o.get("components")),
         other => return Err(format!("Not a string or a map: {other}")),
     };
-    let mut argument = id.clone();
+    let mut argument = identifier(&id)?;
     if let Some(components) = components {
         let components = object(components, "item components")?;
         let mut list = Vec::with_capacity(components.len());
@@ -702,7 +702,7 @@ fn parse_item(v: &Json) -> Result<crate::inventory::Stack> {
             }
         }
         if !list.is_empty() {
-            argument = format!("{id}[{}]", list.join(","));
+            argument = format!("{argument}[{}]", list.join(","));
         }
     }
     let mut stack = crate::agent::item_argument::parse(&argument).map_err(|e| format!("Dialog item {id}: {e}"))?;

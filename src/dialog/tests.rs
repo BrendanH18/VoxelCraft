@@ -123,6 +123,7 @@ fn dialog_items_report_bad_components_instead_of_silently_losing_the_others() {
     let mixed = notice(json!({"custom_name": "Prize", "unknown": 2}));
     assert!(parse(&mixed).unwrap_err().contains("unknown"));
     assert!(parse(&notice(json!([]))).is_err());
+    assert!(parse_item(&json!("diamond[repair_cost=1]")).is_err());
     assert!(parse(&notice(json!({"damage=3,repair_cost": 2}))).is_err());
     assert!(parse(&notice(json!({"!damage": 2}))).is_err());
     assert!(parse(&notice(json!({"!damage": {}}))).is_ok());
