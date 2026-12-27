@@ -206,7 +206,7 @@ impl Mob {
         }
         n.lava_next_start = (200 + rng.next_int(200) as i32 + 1) / 2;
         let Some(target) =
-            nearest_block(self.pos.floor().as_ivec3(), LAVA_RANGE, LAVA_VERTICAL, |p| valid_lava(world, p))
+            nearest_block(self.pos.floor().as_ivec3(), LAVA_RANGE, 0, LAVA_VERTICAL, |p| valid_lava(world, p))
         else {
             return false;
         };
@@ -650,12 +650,18 @@ impl Mob {
     }
 }
 
-/// `MoveToBlockGoal.findNearestBlock`: rings out from the mob's block, one
-/// below its feet first, then level, two below, one above and three below,
-/// alternating sides in each ring as Java does.
-fn nearest_block(origin: IVec3, range: i32, vertical: i32, valid: impl Fn(IVec3) -> bool) -> Option<IVec3> {
+/// `MoveToBlockGoal.findNearestBlock`: rings out from the mob's block. From
+/// `start` 0, one below its feet first, then level, two below, one above and
+/// three below, alternating sides in each ring as Java does.
+pub(super) fn nearest_block(
+    origin: IVec3,
+    range: i32,
+    start: i32,
+    vertical: i32,
+    valid: impl Fn(IVec3) -> bool,
+) -> Option<IVec3> {
     let alternate = |v: i32| if v > 0 { -v } else { 1 - v };
-    let mut y = 0;
+    let mut y = start;
     while y <= vertical {
         for r in 0..range {
             let mut x = 0;
@@ -878,15 +884,18 @@ mod tests {
         let within = |set: &'static [(i32, i32, i32)]| move |p: IVec3| set.contains(&(p.x, p.y, p.z));
         let o = IVec3::ZERO;
         // One below the feet first, then level, two below, one above, three below.
-        assert_eq!(nearest_block(o, 8, 2, |_| true), Some(IVec3::new(0, -1, 0)));
-        assert_eq!(nearest_block(o, 8, 2, within(&[(0, 0, 0), (0, -2, 0)])), Some(IVec3::ZERO));
-        assert_eq!(nearest_block(o, 8, 2, within(&[(0, 1, 0), (0, -2, 0)])), Some(IVec3::new(0, -2, 0)));
-        assert_eq!(nearest_block(o, 8, 2, within(&[(0, -3, 0), (0, 1, 0)])), Some(IVec3::new(0, 1, 0)));
+        assert_eq!(nearest_block(o, 8, 0, 2, |_| true), Some(IVec3::new(0, -1, 0)));
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(0, 0, 0), (0, -2, 0)])), Some(IVec3::ZERO));
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(0, 1, 0), (0, -2, 0)])), Some(IVec3::new(0, -2, 0)));
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(0, -3, 0), (0, 1, 0)])), Some(IVec3::new(0, 1, 0)));
         // A ring before its layer's next ring; +z before -x in ring one.
-        assert_eq!(nearest_block(o, 8, 2, within(&[(1, -1, 0), (0, -1, 1), (-1, -1, 0)])), Some(IVec3::new(0, -1, 1)));
-        assert_eq!(nearest_block(o, 8, 2, within(&[(2, -1, 0), (1, 0, 1)])), Some(IVec3::new(2, -1, 0)));
+        assert_eq!(
+            nearest_block(o, 8, 0, 2, within(&[(1, -1, 0), (0, -1, 1), (-1, -1, 0)])),
+            Some(IVec3::new(0, -1, 1))
+        );
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(2, -1, 0), (1, 0, 1)])), Some(IVec3::new(2, -1, 0)));
         // Java's range is exclusive: ring 7 is the last.
-        assert_eq!(nearest_block(o, 8, 2, within(&[(8, -1, 0)])), None);
-        assert_eq!(nearest_block(o, 8, 2, within(&[(7, -1, -7)])), Some(IVec3::new(7, -1, -7)));
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(8, -1, 0)])), None);
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(7, -1, -7)])), Some(IVec3::new(7, -1, -7)));
     }
 }

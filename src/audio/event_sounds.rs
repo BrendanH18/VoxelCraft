@@ -104,17 +104,7 @@ fn door_set(rng: &mut Rng, kind: u8, set: u8, open: bool) -> Vec<f32> {
         (_, 4) => 0.92,
         _ => 1.0,
     };
-    let len = (src.len() as f32 / rate) as usize;
-    let mut out: Vec<f32> = (0..len)
-        .map(|i| {
-            let x = i as f32 * rate;
-            let j = x as usize;
-            let f = x - j as f32;
-            let a = src.get(j).copied().unwrap_or(0.0);
-            let b = src.get(j + 1).copied().unwrap_or(0.0);
-            a + (b - a) * f
-        })
-        .collect();
+    let mut out = dsp::resample(&src, rate);
     match set {
         1 => {
             // Iron: a heavy ring over the knock.

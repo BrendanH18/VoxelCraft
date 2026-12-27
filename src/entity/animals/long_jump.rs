@@ -275,9 +275,7 @@ impl Mob {
             }
             let centre = target.as_dvec3() + DVec3::splat(0.5);
             let mut angles = ANGLES;
-            for i in (1..angles.len()).rev() {
-                angles.swap(i, rng.next_int(i as u32 + 1) as usize);
-            }
+            crate::world::loot::shuffle(&mut angles, rng);
             let Some(vector) = angles.iter().find_map(|&a| jump_vector(w, self.pos, centre, a, shape)) else {
                 continue;
             };

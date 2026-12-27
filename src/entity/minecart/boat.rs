@@ -32,7 +32,7 @@
 use glam::{DVec3, IVec3};
 
 use super::Minecart;
-use crate::knockback::{mth_cos, mth_sin};
+use crate::knockback::{mth_cos, mth_sin, wrap_degrees};
 use crate::physics::{self, BlockSource, Collider};
 use crate::player::fluid::{self, FluidCell};
 use crate::world::block::{Block, Fluid};
@@ -623,18 +623,6 @@ impl Minecart {
         let delta = wrap_degrees(java - self.java_yaw());
         let clamped = delta.clamp(-105.0, 105.0);
         if clamped == delta { yaw } else { (java + clamped - delta + 90.0).to_radians() }
-    }
-}
-
-/// `Mth.wrapDegrees`.
-fn wrap_degrees(a: f32) -> f32 {
-    let w = a % 360.0;
-    if w >= 180.0 {
-        w - 360.0
-    } else if w < -180.0 {
-        w + 360.0
-    } else {
-        w
     }
 }
 

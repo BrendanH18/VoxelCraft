@@ -24,7 +24,7 @@ use rustc_hash::FxHashMap;
 
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I};
-use super::climate::SEA_LEVEL;
+use super::climate::{SEA_LEVEL, lerp};
 use super::gen_cache::GenCache;
 use super::noise::{Perlin, hash3};
 
@@ -190,11 +190,6 @@ fn corners(gx: usize, gy: usize, gz: usize, side: usize) -> [usize; 8] {
 pub struct Profile {
     fine: [Fine; GRID],
     coarse: [Coarse; CGRID],
-}
-
-#[inline]
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }
 
 fn lerp_n<const N: usize>(a: &[f32; N], b: &[f32; N], t: f32) -> [f32; N] {

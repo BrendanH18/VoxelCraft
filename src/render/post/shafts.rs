@@ -7,7 +7,7 @@
 //! pass takes four reads a full-size pixel to bring the light up to size
 //! without carrying it over the edge of anything nearer.
 
-use super::{Kit, Phase, Recording, Stage};
+use super::{Kit, Phase, Recording, Stage, half};
 
 pub(super) const WGSL: &str = view_shader!("passes", "scene", "fullscreen", "sun", "shafts");
 /// The march, two blurs and the add.
@@ -92,21 +92,8 @@ impl Shafts {
     }
 }
 
-/// Half of a view, with a column or row for an odd pixel.
-fn half(size: [u32; 2]) -> [u32; 2] {
-    size.map(|n| n.div_ceil(2).max(1))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn half_size_covers_every_pixel() {
-        assert_eq!(half([1280, 720]), [640, 360]);
-        assert_eq!(half([1281, 1]), [641, 1]);
-    }
-
     /// The two blur passes weigh each place in the order's period alike, so
     /// the stagger can't show as a pattern.
     #[test]

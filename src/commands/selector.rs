@@ -565,9 +565,7 @@ impl Selector {
         match self.sort {
             Sort::Arbitrary => {}
             Sort::Random => {
-                for i in (1..found.len()).rev() {
-                    found.swap(i, rng.next_int(i as u32 + 1) as usize);
-                }
+                crate::world::loot::shuffle(&mut found, rng);
             }
             sort => {
                 let distance = |t: &Target| server.placement(*t).pos.distance_squared(origin);
@@ -692,9 +690,7 @@ impl Selector {
         match self.sort {
             Sort::Arbitrary => {}
             Sort::Random => {
-                for i in (1..found.len()).rev() {
-                    found.swap(i, ctx.rng.bounded(i as u32 + 1) as usize);
-                }
+                crate::world::loot::shuffle(&mut found, ctx.rng);
             }
             sort => found.sort_by(|a, b| {
                 let order = a.pos.distance_squared(origin).total_cmp(&b.pos.distance_squared(origin));

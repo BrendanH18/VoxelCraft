@@ -570,17 +570,7 @@ pub(super) enum Layer {
 
 pub(super) fn kin(k: Kin, call: Call, rng: &mut Rng) -> Vec<f32> {
     let src = super::voices::render(k.base, call, rng);
-    let len = ((src.len() as f32) / k.rate) as usize;
-    let mut out: Vec<f32> = (0..len)
-        .map(|i| {
-            let x = i as f32 * k.rate;
-            let j = x as usize;
-            let f = x - j as f32;
-            let a = src.get(j).copied().unwrap_or(0.0);
-            let b = src.get(j + 1).copied().unwrap_or(0.0);
-            a + (b - a) * f
-        })
-        .collect();
+    let mut out = dsp::resample(&src, k.rate);
     if k.low > 0.0 {
         Biquad::lowpass(k.low, 0.7).run(&mut out);
     }

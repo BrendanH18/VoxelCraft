@@ -216,11 +216,7 @@ impl Me {
 
     /// `SplittableRandom`'s generator (splitmix64).
     fn random(&mut self) -> u64 {
-        self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.rng;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
+        crate::world::noise::splitmix64(&mut self.rng)
     }
 
     pub(super) fn begin_tick(&mut self) {

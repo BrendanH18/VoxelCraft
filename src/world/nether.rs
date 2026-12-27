@@ -27,6 +27,7 @@ use rustc_hash::FxHashMap;
 
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME, ChunkData, index};
+use super::climate::smoothstep;
 use super::fortress::Fortresses;
 use super::nether_biome::{NetherBiome, NetherBiomeSource};
 use super::nether_biome_blocks as nb;
@@ -180,12 +181,6 @@ pub struct NetherGen {
     /// paints them over older generations' chunks).
     pub(super) ruined_portals: super::ruined_portal::RuinedPortals,
     structures: StructureSets,
-}
-
-#[inline]
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// Java's `squeeze` density mapping: `c / 2 - c³ / 24` of `d` clamped to ±1.

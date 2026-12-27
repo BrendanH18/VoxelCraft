@@ -26,6 +26,11 @@ use super::{
     submission::{Pass, Recording},
 };
 
+/// Half of a view, with a column or row for an odd pixel.
+fn half(size: [u32; 2]) -> [u32; 2] {
+    size.map(|n| n.div_ceil(2).max(1))
+}
+
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The most passes a view records, for the GPU timer: the opaque world,
 /// the translucent world, the hands and the resolve, then each stage's own.
@@ -696,6 +701,12 @@ fn world_pass<'e>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn half_size_covers_every_pixel() {
+        assert_eq!(super::half([1280, 720]), [640, 360]);
+        assert_eq!(super::half([1281, 1]), [641, 1]);
+    }
+
     #[test]
     fn a_loading_panel_between_eyes_needs_no_images() {
         let mut views = Vec::new();

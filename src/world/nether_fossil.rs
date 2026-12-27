@@ -248,8 +248,7 @@ pub(super) fn dried_ghast(seed: u64, b: Bounds) -> Option<(IVec3, Block)> {
     // `BoundingBox.getCenter`.
     let c = b.min + span / 2;
     // `Mth.getSeed`.
-    let s = i64::from(c.x.wrapping_mul(3_129_871)) ^ i64::from(c.z).wrapping_mul(116_129_781) ^ i64::from(c.y);
-    let s = s.wrapping_mul(s).wrapping_mul(42_317_861).wrapping_add(s.wrapping_mul(11)) >> 16;
+    let s = super::offset::block_seed(c.x, c.y, c.z);
     let fork = JavaRandom::new(seed as i64).next_long();
     let mut r = JavaRandom::new(s ^ fork);
     if r.next_float() >= 0.5 {

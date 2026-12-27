@@ -255,12 +255,7 @@ impl Mob {
     /// `isWithinMeleeAttackRange`: the attack box (with a vehicle's box
     /// when riding) meets the target's.
     pub(super) fn in_melee_reach(&self, t: &Target) -> bool {
-        let shape = self.shape();
-        let reach = crate::entity::endermite::ATTACK_REACH;
-        (self.pos.x - t.pos.x).abs() < shape.half_width + t.shape.half_width + reach
-            && (self.pos.z - t.pos.z).abs() < shape.half_width + t.shape.half_width + reach
-            && self.pos.y < t.pos.y + t.shape.height
-            && self.pos.y + shape.height > t.pos.y
+        crate::entity::endermite::within_melee(self.pos, self.shape(), t.pos, t.shape)
     }
 
     /// `MeleeAttackGoal.canUse`.

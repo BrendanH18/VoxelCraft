@@ -19,9 +19,7 @@ pub const LOOT_TABLE: &str = "minecraft:chests/spawn_bonus_chest";
 /// `Util.toShuffledList` of a chunk's sixteen blocks from `from`.
 fn shuffled(from: i32, random: &mut JavaRandom) -> [i32; 16] {
     let mut list: [i32; 16] = std::array::from_fn(|i| from + i as i32);
-    for i in (2..=list.len()).rev() {
-        list.swap(i - 1, random.next_bounded(i as i32) as usize);
-    }
+    super::loot::shuffle(&mut list, random);
     list
 }
 

@@ -45,6 +45,7 @@ use super::block::Block;
 use super::fortress::Feature;
 use super::mansion::{Rotation, large_feature_random};
 use super::noise::hash3;
+use super::offset::block_seed;
 use super::structure::Bounds;
 use super::temples::LootTable;
 use super::terrain::Generator;
@@ -156,13 +157,6 @@ pub fn pivoted(rotation: Rotation, p: IVec3) -> IVec3 {
     rotation.pos(p - PIVOT) + PIVOT
 }
 
-/// `Mth.getSeed(x, y, z)`.
-pub fn position_seed(p: IVec3) -> i64 {
-    let mut seed = i64::from(p.x.wrapping_mul(3_129_871)) ^ i64::from(p.z).wrapping_mul(116_129_781) ^ i64::from(p.y);
-    seed = seed.wrapping_mul(seed).wrapping_mul(42_317_861).wrapping_add(seed.wrapping_mul(11));
-    seed >> 16
-}
-
 /// A built wreck: its blocks (template cells already turned and in the
 /// chosen palette, before waterlogging), its chests and its box.
 pub struct Built {
@@ -202,7 +196,8 @@ pub fn build(g: &Generator, s: Start, seed: u64) -> Built {
         (sum / i64::from(size.x * size.z)) as i32
     };
     let position = IVec3::new(corner.x, y, corner.z);
-    let palette = JavaRandom::new(position_seed(position)).next_bounded(templates::PALETTES.len() as i32) as u8;
+    let palette = JavaRandom::new(block_seed(position.x, position.y, position.z))
+        .next_bounded(templates::PALETTES.len() as i32) as u8;
     let mut blocks = Vec::new();
     let mut chests = Vec::new();
     let cells = templates::cells(s.template);

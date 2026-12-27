@@ -52,7 +52,7 @@ fn settings(level: Quality) -> [f32; 4] {
 fn trace_size(level: Quality, size: [u32; 2]) -> [u32; 2] {
     match level {
         Quality::High => size,
-        _ => size.map(|n| n.div_ceil(2).max(1)),
+        _ => super::half(size),
     }
 }
 

@@ -33,6 +33,7 @@ use serde_json::{Value, json};
 use super::block::Block;
 use super::gen5_blocks::{self as g, Potent};
 use super::loot::{Random, Xoroshiro};
+use super::offset::block_seed;
 
 /// `PotentSulfurBlock.ALLOWED_WATER_BLOCKS_ABOVE`.
 pub const ALLOWED_WATER_ABOVE: i32 = 4;
@@ -211,28 +212,13 @@ pub fn gas_box(source: IVec3) -> (DVec3, DVec3) {
     (lo - DVec3::new(2.5, 0.0, 2.5), lo + DVec3::new(3.5, 1.0, 3.5))
 }
 
-/// `Mth.getSeed(x, y, z)`.
-pub fn mth_seed(p: IVec3) -> i64 {
-    let mut seed = i64::from(p.x.wrapping_mul(3_129_871)) ^ i64::from(p.z).wrapping_mul(116_129_781) ^ i64::from(p.y);
-    seed = seed.wrapping_mul(seed).wrapping_mul(42_317_861).wrapping_add(seed.wrapping_mul(11));
-    seed >> 16
-}
-
 /// `geyserPositional(level, pos)`: `new XoroshiroRandomSource(seed ^
 /// GEYSER_SALT).forkPositional().at(pos)`.
 pub fn positional(world_seed: u64, p: IVec3) -> Xoroshiro {
     let seed = world_seed as i64 ^ GEYSER_SALT;
-    // `RandomSupport.upgradeSeedTo128bit`.
-    let mix = |mut z: u64| {
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    };
-    let lo = seed as u64 ^ 0x6a09_e667_f3bc_c909;
-    let hi = lo.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    let mut base = Xoroshiro::from_state(mix(lo), mix(hi));
+    let mut base = Xoroshiro::sequence_of(seed as u64, None);
     let (seed_lo, seed_hi) = (base.next_long(), base.next_long());
-    Xoroshiro::from_state(mth_seed(p) as u64 ^ seed_lo, seed_hi)
+    Xoroshiro::from_state(block_seed(p.x, p.y, p.z) as u64 ^ seed_lo, seed_hi)
 }
 
 /// `nextIntBetweenInclusive`.

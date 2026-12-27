@@ -191,9 +191,7 @@ impl Mob {
                     let target = s.jump_target;
                     let jump = target.and_then(|at| {
                         let mut angles = b::JUMP_ANGLES;
-                        for n in (1..angles.len()).rev() {
-                            angles.swap(n, rng.next_int(n as u32 + 1) as usize);
-                        }
+                        crate::world::loot::shuffle(&mut angles, rng);
                         let at = DVec3::new(at.x, at.y, at.z);
                         angles
                             .into_iter()

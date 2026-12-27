@@ -22,7 +22,7 @@ use voxelcraft::atmosphere::{
 };
 
 use super::super::{DEPTH_FORMAT, EXTRA_SKY, FrameParams, Globals, Quality};
-use super::{Input, Kit, Phase, Recording, Stage};
+use super::{Input, Kit, Phase, Recording, Stage, half};
 
 pub(super) const WGSL: &str =
     view_shader!("passes", "scene", "fullscreen", "sky_common", "color", "fog", "volumetric_clouds");
@@ -345,11 +345,6 @@ fn upload(kit: &Kit, label: &str, side: u32, texels: &[u8]) -> (wgpu::Buffer, wg
     (buffer, view, side)
 }
 
-/// Half of a view, with a column or row for an odd pixel.
-fn half(size: [u32; 2]) -> [u32; 2] {
-    size.map(|n| n.div_ceil(2).max(1))
-}
-
 /// How far the cells' interior distance counts, in cells.
 const DEEP: f32 = 5.0;
 
@@ -423,12 +418,6 @@ fn noise_texels() -> Vec<u8> {
 mod tests {
     use super::super::super::clouds::CloudParams;
     use super::*;
-
-    #[test]
-    fn half_size_covers_every_pixel() {
-        assert_eq!(half([1280, 720]), [640, 360]);
-        assert_eq!(half([1281, 1]), [641, 1]);
-    }
 
     /// The march's stagger is a 2 x 2 order without repeats, and the blurs
     /// read three places with the ends at half weight, which weighs each

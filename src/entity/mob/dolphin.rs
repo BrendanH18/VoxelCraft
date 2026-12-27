@@ -88,8 +88,6 @@ const BREATH_AIR: f32 = 7.0;
 const TREASURE_AIR: f32 = 5.0;
 /// The `FOLLOW_RANGE` attribute (16, the default).
 const FOLLOW_RANGE: f64 = 16.0;
-/// `Mob.DEFAULT_ATTACK_REACH`: `sqrt(2.04) - 0.6`.
-const ATTACK_REACH: f64 = 0.828_285_686_588_256_1;
 
 /// A dolphin's goals. `got_fish` and `hand` are saved (`GotFish` and the
 /// main hand); the rest is transient, as in Java.
@@ -210,10 +208,7 @@ impl<W: MobWorld + ?Sized> Dolphin<'_, W> {
     /// `Mob.isWithinMeleeAttackRange`: the box grown by the default reach
     /// across meets the target's.
     fn in_reach(&self, t: &Target) -> bool {
-        let shape = self.m.shape();
-        let d = t.pos - self.m.pos;
-        let across = shape.half_width + ATTACK_REACH + t.shape.half_width;
-        d.x.abs() < across && d.z.abs() < across && d.y < shape.height && d.y + t.shape.height > 0.0
+        crate::entity::endermite::within_melee(self.m.pos, self.m.shape(), t.pos, t.shape)
     }
 
     fn sees(&self, at: DVec3) -> bool {

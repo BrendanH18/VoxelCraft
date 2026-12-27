@@ -1146,9 +1146,7 @@ impl Mob {
                     .flat_map(|y| (-1..=1).flat_map(move |z| (-1..=1).map(move |x| here + IVec3::new(x, y, z))))
                     .collect();
                 // `Collections.shuffle`.
-                for i in (1..cells.len()).rev() {
-                    cells.swap(i, rng.next_int(i as u32 + 1) as usize);
-                }
+                crate::world::loot::shuffle(&mut cells, rng);
                 if let Some(p) =
                     cells.into_iter().find(|&p| !world.exposed(p) && world.block(p).is_some_and(|b| b.is_solid()))
                 {

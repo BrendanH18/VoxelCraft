@@ -20,12 +20,7 @@ pub mod panorama {
     /// VoxelCraft's faces are square PNGs of this size (Java's are 1024).
     pub const FACE_SIZE: u32 = 1024;
 
-    /// `Mth.wrapDegrees`: an angle in [-180, 180).
-    pub fn wrap_degrees(angle: f32) -> f32 {
-        let a = angle % 360.0;
-        let a = if a >= 180.0 { a - 360.0 } else { a };
-        if a < -180.0 { a + 360.0 } else { a }
-    }
+    pub use crate::knockback::wrap_degrees;
 
     /// The spin after `seconds` of real time at Panorama Scroll Speed
     /// `speed` (0..1), as Java adds `realtimeDeltaTicks * speed * 0.1`.

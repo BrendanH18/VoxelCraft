@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use crate::entity::PlayerId;
 use crate::entity::attributes::{self, Attributes, Operation};
 use crate::entity::holder::Uuid;
+use crate::knockback::wrap_degrees;
 use crate::scoreboard::TeamColor;
 
 /// `WaypointStyleAssets.DEFAULT` and `BOWTIE`.
@@ -627,18 +628,6 @@ pub enum Pitch {
     None,
     Up,
     Down,
-}
-
-/// `Mth.wrapDegrees`.
-fn wrap_degrees(a: f32) -> f32 {
-    let mut a = a % 360.0;
-    if a >= 180.0 {
-        a -= 360.0;
-    }
-    if a < -180.0 {
-        a += 360.0;
-    }
-    a
 }
 
 /// The yaw from the camera to a point, as the three waypoint types

@@ -30,6 +30,7 @@ use super::{Server, Source, Target};
 use crate::enchant::JavaRandom;
 use crate::nbt::{Compound, Tag};
 use crate::world::block::Block;
+use crate::world::offset::block_seed;
 
 mod entities;
 mod files;
@@ -482,20 +483,6 @@ fn create_random(seed: i64) -> JavaRandom {
     }
 }
 
-/// `Mth.wrapDegrees`: an angle in [-180, 180).
-fn wrap_degrees(angle: f32) -> f32 {
-    let a = angle % 360.0;
-    let a = if a >= 180.0 { a - 360.0 } else { a };
-    if a < -180.0 { a + 360.0 } else { a }
-}
-
-/// `Mth.getSeed`.
-fn position_seed(p: IVec3) -> i64 {
-    let seed = i64::from(p.x.wrapping_mul(3_129_871)) ^ i64::from(p.z).wrapping_mul(116_129_781) ^ i64::from(p.y);
-    let seed = seed.wrapping_mul(seed).wrapping_mul(42_317_861).wrapping_add(seed.wrapping_mul(11));
-    seed >> 16
-}
-
 /// Keep the chosen palette and its random source together while checking
 /// all destination chunks. Never reroll the palette between check and use.
 struct Placement<'a> {
@@ -579,7 +566,7 @@ impl Server<'_> {
         let count = t.palettes.len() as i32;
         let palette = match &mut rot {
             Some(r) => r.next_bounded(count),
-            None => JavaRandom::new(position_seed(origin)).next_bounded(count),
+            None => JavaRandom::new(block_seed(origin.x, origin.y, origin.z)).next_bounded(count),
         };
         let blocks = &t.palettes[palette as usize];
         if (blocks.is_empty() && t.entities.is_empty()) || t.size.min_element() < 1 {
@@ -745,6 +732,6 @@ mod tests {
         assert_eq!(transform(p, Mirror::FrontBack, Rotation::Clockwise180), IVec3::new(2, 1, -3));
         let v = DVec3::new(0.5, 0.0, 0.25);
         assert_eq!(transform_vec(v, Mirror::None, Rotation::Clockwise90), DVec3::new(0.75, 0.0, 0.5));
-        assert_eq!(position_seed(IVec3::ZERO), 0);
+        assert_eq!(block_seed(0, 0, 0), 0);
     }
 }

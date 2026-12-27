@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use glam::IVec3;
 
-use super::{Mirror, Rotation, Server, position_seed, structure::Stored, transform};
+use super::{Mirror, Rotation, Server, block_seed, structure::Stored, transform};
 use crate::commands::run;
 use crate::datapack::DataPacks;
 use crate::enchant::JavaRandom;
@@ -88,7 +88,7 @@ impl Piece {
 }
 
 fn palette<T>(palettes: &[T], at: IVec3) -> &T {
-    let i = JavaRandom::new(position_seed(at)).next_bounded(palettes.len() as i32);
+    let i = JavaRandom::new(block_seed(at.x, at.y, at.z)).next_bounded(palettes.len() as i32);
     &palettes[i as usize]
 }
 

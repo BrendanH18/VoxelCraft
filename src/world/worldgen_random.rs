@@ -19,13 +19,6 @@ pub const UNDERGROUND_DECORATION: i32 = 7;
 /// `GenerationStep.Decoration.VEGETAL_DECORATION.ordinal()`.
 pub const VEGETAL_DECORATION: i32 = 9;
 
-/// `RandomSupport.mixStafford13`.
-fn mix(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
 pub struct WorldgenRandom(Xoroshiro);
 
 impl WorldgenRandom {
@@ -37,9 +30,7 @@ impl WorldgenRandom {
 
     /// `XoroshiroRandomSource.setSeed` (`RandomSupport.upgradeSeedTo128bit`).
     pub fn set_seed(&mut self, seed: i64) {
-        let lo = seed as u64 ^ 0x6a09_e667_f3bc_c909;
-        let hi = lo.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        self.0 = Xoroshiro::from_state(mix(lo), mix(hi));
+        self.0 = Xoroshiro::sequence_of(seed as u64, None);
     }
 
     /// `WorldgenRandom.next`.
@@ -106,6 +97,7 @@ impl WorldgenRandom {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::loot::mix;
 
     /// Values from Java 26.3: `new WorldgenRandom(new XoroshiroRandomSource(0))`
     /// draws its first `nextLong` from Xoroshiro128++ seeded with

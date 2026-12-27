@@ -12,6 +12,7 @@
 
 use super::super::{EXTRA_CAMERA, FrameParams, Globals};
 use super::{FORMAT, Kit, Phase, Quality, Recording, Stage};
+use crate::world::climate::{lerp, smoothstep};
 use crate::world::terrain::Dimension;
 use voxelcraft::atmosphere::Medium;
 
@@ -183,15 +184,6 @@ impl Grade {
             saturation: 1.0 + strength * saturation,
         }
     }
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// One view's images: the measuring grid and the two states.

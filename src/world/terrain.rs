@@ -23,7 +23,7 @@ use rustc_hash::FxHashMap;
 use super::block::Block;
 use super::caves::{AquiferCell, AquiferCells, CaveNodes, Caves};
 use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME, ChunkData, index};
-use super::climate::ClimateNoise;
+use super::climate::{ClimateNoise, smoothstep};
 use super::gen_cache::GenCache;
 use super::noise::{Perlin, hash_f, hash3};
 use super::ore::{ChunkVeins, VeinNoise};
@@ -633,12 +633,6 @@ pub struct Generator {
     feature: Perlin,
     /// Generation 3's stand-in for Java's `surface_swamp` noise (FE-01).
     swamp: Perlin,
-}
-
-#[inline]
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// Badlands strata, bottom to top, as terracotta colours (see

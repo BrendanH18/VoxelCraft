@@ -62,9 +62,7 @@ fn trail(m: &super::Mob, heart: IVec3, to_creaking: bool, rng: &mut Rng) -> Requ
 }
 fn shuffled(rng: &mut Rng) -> [usize; 6] {
     let mut a = [0, 1, 2, 3, 4, 5];
-    for i in (1..6).rev() {
-        a.swap(i, rng.next_int(i as u32 + 1) as usize);
-    }
+    crate::world::loot::shuffle(&mut a, rng);
     a
 }
 fn spread_resin(w: &mut World, p: IVec3, rng: &mut Rng) -> bool {

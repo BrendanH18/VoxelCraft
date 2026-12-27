@@ -10,7 +10,7 @@
 //! by each pixel's own distance, with one depth read and one filtered
 //! colour read. At 1080 lines Medium blurs up to 6.5 pixels and High 11.
 
-use super::{FORMAT, Kit, Phase, Recording, Stage};
+use super::{FORMAT, Kit, Phase, Recording, Stage, half};
 
 pub(super) const WGSL: &str = view_shader!("passes", "scene", "fullscreen", "camera", "focus");
 
@@ -91,20 +91,9 @@ impl Focus {
     }
 }
 
-/// Half of a view, with a column or row for an odd pixel.
-fn half(size: [u32; 2]) -> [u32; 2] {
-    size.map(|n| n.div_ceil(2).max(1))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn half_size_covers_every_pixel() {
-        assert_eq!(half([1920, 1080]), [960, 540]);
-        assert_eq!(half([1281, 1]), [641, 1]);
-    }
 
     /// The gather's reads fill its disc evenly, nearest first, so a pixel
     /// with a little blur still has reads inside it, and High's hexagon

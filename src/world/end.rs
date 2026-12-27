@@ -81,7 +81,7 @@ impl Pillar {
 pub fn java_spikes(seed: u64) -> [Pillar; 10] {
     let key = crate::enchant::JavaRandom::new(seed as i64).next_long() & 0xFFFF;
     let mut sizes: [i32; 10] = std::array::from_fn(|i| i as i32);
-    java_shuffle(&mut sizes, &mut crate::enchant::JavaRandom::new(key));
+    super::loot::shuffle(&mut sizes, &mut crate::enchant::JavaRandom::new(key));
     std::array::from_fn(|i| {
         let a = 2.0 * (-std::f64::consts::PI + std::f64::consts::PI / 10.0 * i as f64);
         let size = sizes[i];
@@ -96,20 +96,12 @@ pub fn java_spikes(seed: u64) -> [Pillar; 10] {
     })
 }
 
-/// `Util.shuffle`: from the end, swap each slot with one drawn below it.
-fn java_shuffle<T>(list: &mut [T], rng: &mut crate::enchant::JavaRandom) {
-    for i in (2..=list.len()).rev() {
-        let j = rng.next_bounded(i as i32) as usize;
-        list.swap(i - 1, j);
-    }
-}
-
 /// `EnderDragonFight.init`'s gateway list, `0..20` shuffled by the world
 /// seed's `SingleThreadedRandomSource`, in the order kills use it
 /// (`spawnNewGateway` takes from the end).
 pub fn java_gateway_order(seed: u64) -> [usize; 20] {
     let mut list: [usize; 20] = std::array::from_fn(|i| i);
-    java_shuffle(&mut list, &mut crate::enchant::JavaRandom::new(seed as i64));
+    super::loot::shuffle(&mut list, &mut crate::enchant::JavaRandom::new(seed as i64));
     list.reverse();
     list
 }

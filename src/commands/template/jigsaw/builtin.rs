@@ -152,7 +152,7 @@ impl Entry {
             depth: 0,
             ground_y: piece.origin.y,
             junctions: None,
-            seed: world.generator.seed ^ position_seed(piece.origin) as u64,
+            seed: world.generator.seed ^ block_seed(piece.origin.x, piece.origin.y, piece.origin.z) as u64,
         };
         let style = match t.name.split('/').nth(1) {
             Some("desert") => village::Style::Desert,
