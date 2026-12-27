@@ -2,7 +2,7 @@
 pub mod bucket;
 use crate::{
     entity::{Entities, PlayerId, targets::Key},
-    inventory::{Inventory, Stack},
+    inventory::{Inventory, OFFHAND, Stack},
     item::Item,
     player::Player,
     world::{Crosshair, World},
@@ -104,7 +104,7 @@ pub struct ItemUse<'a> {
 pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, reach: Reach) -> bool {
     let targets = reach.targets(item_use.player, world, entities);
     let sneaking = item_use.player.sneaking;
-    use_animal_at(item_use, world, entities, targets, sneaking)
+    use_animal_at(item_use, world, entities, targets, sneaking, false)
 }
 
 /// A session supplies the sneak input for this click, which can precede
@@ -115,6 +115,7 @@ pub(crate) fn use_animal_at(
     entities: &mut Entities,
     targets: Targets,
     sneaking: bool,
+    hands_swapped: bool,
 ) -> bool {
     let ItemUse { player, inventory, slot, creative, owner, spare_block } = item_use;
     let held = inventory.get(slot);
@@ -161,14 +162,13 @@ pub(crate) fn use_animal_at(
         }
         match action {
             crate::entity::mooshroom::Use::Exchange(stack) => {
-                // Java's bowl overload disables Creative duplicate suppression,
-                // while ItemStack.consume still keeps the bowl in Creative.
-                if creative && held.is_some_and(|s| s.item == Item::BOWL) {
-                    if inventory.add_stack(stack) != 0 {
-                        entities.throw(stack, player.eye(), player.forward().as_dvec3());
-                    }
+                let hand = HeldSlot { inventory, slot, hands_swapped };
+                // MushroomCow disables Creative duplicate suppression for
+                // stew. A bucket still follows AbstractCow's milk rule.
+                if held.is_some_and(|s| s.item == Item::BOWL) {
+                    hand.consume_and_place(stack, creative, entities, player);
                 } else {
-                    exchange_stack(inventory, slot, stack, creative, entities, player);
+                    hand.exchange_stack(stack, creative, entities, player);
                 }
             }
             crate::entity::mooshroom::Use::Shear if !creative => {
@@ -233,7 +233,10 @@ pub(crate) fn use_animal_at(
             Use::Lit { charge: false } | Use::Sheared if !creative => {
                 inventory.wear(slot, 1);
             }
-            Use::Bucketed(filled) => exchange_stack(inventory, slot, filled, creative, entities, player),
+            // Bucketable.bucketMobPickup allows repeated Creative captures.
+            Use::Bucketed(filled) => {
+                HeldSlot { inventory, slot, hands_swapped }.consume_and_place(filled, creative, entities, player);
+            }
             _ => {}
         }
         return true;
@@ -254,13 +257,12 @@ pub(crate) fn use_animal_at(
     if let Some(used) = entities.use_nautilus(index, held, owner) {
         use crate::entity::nautilus::Use;
         match used {
-            Use::Ate { bucket } | Use::Tamed { bucket, .. } if !creative => {
-                if bucket {
-                    // `usePlayerItem`: fish buckets leave a water bucket.
-                    exchange(inventory, slot, Item::WATER_BUCKET, false, entities, player);
-                } else {
-                    inventory.take_one(slot);
-                }
+            Use::Ate { bucket: true } | Use::Tamed { bucket: true, .. } => {
+                // AbstractNautilus.usePlayerItem returns water even in Creative.
+                HeldSlot { inventory, slot, hands_swapped }.exchange(Item::WATER_BUCKET, creative, entities, player);
+            }
+            Use::Ate { .. } | Use::Tamed { .. } if !creative => {
+                inventory.take_one(slot);
             }
             Use::Sheared if !creative => {
                 inventory.wear(slot, 1);
@@ -270,10 +272,10 @@ pub(crate) fn use_animal_at(
         return true;
     }
     let Some(result) = entities.use_animal_with_materials(index, held, owner, creative) else { return false };
-    if result && !creative {
+    if result {
         if held.is_some_and(|s| s.item == Item::TROPICAL_FISH_BUCKET) {
-            exchange(inventory, slot, Item::WATER_BUCKET, false, entities, player);
-        } else {
+            HeldSlot { inventory, slot, hands_swapped }.exchange(Item::WATER_BUCKET, creative, entities, player);
+        } else if !creative {
             inventory.take_one(slot);
         }
     }
@@ -289,14 +291,20 @@ pub fn use_mob(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, re
         entities,
         targets,
         player.sneaking,
+        false,
     ) {
         return true;
     }
-    use_mob_at(ItemUse { player, inventory, slot, creative, owner, spare_block }, entities, targets.mob())
+    use_mob_at(ItemUse { player, inventory, slot, creative, owner, spare_block }, entities, targets.mob(), false)
 }
 
 /// The remaining mob uses after animal interaction has passed.
-pub(crate) fn use_mob_at(item_use: ItemUse<'_>, entities: &mut Entities, mob: Option<usize>) -> bool {
+pub(crate) fn use_mob_at(
+    item_use: ItemUse<'_>,
+    entities: &mut Entities,
+    mob: Option<usize>,
+    hands_swapped: bool,
+) -> bool {
     let ItemUse { player, inventory, slot, creative, owner, .. } = item_use;
     let Some(index) = mob else { return false };
     let Some(held) = inventory.get(slot) else { return false };
@@ -346,7 +354,7 @@ pub(crate) fn use_mob_at(item_use: ItemUse<'_>, entities: &mut Entities, mob: Op
             _ => None,
         };
         if let Some(cue) = cue {
-            exchange(inventory, slot, Item::MILK_BUCKET, creative, entities, player);
+            HeldSlot { inventory, slot, hands_swapped }.exchange(Item::MILK_BUCKET, creative, entities, player);
             // R16b: `AbstractCow.mobInteract`'s `COW_MILK`, at the player.
             entities.play_cue_at(cue, player.pos + glam::DVec3::Y);
             return true;
@@ -461,6 +469,12 @@ impl HeldSlot<'_> {
         {
             return;
         }
+        self.consume_and_place(result, creative, entities, player);
+    }
+
+    /// ItemUtils.createFilledResult with limitCreativeStackSize disabled.
+    /// Creative keeps the input and gets a new result on every use.
+    pub(crate) fn consume_and_place(self, result: Stack, creative: bool, entities: &mut Entities, player: &Player) {
         if !creative {
             self.inventory.take_one(self.slot);
         }
@@ -469,22 +483,34 @@ impl HeldSlot<'_> {
 
     /// After the caller consumes the input, replace an emptied hand first.
     /// Creative inventory overflow is discarded by `Inventory.add`.
-    pub(crate) fn place_result(self, mut result: Stack, creative: bool, entities: &mut Entities, player: &Player) {
+    pub(crate) fn place_result(self, result: Stack, creative: bool, entities: &mut Entities, player: &Player) {
+        if let Some(left) = self.insert_result(result, creative) {
+            entities.throw(left, player.eye(), player.forward().as_dvec3());
+        }
+    }
+
+    /// Returns only the part the caller must drop.
+    #[must_use]
+    pub(crate) fn insert_result(self, mut result: Stack, creative: bool) -> Option<Stack> {
         let Self { inventory, slot, hands_swapped } = self;
         if inventory.get(slot).is_none() {
             *inventory.slot_mut(slot) = Some(result);
-            return;
+            return None;
         }
-        // Inventory.getSlotWithRemainingSpace tries the other hand before
-        // the grid. It cannot put a new stack into an empty off-hand.
-        if let Some(other) = &mut inventory.offhand
-            && other.stacks_with(&result)
-        {
-            let moved = result.count.min(other.max().saturating_sub(other.count));
-            other.count += moved;
-            result.count -= moved;
-            if result.count == 0 {
-                return;
+        // Inventory.getSlotWithRemainingSpace tries the real main hand,
+        // then the off hand, then the grid. A use remainder can even match
+        // the stack that produced it. Empty slots are chosen in grid order.
+        let hands = if hands_swapped { [OFFHAND, slot] } else { [slot, OFFHAND] };
+        for index in hands {
+            if let Some(stack) = inventory.slot_mut(index)
+                && stack.stacks_with(&result)
+            {
+                let moved = result.count.min(stack.max().saturating_sub(stack.count));
+                stack.count += moved;
+                result.count -= moved;
+                if result.count == 0 {
+                    return None;
+                }
             }
         }
         if hands_swapped {
@@ -494,9 +520,7 @@ impl HeldSlot<'_> {
         if hands_swapped {
             inventory.swap_offhand(slot);
         }
-        if left != 0 && !creative {
-            entities.throw(Stack { count: left, ..result }, player.eye(), player.forward().as_dvec3());
-        }
+        (!creative && left != 0).then_some(Stack { count: left, ..result })
     }
 }
 

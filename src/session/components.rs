@@ -4,9 +4,10 @@
 
 use super::PlayerSession;
 use crate::entity::Entities;
+use crate::inventory::Stack;
 use crate::inventory::own::ConsumeEffect;
-use crate::inventory::{OFFHAND, Stack};
 use crate::simulation::effects::Effect;
+use crate::survival_items::HeldSlot;
 
 /// Named sounds one player may have waiting.
 const MOST_SOUNDS: usize = 16;
@@ -99,18 +100,10 @@ impl PlayerSession {
     /// inventory, else on the ground.
     pub(super) fn leave_remainder(&mut self, slot: usize, before: &Stack, entities: &mut Entities) {
         let Some(left) = before.remainder() else { return };
-        let hand = if slot == OFFHAND { &mut self.inventory.offhand } else { &mut self.inventory.slots[slot] };
-        match hand {
-            // Another item is in the hand's place: the use changed it.
-            Some(now) if now.count >= before.count => {}
-            Some(_) => {
-                let rest = self.inventory.add_stack(left);
-                if rest > 0 {
-                    let out = Stack { count: rest, ..left };
-                    entities.throw(out, self.player.eye(), self.player.forward().as_dvec3());
-                }
-            }
-            None => *hand = Some(left),
+        if self.inventory.get(slot).is_some_and(|now| now.count >= before.count) {
+            return;
         }
+        let hand = HeldSlot { inventory: &mut self.inventory, slot, hands_swapped: self.clicks.off };
+        hand.place_result(left, false, entities, &self.player);
     }
 }

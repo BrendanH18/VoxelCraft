@@ -7,31 +7,29 @@ use super::PlayerSession;
 use crate::entity::Entities;
 use crate::inventory::{Lodestone, Stack};
 use crate::item::Item;
+use crate::survival_items::HeldSlot;
 use crate::world::World;
 
 impl PlayerSession {
     /// `CompassItem.useOn`: a compass used on a lodestone points to it. A
-    /// lone compass outside creative becomes the lodestone compass; otherwise
-    /// one copy (keeping its name and enchantments) is split off into the
-    /// inventory, or dropped when it doesn't fit. A lodestone compass can be
-    /// locked again. `false` when this isn't a compass on a lodestone.
+    /// lone compass outside Creative becomes the lodestone compass. Otherwise
+    /// one copy (keeping its name and enchantments) goes into the inventory,
+    /// or drops on Survival overflow. A lodestone compass can be locked again.
+    /// `false` when this isn't a compass on a lodestone.
     pub fn lock_compass(&mut self, world: &World, entities: &mut Entities, slot: usize, pos: IVec3) -> bool {
         let Some(stack) = self.inventory.get(slot) else { return false };
         if stack.item != Item::COMPASS || world.get_block(pos) != Some(crate::world::utilities::LODESTONE) {
             return false;
         }
         let tracker = Some(Lodestone { target: Some((pos, world.generator.dimension)) });
-        let creative = self.mode.is_creative();
-        if !creative && stack.count == 1 {
-            self.inventory.slots[slot] = Some(Stack { lodestone: tracker, ..stack });
-            return true;
-        }
         let compass = Stack { count: 1, lodestone: tracker, ..stack };
-        if !creative {
-            self.inventory.take_one(slot);
-        }
-        if self.inventory.add_stack(compass) > 0 {
-            entities.throw(compass, self.player.eye(), self.player.forward().as_dvec3());
+        let creative = self.mode.is_creative();
+        let hand = HeldSlot { inventory: &mut self.inventory, slot, hands_swapped: self.clicks.off };
+        hand.consume_and_place(compass, creative, entities, &self.player);
+        // Java 26.4.1 ServerPlayerGameMode.useItemOn restores the Creative
+        // count even if Inventory.add merged the copy into this very stack.
+        if creative {
+            *self.inventory.slot_mut(slot) = Some(stack);
         }
         true
     }

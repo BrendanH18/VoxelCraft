@@ -12,8 +12,7 @@ use crate::{
     event_cues::Cue,
     inventory::{HOTBAR_SLOTS, Stack},
     item::{Item, ToolKind},
-    survival_items,
-    survival_items::bucket,
+    survival_items::{self, HeldSlot, bucket},
     world::{
         Crosshair, World,
         block::{Block, Facing, Shaped},
@@ -1237,6 +1236,7 @@ impl PlayerSession {
             entities,
             targets,
             ctx.sneaking,
+            self.clicks.off,
         );
         entities.return_sequences(world);
         if used {
@@ -1245,7 +1245,13 @@ impl PlayerSession {
         // AbstractFish.mobInteract picks the creature at entity reach,
         // before a block can take the click or BucketItem.use can pour.
         if let Some(i) = targets.mob()
-            && entities.capture_water_creature_at(i, &mut self.inventory, slot, creative, eye, dir)
+            && entities.capture_water_creature_at(
+                i,
+                HeldSlot { inventory: &mut self.inventory, slot, hands_swapped: self.clicks.off },
+                creative,
+                eye,
+                dir,
+            )
         {
             return Ok(Some(Used::Bucket(bucket::Effect::Creature)));
         }
@@ -1348,6 +1354,7 @@ impl PlayerSession {
             },
             entities,
             targets.mob(),
+            self.clicks.off,
         );
         entities.return_sequences(world);
         if used {
@@ -1426,16 +1433,8 @@ impl PlayerSession {
             let pos = self.player.pos.floor().as_ivec3();
             let data = crate::world::maps::MapData::fresh(pos.x, pos.z, 0, world.generator.dimension, true, false);
             let filled = world.maps.create(data, Item::FILLED_MAP);
-            if !self.mode.is_creative() && self.inventory.get(slot).unwrap().count == 1 {
-                self.inventory.slots[slot] = Some(filled);
-            } else {
-                if !self.mode.is_creative() {
-                    self.inventory.take_one(slot);
-                }
-                if self.inventory.add_stack(filled) > 0 {
-                    entities.throw(filled, self.player.eye(), self.player.forward().as_dvec3());
-                }
-            }
+            let hand = HeldSlot { inventory: &mut self.inventory, slot, hands_swapped: self.clicks.off };
+            hand.consume_and_place(filled, self.mode.is_creative(), entities, &self.player);
             return Ok(Some(Used::MapCreated));
         }
         // v0.18 Track 4: `SpawnEggItem.useOn` and `use`.
@@ -1448,7 +1447,7 @@ impl PlayerSession {
         if self.inventory.get(slot).is_some_and(|s| bucket::handles(s.item))
             && let Some(effect) = bucket::use_item(
                 &self.player,
-                survival_items::HeldSlot { inventory: &mut self.inventory, slot, hands_swapped: self.clicks.off },
+                HeldSlot { inventory: &mut self.inventory, slot, hands_swapped: self.clicks.off },
                 self.mode,
                 world,
                 entities,
@@ -1910,10 +1909,11 @@ impl PlayerSession {
                     *tool_broken = Some(Item::SHEARS);
                 }
             } else {
-                // BeehiveBlock shrinks bottles even for creative players.
+                // BeehiveBlock shrinks bottles even for Creative players.
+                // Inventory.add still reports success on Creative overflow.
                 self.inventory.take_one(slot);
-                survival_items::HeldSlot { inventory: &mut self.inventory, slot, hands_swapped: self.clicks.off }
-                    .place_result(Stack::new(Item::HONEY_BOTTLE, 1), creative, entities, &self.player);
+                let hand = HeldSlot { inventory: &mut self.inventory, slot, hands_swapped: self.clicks.off };
+                hand.place_result(Stack::new(Item::HONEY_BOTTLE, 1), creative, entities, &self.player);
             }
             return Ok(Some(Used::Harvested { cell: pos }));
         }
@@ -2380,9 +2380,7 @@ impl PlayerSession {
             return None;
         }
         let (pos, face) = self.block_target_with(world, slot)?;
-        // A `use_remainder` of the stack's own is left by `after_use`.
         let stack = self.inventory.get(slot)?;
-        let bottle = stack.remainder().filter(|_| stack.own().is_none_or(|o| o.use_remainder.is_none()));
         if !world.water_potion_onto(pos, face) {
             return None;
         }
@@ -2390,12 +2388,9 @@ impl PlayerSession {
             return Some(Used::Mudded { cell: pos });
         }
         self.inventory.take_one(slot);
-        if let Some(bottle) = bottle {
-            if self.inventory.get(slot).is_none() {
-                self.inventory.slots[slot] = Some(bottle);
-            } else if self.inventory.add_stack(bottle) > 0 {
-                entities.throw(bottle, self.player.eye(), self.player.forward().as_dvec3());
-            }
+        // A stack's explicit use_remainder is handled once by after_use.
+        if stack.own().is_none_or(|o| o.use_remainder.is_none()) {
+            self.leave_remainder(slot, &stack, entities);
         }
         Some(Used::Mudded { cell: pos })
     }
