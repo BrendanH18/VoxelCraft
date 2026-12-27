@@ -142,7 +142,7 @@ pub fn in_wall<W: BlockSource + ?Sized>(world: &W, eye: DVec3, width: f64) -> bo
 }
 
 /// The cells a box is in.
-fn cells(min: DVec3, max: DVec3) -> impl Iterator<Item = IVec3> {
+pub(super) fn cells(min: DVec3, max: DVec3) -> impl Iterator<Item = IVec3> {
     let (lo, hi) = (min.floor().as_ivec3(), max.floor().as_ivec3());
     (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).flat_map(move |z| (lo.x..=hi.x).map(move |x| IVec3::new(x, y, z))))
 }

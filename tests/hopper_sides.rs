@@ -295,6 +295,90 @@ fn hopper_cart_pulls_into_an_earlier_gap_before_a_matching_stack() {
 }
 
 #[test]
+fn an_empty_pot_stops_the_cart_from_sucking_above_but_not_from_collecting_at_its_sides() {
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let pos = HOPPER.as_dvec3() + DVec3::new(0.75, 0.0625, 0.5);
+    let id = e.spawn_cart(CartKind::Hopper, pos);
+    let pot = HOPPER + IVec3::Y;
+    w.set_block(pot, DECORATED_POT);
+    let stick = Stack::new(Item::STICK, 1);
+    let gold = Stack::new(Item::GOLD_INGOT, 3);
+    let gem = Stack::new(Item::DIAMOND, 1);
+    let mut rng = voxelcraft::entity::Rng::new(3);
+    // One stack above the rim, one by the adjacent side of the moving cart.
+    e.items.push(ItemEntity::new(stick, pos + DVec3::Y * 1.1, DVec3::ZERO, 0.0, &mut rng));
+    e.items.push(ItemEntity::new(gold, pos + DVec3::new(0.8, 0.2, 0.), DVec3::ZERO, 99.0, &mut rng));
+    assert!(w.decorated_pot_insert(pot, gem));
+    w.tick_automation_entities(&mut e);
+    assert_eq!(w.decorated_pot_item(pot), None);
+    assert_eq!(e.cart(id).unwrap().slots[0], Some(gem));
+    assert_eq!(e.items.len(), 2, "one successful pickup per pass");
+    w.tick_automation_entities(&mut e);
+    assert_eq!(e.cart(id).unwrap().slots[1], Some(gold));
+    assert_eq!(e.items.len(), 1);
+    assert_eq!(e.items[0].stack, stick);
+    w.tick_automation_entities(&mut e);
+    assert_eq!(e.items.len(), 1, "the empty pot still blocks the upper box");
+    w.set_block(pot, Block::AIR);
+    w.tick_automation_entities(&mut e);
+    assert_eq!(e.cart(id).unwrap().slots[2], Some(stick));
+    assert!(e.items.is_empty());
+}
+
+#[test]
+fn a_hopper_cart_checks_a_moving_one_block_source_box_before_loose_items() {
+    let mut w = world();
+    let mut e = Entities::new(1);
+    // Higher on a slope, floor(cart.y + 1.5) is two cells above its rail.
+    let pos = HOPPER.as_dvec3() + DVec3::new(0.9, 0.625, 0.5);
+    let lower = e.spawn_cart(CartKind::Hopper, pos);
+    let upper = e.spawn_cart(CartKind::Chest, pos + DVec3::new(0.9, 1.0, 0.0));
+    let pot = HOPPER + IVec3::Y * 2;
+    w.set_block(pot, DECORATED_POT);
+    let stick = Stack::new(Item::STICK, 1);
+    let gold = Stack::new(Item::GOLD_INGOT, 1);
+    assert!(w.decorated_pot_insert(pot, stick));
+    e.cart_mut(upper).unwrap().slots[3] = Some(Stack { count: 2, ..gold });
+    let mut rng = voxelcraft::entity::Rng::new(1);
+    e.items.push(ItemEntity::new(stick, pos + DVec3::Y * 1.2, DVec3::ZERO, 0.0, &mut rng));
+    w.tick_automation_entities(&mut e);
+    assert_eq!(e.cart(lower).unwrap().slots[0], Some(stick));
+    w.tick_automation_entities(&mut e);
+    assert_eq!(e.cart(lower).unwrap().slots[1], None, "the pot takes priority over the other cart");
+    w.set_block(pot, Block::AIR);
+    w.tick_automation_entities(&mut e);
+    assert_eq!(e.cart(lower).unwrap().slots[1], Some(gold));
+    assert_eq!(e.cart(upper).unwrap().slots[3], Some(gold));
+    assert_eq!(e.items.len(), 1);
+}
+
+#[test]
+fn hopper_cart_suction_follows_the_cart_and_needs_positive_item_overlap() {
+    for (offset, taken) in [
+        (DVec3::new(0.624, 1.8, 0.), true),
+        (DVec3::new(0.625, 1.8, 0.), false),
+        (DVec3::new(0., 2.0, 0.), false),
+        (DVec3::new(0., 1.999, 0.), true),
+        (DVec3::new(0., -0.25, 0.), false),
+        (DVec3::new(0., -0.249, 0.), true),
+        (DVec3::new(0.87, 0.1, 0.), false),
+    ] {
+        let mut w = world();
+        let mut e = Entities::new(1);
+        let pos = HOPPER.as_dvec3() + DVec3::new(0.875, 0.0625, 0.5);
+        let id = e.spawn_cart(CartKind::Hopper, pos);
+        w.set_block(HOPPER + IVec3::Y, Block::STONE);
+        let mut rng = voxelcraft::entity::Rng::new(1);
+        let stack = Stack::new(Item::STICK, 1);
+        e.items.push(ItemEntity::new(stack, pos + offset, DVec3::ZERO, 0.0, &mut rng));
+        w.tick_automation_entities(&mut e);
+        assert_eq!(e.items.is_empty(), taken, "{offset:?}");
+        assert_eq!(e.cart(id).unwrap().slots[0], taken.then_some(stack), "{offset:?}");
+    }
+}
+
+#[test]
 fn hopper_cart_collects_loose_items_in_slot_order_and_leaves_only_overflow() {
     let mut w = world();
     let mut e = Entities::new(1);
