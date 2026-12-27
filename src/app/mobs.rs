@@ -7,7 +7,7 @@ use glam::{DVec3, IVec3};
 
 use crate::audio::SoundSource;
 use crate::audio::sounds::{Call, Sound, Voice};
-use crate::entity::{self, Entities, EntityEvent, MobKind, MobSound, PlayerId, Target};
+use crate::entity::{self, BlastOrigin, Entities, EntityEvent, MobKind, MobSound, PlayerId, Target};
 use crate::simulation::damage::Cause;
 use voxelcraft::commands::SOUND_SOURCES;
 use voxelcraft::commands::sound::NamedSound;
@@ -119,14 +119,6 @@ impl Mobs {
     }
 }
 
-/// What a blast spares ([`Game::explode_blocks`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Spared {
-    Nothing,
-    Rails,
-    NetherPortals,
-}
-
 /// v1.13 Track 6: what a blast does besides hurting.
 #[derive(Clone, Copy)]
 struct Breaks {
@@ -134,7 +126,7 @@ struct Breaks {
     silent: bool,
     /// False: no block breaks (`ExplosionInteraction.NONE`).
     blocks: bool,
-    spared: Spared,
+    origin: BlastOrigin,
     /// It sets fires whatever its cause.
     fire: bool,
     /// It posts the `explode` game event first.
@@ -142,7 +134,8 @@ struct Breaks {
 }
 
 impl Breaks {
-    const ALL: Breaks = Breaks { blocks: true, spared: Spared::Nothing, fire: false, vibrates: false, silent: false };
+    const ALL: Breaks =
+        Breaks { blocks: true, origin: BlastOrigin::Ordinary, fire: false, vibrates: false, silent: false };
     /// [`Breaks::ALL`] of a blast in the level (`ServerExplosion.explode`).
     const EVENT: Breaks = Breaks { vibrates: true, ..Breaks::ALL };
 }
@@ -1252,12 +1245,12 @@ impl Game {
                 EntityEvent::Explosion { center, power, cause, credit_player, silent } => {
                     self.explosion_event(center, power, cause, credit_player, silent)
                 }
-                EntityEvent::CartExplosion { center, power, spares_rails } => {
-                    let spared = if spares_rails { Spared::Rails } else { Spared::Nothing };
-                    self.explode_blocks(center, power, Cause::TNT, false, Breaks { spared, ..Breaks::EVENT });
+                EntityEvent::CartExplosion { center, power, spares_rails, cause, credit_player } => {
+                    let origin = BlastOrigin::Cart { spares_rails };
+                    self.explode_blocks(center, power, cause, credit_player, Breaks { origin, ..Breaks::EVENT });
                 }
                 EntityEvent::PortalTntExplosion { center, power, cause, credit_player, silent } => {
-                    let breaks = Breaks { spared: Spared::NetherPortals, silent, ..Breaks::EVENT };
+                    let breaks = Breaks { origin: BlastOrigin::PortalTnt, silent, ..Breaks::EVENT };
                     self.explode_blocks(center, power, cause, credit_player, breaks);
                 }
                 EntityEvent::WindBurst(burst) => self.wind_burst(&burst),
@@ -2303,11 +2296,11 @@ impl Game {
         blast.destroys_blocks &= breaks.blocks;
         // TNT never sets fires, whoever lit it (its text may name a ghast).
         let fire = breaks.fire || !cause.tnt && self.gamerules.explosion_fire(cause.text);
-        let find = |world: &mut crate::world::World, wanted: bool| match (wanted, breaks.spared) {
+        let find = |world: &mut crate::world::World, wanted: bool| match (wanted, breaks.origin) {
             (false, _) => Vec::new(),
-            (true, Spared::Nothing) => world.exploded_cells(center, power),
-            (true, Spared::Rails) => world.rail_sparing_exploded_cells(center, power),
-            (true, Spared::NetherPortals) => world.portal_sparing_exploded_cells(center, power),
+            (true, BlastOrigin::Cart { spares_rails: true }) => world.rail_sparing_exploded_cells(center, power),
+            (true, BlastOrigin::PortalTnt) => world.portal_sparing_exploded_cells(center, power),
+            (true, _) => world.exploded_cells(center, power),
         };
         // v1.13 Track 5: a mod can refuse the whole blast.
         let source = voxelcraft::rules::ExplosionSource::of(cause);
@@ -2335,7 +2328,8 @@ impl Game {
         // v1.0 gap Track 8f: whoever was behind the blast (TNT's owner, a
         // ghast) is the attacker of every mob and player it hurts.
         let flags = (credit_player, blast.destroys_blocks);
-        self.mobs.entities.explode_by(&self.world, center, power, flags, cause.by);
+        self.mobs.entities.explode_from(&self.world, center, power, flags, cause, breaks.origin);
+        let direct = breaks.origin.direct_cart().unwrap_or("explosion");
         let blamed = match cause.by {
             Some(crate::entity::trident::Owner::Mob(uid)) => Some(uid),
             _ => None,
@@ -2354,12 +2348,12 @@ impl Game {
                 }
             }
             self.session.player.vel += push;
-            self.session.blown_by("explosion");
+            self.session.blown_by(direct);
         }
         for bot in self.agents.players.values_mut().filter(|b| b.active && !b.follows_host) {
             if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
                 let damage = self.difficulty.mob_damage(damage);
-                let taken = bot.agent.hurt_blast(damage, cause, "explosion", center, push, &mut self.mobs.entities);
+                let taken = bot.agent.hurt_blast(damage, cause, direct, center, push, &mut self.mobs.entities);
                 if taken > 0.0
                     && let Some(uid) = blamed
                 {
@@ -2388,7 +2382,7 @@ impl Game {
         // behind it (`TntBlock.wasExploded`: `explosion.getIndirectSourceEntity()`,
         // v1.0 gap Track 8e).
         for (cell, short_fuse) in std::mem::take(&mut self.world.primed_tnt) {
-            self.mobs.entities.prime_tnt(cell, short_fuse, cause.by);
+            self.mobs.entities.prime_tnt(cell, short_fuse, breaks.origin.indirect_source(cause));
         }
         if !breaks.silent {
             self.audio.play(Sound::Explosion, Some(center), 1.0, (0.9, 1.05));
@@ -2408,5 +2402,65 @@ impl Game {
         self.world.build_spike(&p);
         let beam = Some(crate::entity::dragon::RESPAWN_BEAM);
         self.mobs.entities.crystals.spawn(p.crystal(), beam, true, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::server::tests::open_test_server;
+    use crate::entity::{minecart::CartKind, trident::Owner};
+    use crate::world::block::Block;
+
+    #[test]
+    fn a_flame_arrow_blasts_a_tnt_cart_and_checks_the_track_during_the_hit_update() {
+        for primed in [false, true] {
+            let (mut game, dir) = open_test_server("cart-arrow-blast");
+            game.server = None;
+            game.world.load_test_column(glam::IVec2::ZERO, 60);
+            let rail = IVec3::new(8, 75, 8);
+            game.world.set_block(rail - IVec3::Y, Block::STONE);
+            game.world.set_block(rail, Block::RAIL);
+            game.session.set_mode(voxelcraft::rules::GameMode::Survival);
+            let entities = &mut game.mobs.entities;
+            let id = entities.place_cart(&game.world, CartKind::Tnt, rail).unwrap();
+            entities.cart_mut(id).unwrap().fuse = primed.then_some(40);
+            entities.tick_minecarts(&mut game.world, &[]);
+            let at = entities.cart(id).unwrap().pos;
+            game.session.player.pos = at + DVec3::Z * 6.;
+            let mut arrow = entity::Arrow::shot(at + DVec3::new(-1.25, 0.35, 0.), DVec3::X, 1., true);
+            arrow.enchants.set(voxelcraft::enchant::Enchantment::Flame, 1);
+            arrow.owner = Some(PlayerId(17));
+            entities.arrows.push(arrow);
+            game.update_mobs(0.05);
+            assert!(game.mobs.entities.cart(id).is_none());
+            assert_eq!(game.session.vitals.kill_credit(), Some(Owner::Player(PlayerId(17))));
+            assert_eq!(game.world.get_block(rail).is_some_and(Block::is_rail), primed);
+            drop(game);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn tnt_cart_blast_credits_damage_but_does_not_own_the_tnt_block_it_lights() {
+        let (mut game, dir) = open_test_server("cart-blast-credit");
+        game.server = None;
+        game.world.load_test_column(glam::IVec2::ZERO, 60);
+        let center = DVec3::new(8.5, 75., 8.5);
+        game.session.set_mode(voxelcraft::rules::GameMode::Survival);
+        game.session.player.pos = center + DVec3::X * 6.;
+        let by = Some(Owner::Player(PlayerId(17)));
+        let entities = &mut game.mobs.entities;
+        let id = entities.spawn_cart(CartKind::Tnt, center);
+        entities.explode_by(&game.world, center + DVec3::Z * 4., 2., (true, true), by);
+        entities.cart_mut(id).unwrap().fuse = Some(0);
+        game.world.set_block(center.floor().as_ivec3() - IVec3::Z, Block::TNT);
+        entities.tick_minecarts(&mut game.world, &[]);
+        game.update_mobs(0.05);
+        assert_eq!(game.session.vitals.kill_credit(), by);
+        assert_eq!(game.mobs.entities.tnt.len(), 1);
+        assert_eq!(game.mobs.entities.tnt[0].owner, None);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

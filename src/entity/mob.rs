@@ -2366,6 +2366,18 @@ impl Mob {
     /// `ServerExplosion.hurtEntities` then applies resistance to the blast's
     /// own `push` (blocks per tick), even when the damage was refused.
     pub fn blast(&mut self, amount: f32, push: DVec3, rng: &mut Rng) -> bool {
+        self.blast_from(amount, push, None, rng)
+    }
+
+    /// A blast with an explicit DamageSource, as supplied by MinecartTNT.
+    /// Keep its cause for pet deaths and its direct entity for advancements.
+    pub(super) fn blast_from(
+        &mut self,
+        amount: f32,
+        push: DVec3,
+        source: Option<(Cause, &'static str)>,
+        rng: &mut Rng,
+    ) -> bool {
         if self.ignores_explosion() {
             return false;
         }
@@ -2374,7 +2386,12 @@ impl Mob {
         {
             false
         } else {
-            self.hit_cause = Some(Cause::TNT);
+            if let Some((cause, direct)) = source {
+                self.hit_cause = Some(cause);
+                self.blow = Some(Blow::new(cause.kind.id(), direct));
+            } else {
+                self.hit_cause = Some(Cause::TNT);
+            }
             self.take_damage(amount, true, false, rng)
         };
         if let Some(resistance) = self.explosion_push_resistance() {

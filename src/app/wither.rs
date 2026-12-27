@@ -69,7 +69,7 @@ impl Game {
         };
         self.mobs.entities.particles.push(crate::particles::blast(center, power, reached));
         let mut events = Vec::new();
-        self.mobs.entities.wither_blast_mobs(&self.world, center, power, blast.destroys_blocks, &mut events);
+        self.mobs.entities.wither_blast_mobs_by(&self.world, center, power, blast.destroys_blocks, owner, &mut events);
         let cause = wither::BLAST_CAUSE;
         // ServerExplosion reports the direct source, including a projectile
         // even when the Wither that fired it is no longer alive.

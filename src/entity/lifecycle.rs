@@ -1058,7 +1058,7 @@ impl Entities {
         }
         self.apply_dragon_hits(&mut events);
         self.update_eyes(dt, world, &mut events);
-        self.apply_entity_shots(&events, ctx);
+        self.apply_entity_shots(&mut events, ctx);
         self.resolve_mob_hits(&mut events);
         // v1.12 Track 5: the hits the clouds, the mobs' attacks and their
         // projectiles landed this update.

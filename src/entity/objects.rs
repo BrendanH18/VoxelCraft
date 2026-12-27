@@ -239,7 +239,7 @@ impl Entities {
                 Effect::Broken(_) => Damage::Remove,
                 _ => Damage::Applied,
             },
-            Key::Cart(i) => result(!self.damage_cart(i, amount, blast || cause.is(DamageTag::IsFire), creative)),
+            Key::Cart(i) => result(!self.damage_cart(i, amount, cause, None)),
             Key::Crystal(i) => {
                 use super::crystal::Blow;
                 let hit = match cause.by {

@@ -718,7 +718,12 @@ impl Entities {
         unload(
             &mut self.minecarts,
             |c| if c.occupied() || ancestors.contains(&c.id) { None } else { away(c.pos) },
-            |chunk, c| storage.entry(chunk).minecarts.push(c),
+            |chunk, mut c| {
+                // A chunk reload creates a new MinecartTNT in Java. Only its
+                // fuse survives, even when we keep the unloaded cart in memory.
+                c.ignition_source = None;
+                storage.entry(chunk).minecarts.push(c);
+            },
         );
         // R13b: raid members leaving with their chunk, which the raid keeps
         // counting until its next `updateRaiders`.
@@ -937,6 +942,28 @@ mod tests {
         e.sync_chunk_entities(&mut w);
         assert_eq!(e.arrows[0].origin_uuid, e.mobs[0].uuid);
         assert_eq!(e.arrows[0].shooter, Some(e.mobs[0].uid));
+    }
+
+    #[test]
+    fn a_tnt_cart_keeps_its_fuse_but_loses_ignition_credit_on_chunk_reload() {
+        use crate::entity::trident::Owner;
+        let column = IVec2::new(2, 0);
+        let mut w = world([column]);
+        let mut e = Entities::new(5);
+        let pos = at(72.5, 4.5);
+        let id = e.spawn_cart(CartKind::Tnt, pos);
+        let by = Some(Owner::Player(PlayerId(31)));
+        e.explode_by(&w, pos + DVec3::X, 2., (true, true), by);
+        let c = e.cart(id).unwrap();
+        assert_eq!(c.ignition_source.unwrap().by, by);
+        let fuse = c.fuse.unwrap();
+        w.unload_test_column(column);
+        e.sync_chunk_entities(&mut w);
+        assert!(e.cart(id).is_none());
+        w.load_test_column(column, GROUND);
+        e.sync_chunk_entities(&mut w);
+        let c = e.cart(id).unwrap();
+        assert_eq!((c.fuse, c.ignition_source), (Some(fuse), None));
     }
 
     #[test]

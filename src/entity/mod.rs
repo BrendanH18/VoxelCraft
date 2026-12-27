@@ -420,6 +420,32 @@ pub struct PetDeath {
     pub pending: Option<crate::simulation::death_message::Pending>,
 }
 
+/// Special behaviour of the entity that exploded, independent of who
+/// gets credit for the damage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlastOrigin {
+    Ordinary,
+    Cart { spares_rails: bool },
+    PortalTnt,
+}
+
+impl BlastOrigin {
+    /// The cart is the direct entity even when its blast names a player or mob.
+    pub fn direct_cart(self) -> Option<&'static str> {
+        matches!(self, Self::Cart { .. }).then_some("tnt minecart")
+    }
+
+    /// Java 26.4.1 Explosion.getIndirectSourceEntity resolves a TNT block's
+    /// owner but never a cart's ignitionSource. VehicleEntity.ignoreExplosion
+    /// and TntBlock.wasExploded both use that distinction.
+    pub fn indirect_source(self, cause: crate::simulation::damage::Cause) -> Option<trident::Owner> {
+        match self {
+            Self::Cart { .. } => None,
+            _ => cause.by,
+        }
+    }
+}
+
 /// Something an entity did that the game needs to react to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EntityEvent {
@@ -638,6 +664,10 @@ pub enum EntityEvent {
         center: DVec3,
         power: f32,
         spares_rails: bool,
+        /// MinecartTNT's explicit damage source, independent of the cart's
+        /// lack of an owner for TNT blocks it sets off.
+        cause: crate::simulation::damage::Cause,
+        credit_player: bool,
     },
     Sound {
         sound: MobSound,
@@ -750,18 +780,15 @@ pub enum EntityEvent {
         hit: dragon::Hit,
         amount: f32,
     },
-    /// An arrow hit a vehicle, cushion or decoration (`motion` in blocks
-    /// per second); [`Entities::update`] applies it.
+    /// An arrow or small fireball hit a vehicle, cushion or decoration.
+    /// [`Entities::update`] applies it.
     EntityShot {
         struck: projectile::Struck,
-        /// Where the arrow hit.
+        /// Where the projectile hit.
         pos: DVec3,
         damage: f32,
-        burning: bool,
-        /// An arrow (`AbstractArrow`); `false` for a fireball.
-        arrow: bool,
-        owner: Option<PlayerId>,
-        motion: DVec3,
+        projectile: projectile::ProjectileHit,
+        owner: Option<trident::Owner>,
     },
     /// An arrow or player potion hit a mob (loot is dropped internally).
     MobShot {
@@ -2753,7 +2780,7 @@ impl Entities {
     /// it before the blast breaks any blocks: Java hurts entities first, so
     /// the walls about to go still shield them.
     pub fn explode<W: BlockSource + ?Sized>(&mut self, world: &W, center: DVec3, power: f32) {
-        self.blast(world, center, power, false, true, None);
+        self.explode_by(world, center, power, (false, true), None);
     }
 
     /// [`Entities::explode`] with its source's rules: `credit_player` counts
@@ -2768,26 +2795,52 @@ impl Entities {
         world: &W,
         center: DVec3,
         power: f32,
-        (credit_player, breaks_blocks): (bool, bool),
+        flags: (bool, bool),
         by: Option<trident::Owner>,
     ) {
-        self.blast(world, center, power, credit_player, breaks_blocks, by);
+        let cause = crate::simulation::damage::Cause::EXPLOSION.by(by);
+        self.explode_from(world, center, power, flags, cause, BlastOrigin::Ordinary);
     }
 
-    fn blast<W: BlockSource + ?Sized>(
+    /// [`Entities::explode_by`] with the direct source of the blast and
+    /// the explicit damage source passed to ServerExplosion.hurtEntities.
+    pub fn explode_from<W: BlockSource + ?Sized>(
         &mut self,
         world: &W,
         center: DVec3,
         power: f32,
-        credit_player: bool,
-        breaks_blocks: bool,
-        by: Option<trident::Owner>,
+        (credit_player, breaks_blocks): (bool, bool),
+        cause: crate::simulation::damage::Cause,
+        origin: BlastOrigin,
     ) {
         // Java gathers the entities before hurting any, so drops from what
         // this blast breaks or kills are spared.
         self.blast_drops(world, center, power, breaks_blocks);
-        self.blast_carts(world, center, power, by);
+        let by = cause.by;
+        self.blast_carts(world, center, power, cause, origin.indirect_source(cause));
         self.blast_decor(world, center, power, breaks_blocks);
+        // A cart ignited by an ownerless arrow names the arrow, so its
+        // damage type can be player_explosion even without a living attacker.
+        let cart = origin.direct_cart();
+        let striker = loot_context::Striker {
+            attacker: by,
+            direct: match (cart, by) {
+                (Some(name), _) => Some(loot_context::Direct::Projectile(name, Some(loot_context::Shot::at(center)))),
+                (None, Some(trident::Owner::Mob(_))) => Some(loot_context::Direct::Attacker),
+                (None, Some(trident::Owner::Player(_))) => {
+                    Some(loot_context::Direct::Projectile("tnt", Some(loot_context::Shot::at(center))))
+                }
+                (None, None) => None,
+            },
+            damage: if cart.is_some() {
+                cause.kind.id()
+            } else if by.is_some() {
+                "player_explosion"
+            } else {
+                "explosion"
+            },
+            weapon: None,
+        };
         if let Some(fight) = &mut self.fight {
             fight.explode(world, center, power);
         }
@@ -2826,24 +2879,11 @@ impl Entities {
                 if let Some(trident::Owner::Player(p)) = by {
                     m.hit_player = Some(p);
                 }
-                // v1.8 Track 1: `DamageSources.explosion(direct, cause)`: a
-                // blast with an entity behind it is `player_explosion`, its
-                // direct entity the creeper itself, or the TNT a player lit.
-                m.striker = Some(loot_context::Striker {
-                    attacker: by,
-                    direct: by.map(|b| match b {
-                        trident::Owner::Mob(_) => loot_context::Direct::Attacker,
-                        trident::Owner::Player(_) => {
-                            loot_context::Direct::Projectile("tnt", Some(loot_context::Shot::at(center)))
-                        }
-                    }),
-                    damage: if by.is_some() { "player_explosion" } else { "explosion" },
-                    weapon: None,
-                });
-                m.expect_hit(if by.is_some() { "player_explosion" } else { "explosion" }, by);
+                m.striker = Some(striker);
+                m.expect_hit(striker.damage, by);
             }
             let before = m.health;
-            let dead = m.blast(damage, push, &mut self.rng);
+            let dead = m.blast_from(damage, push, cart.map(|cart| (cause, cart)), &mut self.rng);
             if dead {
                 killed.push((i, m.kind, m.pos, m.burning, m.player_hit_left > 0.0));
             }

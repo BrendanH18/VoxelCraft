@@ -1009,28 +1009,33 @@ impl Entities {
     /// (`HangingEntity.hurtServer`), and an armor stand breaks at once
     /// (`ALWAYS_KILLS_ARMOR_STANDS`), dropping itself and what it wears.
     /// A creative player's arrow leaves no drops.
-    pub(super) fn apply_entity_shots(&mut self, events: &[super::EntityEvent], ctx: &super::Ctx) {
-        use super::projectile::Struck;
+    pub(super) fn apply_entity_shots(&mut self, events: &mut [super::EntityEvent], ctx: &super::Ctx) {
+        use super::projectile::{ProjectileHit, Struck};
         let mut decor = Vec::new();
         for e in events {
-            let super::EntityEvent::EntityShot { struck, damage, burning, arrow, owner, motion, .. } = *e else {
+            let super::EntityEvent::EntityShot { struck, damage, projectile, owner, .. } = *e else {
                 continue;
             };
+            let player = super::saved_projectiles::player_of(owner);
             // v1.0 Track 9: the hit's game events name the shooter.
-            let source = owner.map_or(EventSource::NONE, |id| EventSource::player(id, false));
+            let source = player.map_or(EventSource::NONE, |id| EventSource::player(id, false));
             match struck {
                 Struck::Cart(id) => {
                     let creative =
-                        owner.is_some_and(|id| ctx.players.iter().any(|p| p.id == id && p.alive && !p.targetable));
-                    // `VehicleEntity.hurtServer` posts `entity_damage`.
-                    if let Some(at) =
-                        self.cart(id).filter(|c| creative || !c.map_data.has(Flag::Invulnerable)).map(|c| c.pos)
-                    {
-                        self.sculk.post(at, GameEvent::EntityDamage, source, None);
+                        player.is_some_and(|id| ctx.players.iter().any(|p| p.id == id && p.alive && !p.targetable));
+                    let cause = match projectile {
+                        ProjectileHit::Arrow { .. } => Cause::ARROW,
+                        ProjectileHit::SmallFireball if owner.is_none() => Cause::UNATTRIBUTED_FIREBALL,
+                        ProjectileHit::SmallFireball => Cause::BLAZE_FIREBALL,
+                    };
+                    let cause = Cause { by: owner, creative_player: creative, ..cause };
+                    if let Some(blast) = self.shoot_cart(id, damage, cause, Some(projectile)) {
+                        // Dispatch at the shot's position in this update's
+                        // event stream, even if carts have already ticked.
+                        *e = blast;
                     }
-                    self.shoot_cart(id, damage, burning, arrow, creative, motion)
                 }
-                Struck::Decor(i) => decor.push((i, damage, burning, owner, source)),
+                Struck::Decor(i) => decor.push((i, damage, projectile.burning(), player, source)),
             }
         }
         // Highest index first, so `swap_remove` never moves one still to come.

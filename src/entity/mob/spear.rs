@@ -387,7 +387,7 @@ impl Entities {
                     }
                 }
             }
-            self.stab_others(uid, std::mem::take(&mut others));
+            self.stab_others(uid, cause, std::mem::take(&mut others));
             let m = &mut self.mobs[i];
             // `causeExtraKnockback` slows the attacker for each push it makes.
             for _ in 0..knocked {
@@ -424,7 +424,7 @@ impl Entities {
     /// times the damage, breaking past 40), a decoration
     /// (`Entities::mob_hurt_decor`) and an End crystal (any blow but the
     /// dragon's sets it off).
-    fn stab_others(&mut self, attacker: u32, hits: Vec<(Other, f32)>) {
+    fn stab_others(&mut self, attacker: u32, cause: crate::simulation::damage::Cause, hits: Vec<(Other, f32)>) {
         let source = crate::world::vibration::EventSource::mob(attacker);
         let mut decor = Vec::new();
         for (hit, damage) in hits {
@@ -433,7 +433,8 @@ impl Entities {
                     if let Some(at) = self.cart(id).map(|c| c.pos) {
                         self.sculk.post(at, crate::world::vibration::GameEvent::EntityDamage, source, None);
                     }
-                    self.shoot_cart(id, damage, false, false, false, DVec3::ZERO);
+                    let by = Some(crate::entity::trident::Owner::Mob(attacker));
+                    self.shoot_cart(id, damage, cause.by(by), None);
                 }
                 Other::Decor(k) => decor.push((k, damage)),
                 Other::Crystal(id) => {

@@ -124,6 +124,23 @@ pub enum Struck {
     Decor(usize),
 }
 
+/// The direct projectile of a vehicle or decoration hit. An arrow's
+/// velocity is in blocks per second, before the hit slows or removes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ProjectileHit {
+    Arrow { spectral: bool, burning: bool, motion: DVec3 },
+    SmallFireball,
+}
+
+impl ProjectileHit {
+    pub(super) fn burning(self) -> bool {
+        match self {
+            Self::Arrow { burning, .. } => burning,
+            Self::SmallFireball => true,
+        }
+    }
+}
+
 /// A vehicle or decoration's box for arrows this tick. `mob_proof`: it takes no
 /// harm from a mob's arrow (paintings, item frames and armor stands with
 /// mobGriefing off), which bounces back off it.
@@ -600,10 +617,12 @@ impl Arrow {
                             struck: o.struck,
                             pos: from + step * t,
                             damage,
-                            burning: self.burning(),
-                            arrow: true,
-                            owner,
-                            motion: self.vel,
+                            projectile: ProjectileHit::Arrow {
+                                spectral: self.spectral,
+                                burning: self.burning(),
+                                motion: self.vel,
+                            },
+                            owner: owner_of(owner, self.shooter),
                         });
                         // v1.1 Track 3: `onHitEntity`'s `playSound(soundEvent, ..)`.
                         self.hit_sound(from + step * t, events);

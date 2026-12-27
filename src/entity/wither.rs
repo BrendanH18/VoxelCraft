@@ -809,10 +809,24 @@ impl Entities {
         breaks_blocks: bool,
         events: &mut Vec<EntityEvent>,
     ) {
+        self.wither_blast_mobs_by(world, center, power, breaks_blocks, None, events);
+    }
+
+    /// Preserve the Wither behind a charge or skull that ignites a TNT cart.
+    pub fn wither_blast_mobs_by<W: crate::physics::BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        center: DVec3,
+        power: f32,
+        breaks_blocks: bool,
+        owner: Option<u32>,
+        events: &mut Vec<EntityEvent>,
+    ) {
         self.blast_drops(world, center, power, breaks_blocks);
         // A Wither's blast leaves vehicles alone without mob griefing.
         if breaks_blocks {
-            self.blast_carts(world, center, power, None);
+            let by = owner.map(super::trident::Owner::Mob);
+            self.blast_carts(world, center, power, BLAST_CAUSE.by(by), by);
         }
         self.blast_decor(world, center, power, breaks_blocks);
         if let Some(fight) = &mut self.fight {

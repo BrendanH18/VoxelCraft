@@ -1154,6 +1154,51 @@ fn ominous_projectiles_use_their_item_configuration_at_the_spawner() {
 }
 
 #[test]
+fn tnt_cart_damage_keeps_the_first_cause_through_rehits_and_an_edited_fuse() {
+    use voxelcraft::entity::trident::Owner;
+    use voxelcraft::simulation::damage::Cause;
+
+    let mut g = Game::new();
+    g.ok("summon skeleton 14 150 14 {NoAI:1b}");
+    g.entities.ensure_mob_ids();
+    let player = Some(Owner::Player(PlayerId::HOST));
+    for (source, by) in [
+        ("in_fire by @e[type=skeleton,limit=1] from @s", player),
+        ("explosion by @s from @e[type=skeleton,limit=1]", Some(Owner::Mob(g.entities.mobs[0].uid))),
+        ("in_fire", None),
+    ] {
+        g.ok("summon tnt_minecart 10.5 150 8.5 {NoGravity:1b}");
+        g.ok(&format!("damage @e[type=tnt_minecart,limit=1] 1 {source}"));
+        let fuse = g.entities.minecarts[0].fuse.unwrap();
+        g.ok("damage @e[type=tnt_minecart,limit=1] 1 explosion by @s");
+        assert_eq!(g.entities.minecarts[0].fuse, Some(fuse));
+        // MinecartTNT.primeFuse checks ignitionSource independently of the
+        // fuse. Re-priming the same live entity cannot change the source.
+        g.ok("data merge entity @e[type=tnt_minecart,limit=1] {fuse:-1}");
+        assert_eq!(g.entities.minecarts[0].fuse, None);
+        g.ok("damage @e[type=tnt_minecart,limit=1] 1 explosion by @s");
+        assert!(g.entities.minecarts[0].fuse.is_some());
+        g.ok("data merge entity @e[type=tnt_minecart,limit=1] {fuse:0,explosion_power:2f}");
+        g.entities.tick_minecarts(&mut g.world, &[]);
+        let (cause, credit) = g
+            .tick()
+            .into_iter()
+            .find_map(|event| match event {
+                EntityEvent::CartExplosion { cause, credit_player, power: 2., .. } => Some((cause, credit_player)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!((cause.by, credit), (by, by == player));
+        assert!(cause.tnt);
+        match by {
+            Some(Owner::Player(_)) => assert_eq!(cause.text, Cause::PLAYER_EXPLOSION.text),
+            Some(Owner::Mob(_)) => assert_eq!(cause.text, "was blown up by a skeleton"),
+            None => assert_eq!(cause, Cause::TNT),
+        }
+    }
+}
+
+#[test]
 fn moving_blocks_use_their_settings_after_a_save_and_data_edits() {
     use voxelcraft::world::{rails, redstone_blocks};
 

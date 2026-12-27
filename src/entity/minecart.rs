@@ -7,9 +7,12 @@
 use glam::{DVec3, IVec3};
 
 use super::flags::Flag;
+use super::projectile::ProjectileHit;
+use super::trident::Owner;
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::item::Item;
 use crate::physics::{self, BlockSource, Shape};
+use crate::simulation::damage::{Cause, DamageTag, DamageType};
 use crate::world::World;
 use crate::world::block::{Block, RailShape};
 use crate::world::rails::{self, RailKind};
@@ -215,6 +218,36 @@ impl CartKind {
     }
 }
 
+/// Java 26.4.1 MinecartTNT.primeFuse and hurtServer both construct
+/// explosion(cart, source.getEntity()). The DamageSource holds that entity
+/// even if it dies before the fuse runs out (for example a creeper).
+fn cart_blast_source(source: Cause, projectile: Option<ProjectileHit>, mobs: &[super::Mob]) -> Cause {
+    // Another cart (or a block of TNT) already supplied the explosion
+    // source. A chain can outlive the mob that started it.
+    if source.tnt && source.kind == DamageType::PlayerExplosion {
+        return source;
+    }
+    let by = crate::simulation::death_message::attacker(source);
+    let text = match by {
+        // AbstractArrow.onHitEntity and DamageSources.fireball use the
+        // projectile itself when it has no owner. That still selects
+        // player_explosion, but awards no living entity the kill.
+        None => match projectile {
+            None => return Cause::TNT,
+            Some(ProjectileHit::Arrow { spectral: false, .. }) => "was blown up by Arrow",
+            Some(ProjectileHit::Arrow { spectral: true, .. }) => "was blown up by Spectral Arrow",
+            Some(ProjectileHit::SmallFireball) => "was blown up by Small Fireball",
+        },
+        Some(Owner::Player(_)) => Cause::PLAYER_EXPLOSION.text,
+        Some(Owner::Mob(uid)) => {
+            let fallback =
+                if source.kind == DamageType::PlayerExplosion { source.text } else { "was blown up by a mob" };
+            mobs.iter().find(|m| m.uid == uid).map_or(fallback, |m| super::crystal::blown_up_by(m.kind))
+        }
+    };
+    Cause { tnt: true, by, text, ..Cause::PLAYER_EXPLOSION }
+}
+
 pub struct Minecart {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
     pub tags: super::tags::Tags,
@@ -247,11 +280,12 @@ pub struct Minecart {
     pub slots: [Option<Stack>; 27],
     /// TNT fuse in game ticks. `None` until an activator rail or damage ignites it.
     pub fuse: Option<u16>,
+    /// MinecartTNT.ignitionSource. Only the live cart keeps it, even when
+    /// a command edits its fuse. addAdditionalSaveData omits it.
+    pub(super) ignition_source: Option<Cause>,
     /// Base strength and multiplier for the speed contribution to a TNT blast.
     pub(crate) explosion_power: f32,
     pub(crate) explosion_speed_factor: f32,
-    /// Fire or lava just lit this TNT cart; the caller rolls Java's random fuse.
-    pub ignited_by_fire: bool,
     /// Hopper cart on a powered activator rail.
     pub disabled: bool,
     /// Accumulated vehicle damage. Breaks above 40 and decays by 1 each tick.
@@ -263,7 +297,6 @@ pub struct Minecart {
     /// Powered activator rail this tick: drop the rider.
     pub eject: bool,
     fall_distance: f64,
-    blast_speed: f64,
     /// Ticks since a cushion last checked that it survives
     /// (`BlockAttachedEntity.ticksSinceLastCheck`).
     check_ticks: u16,
@@ -273,9 +306,9 @@ pub struct Minecart {
     /// A furnace cart's push in blocks per tick (`MinecartFurnace.push`):
     /// away from whoever fuelled it, then turned along the track.
     pub push: DVec3,
-    /// A TNT cart detonated this tick, and whether it was primed first.
-    /// Only a primed blast spares rails and what holds them.
-    pending_blast: Option<bool>,
+    /// Speed for a fall, crash or fuse explosion within tick_carts.
+    /// Keep the real fuse intact: only a primed blast spares the track.
+    pending_blast: Option<f64>,
     /// v1.0 Track 7: a boat's `AbstractBoat` state (never saved, as in Java).
     pub boat: boat::State,
     /// The controlling player's keys for this tick's boat step.
@@ -371,16 +404,15 @@ impl Minecart {
             underwater_ticks: 0,
             slots: [None; 27],
             fuse: None,
+            ignition_source: None,
             explosion_power: 4.,
             explosion_speed_factor: 1.,
-            ignited_by_fire: false,
             disabled: false,
             damage: 0.0,
             hurt_time: 0,
             hurt_back: false,
             eject: false,
             fall_distance: 0.0,
-            blast_speed: 0.0,
             check_ticks: 0,
             fuel: 0,
             push: DVec3::ZERO,
@@ -422,19 +454,12 @@ impl Minecart {
         true
     }
 
-    /// `MinecartTNT.explode` now, from an impact, fall or burning arrow.
-    fn blast_now(&mut self, speed: f64) {
-        self.pending_blast.get_or_insert(self.fuse.is_some());
-        self.fuse = Some(0);
-        self.blast_speed = speed;
-    }
-
     /// MinecartTNT.tick runs after movement. A positive fuse counts down,
     /// including to zero. A fuse already at zero explodes on this tick.
     fn tick_fuse(&mut self) {
         if let Some(fuse) = &mut self.fuse {
             if *fuse == 0 {
-                self.pending_blast.get_or_insert(true);
+                self.pending_blast.get_or_insert(self.vel.with_y(0.0).length());
             } else {
                 *fuse -= 1;
             }
@@ -587,15 +612,6 @@ impl Minecart {
         self.damage = (self.damage - 1.0).max(0.0);
         self.hurt_time = self.hurt_time.saturating_sub(1);
         self.eject = false;
-        if self.kind == CartKind::Tnt
-            && self.fuse.is_none()
-            && !self.map_data.has(Flag::Invulnerable)
-            && physics::touches_block(world, self.pos, SHAPE, |b| b.is_fire() || b.is_lava())
-        {
-            // Java `MinecartTNT.destroy`: the fuse becomes `nextInt(20) + nextInt(20)`.
-            self.fuse = Some(40);
-            self.ignited_by_fire = true;
-        }
         if self.kind.boat().is_some() {
             let keys = self.boat_keys.take();
             self.step_boat(world, keys);
@@ -645,7 +661,7 @@ impl Minecart {
                 self.push = DVec3::ZERO;
             }
         }
-        if self.kind == CartKind::Tnt && !self.ignited_by_fire {
+        if self.kind == CartKind::Tnt {
             self.tick_fuse();
         }
     }
@@ -770,7 +786,7 @@ impl Minecart {
         let hit =
             physics::move_box_with(world, &mut self.pos, &mut velocity, delta, SHAPE, context, &self.solid_entities);
         if self.kind == CartKind::Tnt && hit.horizontal && speed >= 0.1 {
-            self.blast_now(speed);
+            self.pending_blast = Some(speed);
         }
         self.vel = velocity / 20.0;
         let fx = self.pos.x.floor() as i32 - cell.x;
@@ -927,9 +943,12 @@ impl Minecart {
         }
         let hit = physics::move_box_with(world, &mut self.pos, &mut vel, delta, SHAPE, context, &self.solid_entities);
         self.fall_distance += (from_y - self.pos.y).max(0.0);
-        if self.kind == CartKind::Tnt && (hit.horizontal && speed >= 0.1 || hit.on_ground && self.fall_distance >= 3.0)
-        {
-            self.blast_now(if hit.on_ground { self.fall_distance / 10.0 } else { speed });
+        if self.kind == CartKind::Tnt {
+            if hit.on_ground && self.fall_distance >= 3.0 {
+                self.pending_blast = Some(self.fall_distance / 10.0);
+            } else if hit.horizontal && speed >= 0.1 {
+                self.pending_blast = Some(speed);
+            }
         }
         if hit.on_ground {
             self.fall_distance = 0.0;
@@ -1434,11 +1453,25 @@ impl super::Entities {
     /// [`Entities::hurt_cart`] with the attack's `damage` (Java adds ten
     /// times it to the vehicle's damage).
     pub fn hurt_cart_by(&mut self, eye: DVec3, dir: DVec3, reach: f64, creative: bool, damage: f32) -> bool {
+        self.hurt_cart_as(eye, dir, reach, creative, damage, None)
+    }
+
+    /// Keep the attacking session's identity if its blow lights a moving TNT cart.
+    pub(crate) fn hurt_cart_as(
+        &mut self,
+        eye: DVec3,
+        dir: DVec3,
+        reach: f64,
+        creative: bool,
+        damage: f32,
+        player: Option<super::PlayerId>,
+    ) -> bool {
         let Some(i) = self.cart_ray(eye, dir, reach) else { return false };
         if !creative && self.minecarts[i].map_data.has(Flag::Invulnerable) {
             return false;
         }
-        self.hit_cart(i, damage, false, creative);
+        let cause = Cause { by: player.map(Owner::Player), creative_player: creative, ..Cause::PLAYER_ATTACK };
+        self.hit_cart(i, damage, cause, None);
         true
     }
 
@@ -1466,37 +1499,67 @@ impl super::Entities {
 
     /// An arrow or fireball hit cart `id` (`VehicleEntity.hurtServer`, with
     /// `MinecartTNT.hurtServer` for a burning arrow on a TNT cart).
-    /// `creative`: shot by a creative player, which removes it without drops.
-    /// Any burning projectile breaks a TNT cart (`shouldSourceDestroy`),
-    /// which primes it instead of dropping it.
+    /// Only a burning arrow supplies the speed for an immediate explosion.
+    /// Other burning projectiles prime a short fuse (`shouldSourceDestroy`).
     pub(super) fn shoot_cart(
         &mut self,
         id: u32,
         damage: f32,
-        burning: bool,
-        arrow: bool,
-        creative: bool,
-        motion: DVec3,
-    ) {
-        let Some(i) = self.minecarts.iter().position(|c| c.id == id) else { return };
-        let cart = &mut self.minecarts[i];
+        cause: Cause,
+        projectile: Option<ProjectileHit>,
+    ) -> Option<super::EntityEvent> {
+        let i = self.minecarts.iter().position(|c| c.id == id)?;
+        let cart = &self.minecarts[i];
         // MinecartTNT.hurtServer tries the arrow's immediate blast before
         // VehicleEntity checks damage. With explosions off an unlit cart
         // survives that attempt, so the burning hit can still light it.
-        if cart.kind == CartKind::Tnt && burning && arrow && (self.tnt_explodes || cart.fuse.is_some()) {
-            cart.blast_now(motion.length() / 20.0);
-            return;
+        if cart.kind == CartKind::Tnt
+            && let Some(ProjectileHit::Arrow { burning: true, motion, .. }) = projectile
+            && (self.tnt_explodes || cart.fuse.is_some())
+        {
+            // hurtServer supplies its own source even if another hit lit the
+            // fuse. Remove the cart now, before another hit or cart tick.
+            let source = cart_blast_source(cause, projectile, &self.mobs);
+            return self.detonate_cart(i, motion.length() / 20.0, source);
         }
-        if !creative && cart.map_data.has(Flag::Invulnerable) {
-            return;
+        if !cause.creative_player && cart.map_data.has(Flag::Invulnerable) {
+            return None;
         }
-        self.hit_cart(i, damage, burning, creative);
+        if projectile.is_some() {
+            // VehicleEntity.hurtServer only posts damage for a surviving target.
+            use crate::world::vibration::{EventSource, GameEvent};
+            let player = super::saved_projectiles::player_of(cause.by);
+            let source = player.map_or(EventSource::NONE, |id| EventSource::player(id, false));
+            self.sculk.post(cart.pos, GameEvent::EntityDamage, source, None);
+        }
+        self.hit_cart(i, damage, cause, projectile);
+        None
+    }
+
+    /// Java 26.4.1 MinecartTNT.explode. The position, speed and whether
+    /// the cart was primed all belong to the instant it detonates.
+    fn detonate_cart(&mut self, i: usize, speed: f64, cause: Cause) -> Option<super::EntityEvent> {
+        let cart = self.minecarts.swap_remove(i);
+        self.clear_cart(cart.id);
+        if !self.tnt_explodes {
+            return None;
+        }
+        let power = (f64::from(cart.explosion_power)
+            + f64::from(cart.explosion_speed_factor) * self.rng.next_f64() * 1.5 * speed.min(5.0))
+            as f32;
+        Some(super::EntityEvent::CartExplosion {
+            center: cart.pos,
+            power,
+            spares_rails: cart.fuse.is_some(),
+            cause,
+            credit_player: matches!(cause.by, Some(Owner::Player(_))),
+        })
     }
 
     /// A physical hit removes a broken vehicle immediately. Commands use
     /// `damage_cart` directly and defer removal to keep selector indices valid.
-    fn hit_cart(&mut self, i: usize, damage: f32, ignites_tnt: bool, creative: bool) -> bool {
-        if !self.damage_cart(i, damage, ignites_tnt, creative) {
+    fn hit_cart(&mut self, i: usize, damage: f32, cause: Cause, projectile: Option<ProjectileHit>) -> bool {
+        if !self.damage_cart(i, damage, cause, projectile) {
             return false;
         }
         let id = self.minecarts.swap_remove(i).id;
@@ -1507,18 +1570,29 @@ impl super::Entities {
     /// Java 26.4.1 VehicleEntity.hurtServer checks accumulated damage first.
     /// Speed only matters in MinecartTNT.destroy. Fire and explosions force
     /// that call even on a light hit, and even from a Creative player.
-    pub(super) fn damage_cart(&mut self, i: usize, damage: f32, ignites_tnt: bool, creative: bool) -> bool {
+    pub(super) fn damage_cart(
+        &mut self,
+        i: usize,
+        damage: f32,
+        cause: Cause,
+        projectile: Option<ProjectileHit>,
+    ) -> bool {
         let cart = &mut self.minecarts[i];
         if cart.pending_blast.is_some() {
             // Already detonated. A second hit can't turn the queued blast into a drop.
             return false;
         }
+        let creative = cause.creative_player;
         let broken = cart.hurt_after_check(creative, damage).is_some();
+        let ignites_tnt = match projectile {
+            Some(shot) => shot.burning(),
+            None => cause.is(DamageTag::IsFire) || cause.is(DamageTag::IsExplosion),
+        };
         if cart.kind == CartKind::Tnt
             && (ignites_tnt || broken && !creative && cart.vel.with_y(0.0).length_squared() >= f64::from(0.01_f32))
         {
             if cart.fuse.is_none() {
-                self.prime_damaged_cart(i);
+                self.prime_damaged_cart(i, cause, projectile);
             }
             return false;
         }
@@ -1531,8 +1605,12 @@ impl super::Entities {
 
     /// MinecartTNT.destroy writes the short fuse even when `tnt_explodes`
     /// suppresses primeFuse's sound and the eventual explosion.
-    fn prime_damaged_cart(&mut self, i: usize) {
-        self.minecarts[i].fuse = Some((self.rng.next_int(20) + self.rng.next_int(20)) as u16);
+    fn prime_damaged_cart(&mut self, i: usize, cause: Cause, projectile: Option<ProjectileHit>) {
+        let cart = &mut self.minecarts[i];
+        if self.tnt_explodes && cart.ignition_source.is_none() {
+            cart.ignition_source = Some(cart_blast_source(cause, projectile, &self.mobs));
+        }
+        cart.fuse = Some((self.rng.next_int(20) + self.rng.next_int(20)) as u16);
         self.cart_fuse_sound(i);
     }
 
@@ -1952,22 +2030,23 @@ impl super::Entities {
             if self.minecarts[i].kind.boat().is_some() {
                 self.boat_breaks_lily_pads(world, i);
             }
-            // With TNT off, an activator rail or impact can't light an
-            // unprimed cart. Existing fuses and damage fuses still run.
+            // AbstractMinecart.move applies the destination's block effects
+            // before checking the fall. MinecartTNT.tick checks wall hits
+            // later still. Fire and lava damage can thus prime a cart on
+            // the very tick it crashes, even with tnt_explodes disabled.
             if !primed && self.minecarts[i].kind == CartKind::Tnt {
                 let cart = &mut self.minecarts[i];
-                if !self.tnt_explodes {
+                if !cart.map_data.has(Flag::Invulnerable)
+                    && physics::touches_block(world, cart.pos, SHAPE, |b| b.is_fire() || b.is_lava())
+                {
+                    self.prime_damaged_cart(i, Cause::IN_FIRE, None);
+                    self.minecarts[i].tick_fuse();
+                } else if !self.tnt_explodes {
+                    // An activator rail or impact alone leaves it unlit.
                     cart.fuse = None;
                     cart.pending_blast = None;
-                }
-                let fire = std::mem::take(&mut cart.ignited_by_fire);
-                if cart.pending_blast.is_none() {
-                    if fire {
-                        self.prime_damaged_cart(i);
-                        self.minecarts[i].tick_fuse();
-                    } else if cart.fuse.is_some() {
-                        self.cart_fuse_sound(i);
-                    }
+                } else if cart.fuse.is_some() {
+                    self.cart_fuse_sound(i);
                 }
             }
             let cart = &self.minecarts[i];
@@ -2224,7 +2303,7 @@ impl super::Entities {
                 && self.minecarts[i].kind.cushion().is_none()
                 && !void
                 && crate::world::hazards::touching(world, min, max).cactus;
-            if pricked && (0..2).any(|_| self.hit_cart(i, 1.0, false, false)) {
+            if pricked && (0..2).any(|_| self.hit_cart(i, 1.0, Cause::CACTUS, None)) {
                 continue;
             }
             // `VehicleEntity.destroy`: a boat past 40 damage drops its own
@@ -2236,25 +2315,16 @@ impl super::Entities {
                 self.clear_cart(id);
                 continue;
             }
-            if self.minecarts[i].pending_blast.is_some() && !held || void {
-                let cart = self.minecarts.swap_remove(i);
-                self.clear_cart(cart.id);
-                // `MinecartTNT.explode`: without `tnt_explodes` a primed cart
-                // is discarded and nothing blows up. The blast is centred on
-                // the cart's feet and, once it had been primed, spares rails
-                // and the blocks under them.
-                if let Some(spares_rails) = cart.pending_blast
-                    && self.tnt_explodes
-                {
-                    let speed = cart.blast_speed.max(cart.vel.with_y(0.0).length()).min(5.0);
-                    let power =
-                        cart.explosion_power + cart.explosion_speed_factor * self.rng.next_f32() * 1.5 * speed as f32;
-                    self.pending_sounds.push(super::EntityEvent::CartExplosion {
-                        center: cart.pos,
-                        power,
-                        spares_rails,
-                    });
+            if !held && let Some(speed) = self.minecarts[i].pending_blast {
+                let cause = self.minecarts[i].ignition_source.unwrap_or(Cause::TNT);
+                if let Some(blast) = self.detonate_cart(i, speed, cause) {
+                    self.pending_sounds.push(blast);
                 }
+                continue;
+            }
+            if void {
+                let id = self.minecarts.swap_remove(i).id;
+                self.clear_cart(id);
                 continue;
             }
             i += 1;
@@ -2266,13 +2336,16 @@ impl super::Entities {
         world: &W,
         center: DVec3,
         power: f32,
-        by: Option<super::trident::Owner>,
+        cause: Cause,
+        indirect: Option<Owner>,
     ) {
-        use super::trident::Owner;
         use crate::world::vibration::{EventSource, GameEvent};
-        let source = match by {
-            // VehicleEntity.ignoreExplosion checks the indirect source.
-            Some(Owner::Mob(_)) if !self.villager_griefing => return,
+        // VehicleEntity.ignoreExplosion checks the indirect source. A TNT
+        // cart can deal a mob's damage without being owned by that mob.
+        if matches!(indirect, Some(Owner::Mob(_))) && !self.villager_griefing {
+            return;
+        }
+        let source = match crate::simulation::death_message::attacker(cause) {
             Some(Owner::Mob(uid)) => EventSource::mob(uid),
             Some(Owner::Player(id)) => EventSource::player(id, false),
             None => EventSource::NONE,
@@ -2296,7 +2369,7 @@ impl super::Entities {
                 if vehicle {
                     self.sculk.post(cart.pos, GameEvent::EntityDamage, source, None);
                 }
-                if self.hit_cart(i, damage, true, false) {
+                if self.hit_cart(i, damage, cause, None) {
                     continue;
                 }
             }
@@ -2843,31 +2916,36 @@ mod tests {
         }
     }
 
+    fn arrow_hit(burning: bool, speed: f64) -> Option<ProjectileHit> {
+        Some(ProjectileHit::Arrow { spectral: false, burning, motion: DVec3::X * speed })
+    }
+
     #[test]
     fn arrows_wear_boats_down_break_cushions_and_set_off_tnt_carts_when_burning() {
         let mut e = super::super::Entities::new(1);
         let boat = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::new(3., 140., 3.));
         // `VehicleEntity.hurtServer`: damage * 10 adds up, and past 40 it breaks.
-        e.shoot_cart(boat, 2.0, false, true, false, DVec3::X * 20.0);
+        e.shoot_cart(boat, 2.0, Cause::ARROW, arrow_hit(false, 20.));
         assert!(e.cart(boat).is_some_and(|c| c.damage == 20.0));
-        e.shoot_cart(boat, 3.0, false, true, false, DVec3::X * 20.0);
+        e.shoot_cart(boat, 3.0, Cause::ARROW, arrow_hit(false, 20.));
         assert!(e.cart(boat).is_none());
         assert_eq!(e.items.len(), 1);
         // A creative player's arrow removes it without a drop.
         let boat = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::new(3., 140., 3.));
-        e.shoot_cart(boat, 1.0, false, true, true, DVec3::X * 20.0);
+        e.shoot_cart(boat, 1.0, Cause { creative_player: true, ..Cause::ARROW }, arrow_hit(false, 20.));
         assert!(e.cart(boat).is_none() && e.items.len() == 1);
         // `MinecartTNT.hurtServer`: a burning arrow sets it off.
         let tnt = e.spawn_cart(CartKind::Tnt, DVec3::new(3., 140., 3.));
-        e.shoot_cart(tnt, 1.0, true, true, false, DVec3::X * 60.0);
-        assert_eq!(e.cart(tnt).and_then(|c| c.fuse), Some(0));
+        let shot = e.shoot_cart(tnt, 1.0, Cause::ARROW, arrow_hit(true, 60.));
+        assert!(matches!(shot, Some(super::super::EntityEvent::CartExplosion { spares_rails: false, .. })));
+        assert!(e.cart(tnt).is_none());
         // v1.14 Track 8: `Cushion.showBreakingParticles`, ten bits of its
         // own wool two thirds up it.
         let at = DVec3::new(3., 140., 3.);
         let cushion = e.spawn_cart(CartKind::Cushion { colour: 14 }, at);
         let height = e.cart(cushion).map(|c| c.aabb().1.y - 140.0).unwrap();
         e.particles.drain().for_each(drop);
-        e.shoot_cart(cushion, 1.0, false, true, false, DVec3::X * 20.0);
+        e.shoot_cart(cushion, 1.0, Cause::ARROW, arrow_hit(false, 20.));
         assert!(e.cart(cushion).is_none());
         match e.particles.drain().collect::<Vec<_>>()[..] {
             [crate::particles::Request::Blocks { pos, block, count: 10, speed: 0.05, .. }] => {
@@ -3135,10 +3213,13 @@ mod tests {
         let mut e = super::super::Entities::new(7);
         let boat = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, pos);
         let cart = e.spawn_cart(CartKind::Rideable, pos);
+        let tnt = e.spawn_cart(CartKind::Tnt, pos);
         e.cart_mut(cart).unwrap().map_data.flags.set(Flag::Invulnerable, true);
-        e.wither_blast_mobs(&w, center, 2., false, &mut Vec::new());
+        e.wither_blast_mobs_by(&w, center, 2., false, Some(31), &mut Vec::new());
         assert!(e.minecarts.iter().all(|c| c.vel == DVec3::ZERO && c.hurt_time == 0));
-        e.wither_blast_mobs(&w, center, 2., true, &mut Vec::new());
+        assert_eq!(e.cart(tnt).unwrap().ignition_source, None);
+        e.wither_blast_mobs_by(&w, center, 2., true, Some(31), &mut Vec::new());
+        assert_eq!(e.cart(tnt).unwrap().ignition_source.unwrap().by, Some(Owner::Mob(31)));
         assert!(e.cart(boat).is_none());
         let c = e.cart(cart).unwrap();
         assert_eq!((c.damage, c.hurt_time), (0., 0));
@@ -3147,9 +3228,9 @@ mod tests {
 
     #[test]
     fn a_blast_rocks_and_pushes_only_eligible_vehicles_and_does_not_restart_a_fuse() {
-        use crate::entity::{Entities, PlayerId, trident::Owner};
+        use crate::entity::{Entities, PlayerId};
         use crate::world::vibration::GameEvent;
-        let w = world();
+        let mut w = world();
         let pos = DVec3::new(8.5, 140., 8.5);
         let center = pos - DVec3::X * 3.75;
         let mut e = Entities::new(7);
@@ -3171,6 +3252,192 @@ mod tests {
         assert_eq!((c.fuse, c.hurt_back), (Some(fuse), false));
         assert_eq!(e.pending_sounds.len(), 1, "only the first ignition plays a sound");
         assert!(e.items.is_empty());
+        e.cart_mut(id).unwrap().fuse = Some(0);
+        let (cause, credit, _) = detonate(&mut e, &mut w);
+        assert_eq!((cause.by, credit), (Some(Owner::Player(by)), true));
+    }
+
+    fn detonate(e: &mut super::super::Entities, w: &mut World) -> (Cause, bool, bool) {
+        e.tick_minecarts(w, &[]);
+        let mut blasts = e.pending_sounds.drain(..).filter_map(|ev| match ev {
+            super::super::EntityEvent::CartExplosion { cause, credit_player, spares_rails, .. } => {
+                Some((cause, credit_player, spares_rails))
+            }
+            _ => None,
+        });
+        let blast = blasts.next().expect("a TNT minecart exploded");
+        assert!(blasts.next().is_none());
+        blast
+    }
+
+    /// MinecartTNT.hurtServer explodes with the burning arrow's source
+    /// immediately, even when carts already ticked before the arrow.
+    #[test]
+    fn a_burning_arrow_takes_blast_credit_even_on_a_lit_tnt_cart() {
+        use crate::entity::{Arrow, BlastOrigin, Ctx, Entities, EntityEvent, MobKind, PlayerId, Target};
+        let mut w = world();
+        let at = DVec3::new(8.5, 140., 8.5);
+        w.set_block(at.floor().as_ivec3() - IVec3::Y, Block::STONE);
+        let from = at + DVec3::new(-1.25, 0.35, 0.);
+        let shooter = PlayerId(31);
+        let ctx = Ctx::overworld(vec![Target::new(shooter, at + DVec3::Z * 6., true)], 0.);
+        for (expected, spectral, primed) in [
+            (Some(Owner::Player(shooter)), false, true),
+            (Some(Owner::Mob(11)), false, true),
+            (None, false, true),
+            (None, true, false),
+        ] {
+            let mut e = Entities::new(3);
+            let id = e.spawn_cart(CartKind::Tnt, at);
+            let first = Some(Owner::Player(PlayerId(7)));
+            if primed {
+                e.shoot_cart(id, 1., Cause::BLAZE_FIREBALL.by(first), Some(ProjectileHit::SmallFireball));
+            }
+            e.tick_minecarts(&mut w, &[]);
+            let impact_pos = e.cart(id).unwrap().pos;
+            let mut arrow = match expected {
+                Some(Owner::Player(player)) => {
+                    let mut arrow = Arrow::shot(from, DVec3::X, 1., true);
+                    arrow.owner = Some(player);
+                    arrow
+                }
+                Some(Owner::Mob(uid)) => {
+                    e.spawn(MobKind::Skeleton, at - DVec3::X * 4.);
+                    e.mobs[0].uid = uid;
+                    Arrow::mob_shot(from, DVec3::X * 40., Cause::ARROW, uid)
+                }
+                None => Arrow::dispensed(from, DVec3::X * 40.),
+            };
+            arrow.spectral = spectral;
+            arrow.fire = 100;
+            e.arrows.push(arrow);
+            let events = e.update(0.05, &w, &ctx);
+            assert!(e.cart(id).is_none());
+            let (cause, credit, spared) = events
+                .into_iter()
+                .find_map(|ev| match ev {
+                    EntityEvent::CartExplosion { center, cause, credit_player, spares_rails, .. } => {
+                        assert_eq!(center, impact_pos);
+                        Some((cause, credit_player, spares_rails))
+                    }
+                    _ => None,
+                })
+                .expect("burning arrow detonates during the projectile update");
+            assert_eq!((cause.by, credit, spared), (expected, expected == Some(Owner::Player(shooter)), primed));
+            assert!(cause.tnt);
+            assert_eq!(cause.kind, DamageType::PlayerExplosion);
+            if expected.is_none() {
+                assert_eq!(
+                    cause.text,
+                    if spectral { "was blown up by Spectral Arrow" } else { "was blown up by Arrow" }
+                );
+                e.spawn(MobKind::Cow, at + DVec3::X);
+                e.explode_from(&w, impact_pos, 4., (credit, true), cause, BlastOrigin::Cart { spares_rails: spared });
+                let victim = &e.mobs[0];
+                assert!(!victim.alive() && victim.killed_by().is_none() && e.orbs.is_empty());
+                let striker = victim.last_striker.unwrap();
+                assert_eq!((striker.damage, striker.attacker), ("player_explosion", None));
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_burning_arrow_cannot_change_a_tnt_carts_blast_or_leave_a_fuse_to_save() {
+        use crate::entity::{Ctx, Entities, EntityEvent, PlayerId, projectile::Struck};
+        let mut w = world();
+        let p = IVec3::new(8, 140, 8);
+        w.set_block(p - IVec3::Y, crate::world::redstone_blocks::REDSTONE_BLOCK);
+        w.set_block(p, rails::special(RailKind::Activator, RailShape::EastWest, true));
+        let mut e = Entities::new(3);
+        let id = e.place_cart(&w, CartKind::Tnt, p).unwrap();
+        let c = e.cart_mut(id).unwrap();
+        c.vel = DVec3::X * 0.4;
+        let at = c.pos;
+        let shot = |player, velocity| EntityEvent::EntityShot {
+            struck: Struck::Cart(id),
+            pos: at - DVec3::X * 0.49,
+            damage: 1.,
+            projectile: ProjectileHit::Arrow { burning: true, spectral: false, motion: velocity },
+            owner: Some(Owner::Player(PlayerId(player))),
+        };
+        // Five blocks per second (0.25/tick), slower than the cart and
+        // the second shot. MinecartTNT.hurtServer uses full arrow motion.
+        let mut events = [shot(7, DVec3::new(3., -4., 0.)), shot(8, DVec3::X * 120.)];
+        let expected = (4. + e.rng.clone().next_f64() * 1.5 * 0.25) as f32;
+        e.apply_entity_shots(&mut events, &Ctx::overworld(vec![], 0.));
+        let EntityEvent::CartExplosion { center, power, spares_rails, cause, .. } = events[0] else {
+            panic!("missing immediate blast");
+        };
+        assert_eq!((center, power, spares_rails), (at, expected, false));
+        assert_eq!(cause.by, Some(Owner::Player(PlayerId(7))));
+        assert!(!matches!(events[1], EntityEvent::CartExplosion { .. }));
+        let mut props = Default::default();
+        e.save_props(&mut props);
+        let mut loaded = Entities::new(3);
+        loaded.load_props(&props);
+        for entities in [&mut e, &mut loaded] {
+            assert!(entities.cart(id).is_none());
+            entities.tick_minecarts(&mut w, &[]);
+            assert!(entities.pending_sounds.is_empty() && entities.items.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_fireball_lit_cart_remembers_its_blaze_and_can_chain_without_mob_griefing() {
+        use crate::entity::{BlastOrigin, Ctx, Entities, MobKind, fireball::Fireball};
+        let mut w = world();
+        let at = DVec3::new(8.5, 140., 8.5);
+        let mut e = Entities::new(3);
+        e.spawn(MobKind::Blaze, at - DVec3::X * 4.);
+        e.ensure_mob_ids();
+        let by = Some(Owner::Mob(e.mobs[0].uid));
+        let id = e.spawn_cart(CartKind::Tnt, at);
+        let mut fireball = Fireball::new(at + DVec3::new(-0.6, 0.35, 0.), DVec3::X);
+        fireball.owner = by;
+        e.fireballs.push(fireball);
+        e.update(0.05, &w, &Ctx::overworld(vec![], 0.));
+        let c = e.cart_mut(id).unwrap();
+        assert!(c.fuse.is_some_and(|f| f <= 38) && c.pending_blast.is_none());
+        c.fuse = Some(0);
+        e.mobs.clear();
+        let (cause, credit, _) = detonate(&mut e, &mut w);
+        assert_eq!((cause.by, cause.text, credit), (by, "was blown up by a blaze", false));
+
+        // ServerExplosion.hurtEntities passes the explicit DamageSource
+        // to another cart. The indirect source for ignoreExplosion is null.
+        e.villager_griefing = false;
+        let id = e.spawn_cart(CartKind::Tnt, at + DVec3::X);
+        let origin = BlastOrigin::Cart { spares_rails: true };
+        e.explode_from(&w, at, 4., (credit, true), cause, origin);
+        let cart = e.cart(id).unwrap();
+        assert!(cart.fuse.is_some());
+        assert_eq!(cart.ignition_source, Some(cause));
+    }
+
+    #[test]
+    fn cart_blast_credits_the_player_and_names_the_cart_as_the_direct_killer() {
+        use crate::entity::{BlastOrigin, Entities, MobKind, PlayerId, loot_context::Direct};
+        let w = world();
+        let at = DVec3::new(8.5, 140., 8.5);
+        let mut e = Entities::new(3);
+        let player = PlayerId(31);
+        let by = Some(Owner::Player(player));
+        let id = e.spawn_cart(CartKind::Tnt, at);
+        e.explode_from(&w, at, 2., (true, true), Cause::PLAYER_EXPLOSION.naming(player), BlastOrigin::Ordinary);
+        let cause = e.cart(id).unwrap().ignition_source.unwrap();
+        assert_eq!(cause.by, by, "an End crystal names the player even though it has no owner");
+        assert_eq!(cart_blast_source(Cause::TNT.by(by), None, &[]), cause);
+        e.minecarts.clear();
+        e.spawn(MobKind::Cow, at + DVec3::X);
+        e.explode_from(&w, at, 4., (true, true), cause, BlastOrigin::Cart { spares_rails: true });
+        let victim = &e.mobs[0];
+        assert!(!victim.alive() && !e.orbs.is_empty());
+        assert_eq!(victim.last_cause, Some(cause));
+        let (credited, blow) = victim.killed_by().unwrap();
+        assert_eq!((credited, blow.damage, blow.direct), (player, "player_explosion", "tnt minecart"));
+        let striker = victim.last_striker.unwrap();
+        assert_eq!(striker.attacker, by);
+        assert!(matches!(striker.direct, Some(Direct::Projectile("tnt minecart", _))));
     }
 
     #[test]
@@ -3240,11 +3507,17 @@ mod tests {
         let rideable = e.place_cart(&w, CartKind::Rideable, IVec3::new(1, 140, 0)).unwrap();
         let tnt = e.place_cart(&w, CartKind::Tnt, IVec3::new(4, 140, 0)).unwrap();
         // A blaze fireball's 5 damage breaks a cart into its item.
-        e.shoot_cart(rideable, 5.0, true, false, false, DVec3::X);
+        let fireball = Some(ProjectileHit::SmallFireball);
+        e.shoot_cart(rideable, 5.0, Cause::UNATTRIBUTED_FIREBALL, fireball);
         assert!(e.cart(rideable).is_none());
         assert!(e.items.iter().any(|i| i.stack.item == Item::MINECART));
         // A burning non-arrow projectile primes a TNT cart instead (`destroy`).
-        e.shoot_cart(tnt, 0.5, true, false, false, DVec3::X);
+        e.shoot_cart(tnt, 0.5, Cause::UNATTRIBUTED_FIREBALL, fireball);
+        let cause = e.cart(tnt).unwrap().ignition_source.unwrap();
+        assert_eq!(
+            (cause.kind, cause.by, cause.text),
+            (DamageType::PlayerExplosion, None, "was blown up by Small Fireball")
+        );
         let fuse = e.cart(tnt).and_then(|c| c.fuse).expect("primed, not exploded or dropped");
         assert!(fuse < 39, "nextInt(20) + nextInt(20): {fuse}");
         assert!(blasts(&mut e).is_empty());
@@ -3299,18 +3572,51 @@ mod tests {
 
     #[test]
     fn a_burning_arrow_lights_an_unprimed_cart_even_when_its_immediate_blast_is_disabled() {
-        let mut w = world();
         let mut e = super::super::Entities::new(7);
         e.tnt_explodes = false;
         let id = e.spawn_cart(CartKind::Tnt, DVec3::new(8.5, 140., 8.5));
-        e.shoot_cart(id, 1., true, true, false, DVec3::X * 20.);
+        let hit = Cause::ARROW.by(Some(Owner::Player(super::super::PlayerId(7))));
+        assert!(e.shoot_cart(id, 1., hit, arrow_hit(true, 20.)).is_none());
         let c = e.cart(id).unwrap();
         assert!(c.fuse.is_some_and(|f| f <= 38) && c.pending_blast.is_none());
+        assert_eq!(c.ignition_source, None, "primeFuse was suppressed");
         // A second burning arrow hits a primed cart. The attempted
         // explosion discards it even though the rule suppresses the blast.
-        e.shoot_cart(id, 1., true, true, false, DVec3::X * 20.);
-        e.tick_minecarts(&mut w, &[]);
+        assert!(e.shoot_cart(id, 1., hit, arrow_hit(true, 20.)).is_none());
         assert!(e.cart(id).is_none() && e.pending_sounds.is_empty() && e.items.is_empty());
+    }
+
+    #[test]
+    fn fire_and_lava_prime_a_tnt_cart_before_a_simultaneous_fall_or_wall_hit() {
+        let p = IVec3::new(8, 140, 8);
+        for hazard in [Block::AIR, Block::FIRE, Block::LAVA] {
+            let mut w = world();
+            w.set_block(p - IVec3::Y, Block::STONE);
+            w.set_block(p + IVec3::X, Block::STONE);
+            w.set_block(p, hazard);
+            for (fall, explodes) in [(true, false), (false, false), (true, true), (false, true)] {
+                let mut e = super::super::Entities::new(7);
+                e.tnt_explodes = explodes;
+                let at = p.as_dvec3() + DVec3::new(0.5, if fall { 1.1 } else { 0.1 }, 0.5);
+                let id = e.spawn_cart(CartKind::Tnt, at);
+                let cart = e.cart_mut(id).unwrap();
+                if fall {
+                    cart.fall_distance = 3.;
+                    cart.vel = DVec3::NEG_Y * 1.25;
+                } else {
+                    cart.vel = DVec3::X * 0.4;
+                }
+                e.tick_minecarts(&mut w, &[]);
+                let primed = hazard != Block::AIR;
+                let result = blasts(&mut e);
+                assert_eq!(result.len(), usize::from(explodes), "{hazard:?}, fall={fall}");
+                if let Some((_, spares)) = result.first() {
+                    assert_eq!(*spares, primed);
+                }
+                assert_eq!(e.cart(id).is_none(), explodes || primed, "{hazard:?}, fall={fall}");
+                assert!(e.items.is_empty());
+            }
+        }
     }
 
     #[test]

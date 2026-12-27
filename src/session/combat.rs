@@ -713,7 +713,8 @@ impl PlayerSession {
                 let struck = target.map(|c| c.id);
                 target_box = target.map(|c| c.aabb());
                 // `VehicleEntity.hurtServer` takes the attack's damage (v1.0 Track 7).
-                landed = !denied && entities.hurt_cart_by(eye, dir, reach, self.mode.is_creative(), base + other);
+                landed = !denied
+                    && entities.hurt_cart_as(eye, dir, reach, self.mode.is_creative(), base + other, Some(self.id));
                 // v1.0 second gap round R3: `causeExtraKnockback` pushes a
                 // vehicle it didn't break (`Entity.push`, it isn't living):
                 // `(-sin(yaw) * k, 0.1, cos(yaw) * k)` blocks a tick.

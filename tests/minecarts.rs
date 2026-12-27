@@ -274,11 +274,14 @@ fn wet_rails_keep_their_water_and_slow_carts_like_water() {
 
 #[test]
 fn a_survival_punch_then_a_charged_sword_hit_on_a_moving_tnt_cart() {
+    use voxelcraft::entity::{Ctx, EntityEvent, PlayerId, trident::Owner};
     use voxelcraft::item::{Tier, ToolKind};
+    use voxelcraft::simulation::damage::Cause;
     let mut w = world();
     track(&mut w, Z, 20);
     w.set_block(IVec3::new(6, Y - 1, Z - 2), Block::STONE);
     let mut agent = Agent::new(DVec3::new(6.5, Y as f64, Z as f64 - 1.5));
+    agent.session.id = PlayerId(17);
     let mut e = Entities::new(3);
     for _ in 0..5 {
         agent.tick(&mut w, &mut e);
@@ -312,10 +315,28 @@ fn a_survival_punch_then_a_charged_sword_hit_on_a_moving_tnt_cart() {
     let mut loaded = Entities::new(3);
     loaded.load_props(&props);
     assert_eq!(cart(&loaded, id).fuse, Some(fuse));
-    ticks(&mut w, &mut loaded, usize::from(fuse));
-    assert_eq!(cart(&loaded, id).fuse, Some(0));
-    ticks(&mut w, &mut loaded, 1);
-    assert!(loaded.cart(id).is_none() && loaded.items.is_empty());
+    // Java 26.4.1 MinecartTNT.tick keeps the breaking hit's damage source.
+    // addAdditionalSaveData writes the fuse but omits ignitionSource.
+    let ctx = Ctx {
+        players: vec![],
+        daylight: 1.,
+        spawn_light: voxelcraft::simulation::lighting::SpawnLight::DAY,
+        spawning: false,
+        raining: false,
+        dimension: voxelcraft::world::terrain::Dimension::Overworld,
+    };
+    let owned = Cause { tnt: true, ..Cause::PLAYER_EXPLOSION }.by(Some(Owner::Player(agent.session.id)));
+    for (mut carts, expected) in [(e, (owned, true)), (loaded, (Cause::TNT, false))] {
+        ticks(&mut w, &mut carts, usize::from(fuse));
+        assert_eq!(cart(&carts, id).fuse, Some(0));
+        ticks(&mut w, &mut carts, 1);
+        assert!(carts.cart(id).is_none() && carts.items.is_empty());
+        let blast = carts.update(0.05, &w, &ctx).into_iter().find_map(|ev| match ev {
+            EntityEvent::CartExplosion { cause, credit_player, spares_rails: true, .. } => Some((cause, credit_player)),
+            _ => None,
+        });
+        assert_eq!(blast, Some(expected));
+    }
 }
 
 #[test]

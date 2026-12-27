@@ -328,10 +328,8 @@ impl Fireball {
                     struck: super::projectile::Struck::Cart(id),
                     pos: self.pos,
                     damage: DAMAGE,
-                    burning: true,
-                    arrow: false,
-                    owner: None,
-                    motion: self.vel / 20.0,
+                    projectile: super::projectile::ProjectileHit::SmallFireball,
+                    owner: self.owner,
                 });
             }
             SmallHit::Mob(i) => {
@@ -1094,8 +1092,7 @@ mod tests {
                             struck: Struck::Cart(7),
                             pos: impact,
                             damage: DAMAGE,
-                            burning: true,
-                            arrow: false,
+                            projectile: crate::entity::projectile::ProjectileHit::SmallFireball,
                             ..
                         }] if *impact == pos
                     ),
