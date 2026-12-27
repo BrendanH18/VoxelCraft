@@ -5,6 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use serde_json::Value;
 
+use super::condition::Input;
 use super::{Ctx, Env, json_bool, short_id};
 use crate::atmosphere::{self, Local, Rgb, Rgba, Weather};
 use crate::commands::parse::Particle;
@@ -284,10 +285,16 @@ enum Expected {
 }
 
 impl Check {
-    pub(super) fn parse(name: &str, v: &Value) -> Result<Self, String> {
+    pub(super) fn parse(name: &str, v: &Value, input: Input) -> Result<Self, String> {
         use Expected::*;
         let key = short_id(name);
-        let boolean = || json_bool(v).ok_or_else(|| format!("{name} expects a boolean"));
+        // NbtOps.getBooleanValue reads any numeric tag as nonzero. JsonOps
+        // requires a boolean. Apply that rule only to Codec.BOOL fields.
+        let read_bool = match input {
+            Input::Json => Value::as_bool,
+            Input::Nbt => json_bool,
+        };
+        let boolean = || read_bool(v).ok_or_else(|| format!("{name} expects a boolean"));
         let expected = match key {
             "gameplay/fast_lava" => FastLava(boolean()?),
             "gameplay/can_start_raid" => CanStartRaid(boolean()?),
@@ -308,7 +315,7 @@ impl Check {
             "gameplay/monsters_burn" => MonstersBurn(boolean()?),
             "gameplay/can_pillager_patrol_spawn" => Patrol(boolean()?),
             "gameplay/bed_rule" | "gameplay/straw_bed_rule" => {
-                Bed(key == "gameplay/straw_bed_rule", BedRule::parse(v)?)
+                Bed(key == "gameplay/straw_bed_rule", BedRule::parse(v, read_bool)?)
             }
             "gameplay/villager_activity" | "gameplay/baby_villager_activity" => {
                 Villager(key == "gameplay/baby_villager_activity", activity(v)?)
@@ -337,6 +344,9 @@ impl Check {
                     if v.get("modifier").is_some() {
                         return Err(format!("Expected a value for {name}"));
                     }
+                    if key == "audio/background_music" {
+                        return Ok(Self(Music(BackgroundMusic::parse(v, read_bool)?)));
+                    }
                     let mut parsed = Visuals::default();
                     parsed.set(key, v)?;
                     match key {
@@ -344,7 +354,6 @@ impl Check {
                         "visual/default_dripstone_particle" => Dripstone(parsed.dripstone),
                         "visual/ambient_particles" => Particles(parsed.particles),
                         "audio/ambient_sounds" => AmbientSounds(Arc::new(parsed.ambient_sounds)),
-                        "audio/background_music" => Music(parsed.background_music),
                         _ => return Err(format!("Unknown environment attribute {name}")),
                     }
                 }

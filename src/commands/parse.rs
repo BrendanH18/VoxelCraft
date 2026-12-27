@@ -15,6 +15,7 @@ use crate::crafting::book::RecipeId;
 use crate::enchant::Enchantment;
 use crate::entity::custom::Summoned;
 use crate::inventory::Stack;
+use crate::loot_data::condition::Input;
 use crate::particles::Kind as ParticleKind;
 use crate::rules::GameMode;
 use crate::simulation::damage::DamageType;
@@ -1019,7 +1020,7 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
     if r.rest().split(' ').next() == Some("predicate") {
         r.token();
         r.space()?;
-        return Ok(Condition::Predicate(super::items::resource_or_id(r, crate::loot_data::Condition::parse)?));
+        return Ok(Condition::Predicate(super::items::resource_or_id(r, |v| Input::Nbt.condition(v))?));
     }
     if r.rest().split(' ').next() == Some("data") {
         r.token();

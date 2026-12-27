@@ -110,7 +110,7 @@ pub struct BackgroundMusic {
 }
 
 impl BackgroundMusic {
-    pub(super) fn parse(v: &Value) -> Result<Self, String> {
+    pub(crate) fn parse(v: &Value, read_bool: fn(&Value) -> Option<bool>) -> Result<Self, String> {
         let map = v.as_object().ok_or("expected a background music object")?;
         let track = |value: &Value| -> Result<Track, String> {
             let id = event(&value["sound"])?;
@@ -125,7 +125,7 @@ impl BackgroundMusic {
                 return Err("min_delay exceeds max_delay".into());
             }
             let replace = match value.get("replace_current_music") {
-                Some(x) => x.as_bool().ok_or("replace_current_music must be a boolean")?,
+                Some(x) => read_bool(x).ok_or("replace_current_music must be a boolean")?,
                 None => false,
             };
             Ok(Track { event, rules: Rules { min, max, replace } })

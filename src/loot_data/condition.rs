@@ -51,14 +51,30 @@ pub type Terms = super::HolderSet<Condition>;
 impl Condition {
     /// `LootItemCondition.CODEC`: an id, or a typed object.
     pub fn parse(v: &Value) -> Result<Self, String> {
+        Input::Json.condition(v)
+    }
+}
+
+/// ResourceOrIdArgument uses NbtOps, even for JSON-looking commands.
+/// Keep the choice through nested conditions, including ones reached
+/// through a number provider, a table or a modifier.
+#[derive(Clone, Copy)]
+pub(crate) enum Input {
+    Json,
+    Nbt,
+}
+
+impl Input {
+    pub(crate) fn condition(self, v: &Value) -> Result<Condition, String> {
         if let Some(id) = v.as_str() {
             return Ok(Condition::Reference(full_id(id)));
         }
+        let term = |v: &Value| self.condition(v);
         Ok(match kind(v)? {
-            "inverted" => Condition::Inverted(Box::new(Condition::parse(field(v, "term")?)?)),
-            "any_of" => Condition::AnyOf(Terms::parse(field(v, "terms")?, Condition::parse)?),
-            "all_of" => Condition::AllOf(Terms::parse(field(v, "terms")?, Condition::parse)?),
-            "random_chance" => Condition::RandomChance(Float::parse(field(v, "chance")?)?),
+            "inverted" => Condition::Inverted(Box::new(term(field(v, "term")?)?)),
+            "any_of" => Condition::AnyOf(Terms::parse(field(v, "terms")?, term)?),
+            "all_of" => Condition::AllOf(Terms::parse(field(v, "terms")?, term)?),
+            "random_chance" => Condition::RandomChance(self.float(field(v, "chance")?)?),
             "random_chance_with_enchanted_bonus" => Condition::RandomChanceWithEnchantedBonus {
                 unenchanted: field(v, "unenchanted_chance")?.as_f64().ok_or("Not a number")? as f32,
                 enchanted: Level::parse(field(v, "enchanted_chance")?)?,
@@ -75,7 +91,7 @@ impl Condition {
                     .as_object()
                     .ok_or("Not a map")?
                     .iter()
-                    .map(|(k, r)| Ok((k.clone(), IntRange::parse(r)?)))
+                    .map(|(k, r)| Ok((k.clone(), self.int_range(r)?)))
                     .collect::<Result<_, String>>()?,
             ),
             "match_block" => Condition::MatchBlock(BlockPred::parse(v)?),
@@ -110,26 +126,27 @@ impl Condition {
             "time_check" => Condition::TimeCheck {
                 clock: full_id(string(v, "clock")?),
                 period: v.get("period").map(|p| p.as_i64().ok_or("Not a long")).transpose()?,
-                value: IntRange::parse(field(v, "value")?)?,
+                value: self.int_range(field(v, "value")?)?,
             },
-            "int_value_check" => Condition::IntValueCheck(
-                super::number::Int::parse(field(v, "value")?)?,
-                IntRange::parse(field(v, "test")?)?,
-            ),
+            "int_value_check" => {
+                Condition::IntValueCheck(self.int(field(v, "value")?)?, self.int_range(field(v, "test")?)?)
+            }
             "float_value_check" => {
-                Condition::FloatValueCheck(Float::parse(field(v, "value")?)?, FloatRange::parse(field(v, "test")?)?)
+                Condition::FloatValueCheck(self.float(field(v, "value")?)?, self.float_range(field(v, "test")?)?)
             }
             "enchantment_active_check" => Condition::EnchantmentActiveCheck(
                 opt_bool(v, "active", false)
                     .and_then(|b| if v.get("active").is_some() { Ok(b) } else { Err("No key active".to_string()) })?,
             ),
             "environment_attribute_check" => Condition::EnvironmentAttributeCheck(Box::new(
-                super::environment::Check::parse(string(v, "attribute")?, field(v, "value")?)?,
+                super::environment::Check::parse(string(v, "attribute")?, field(v, "value")?, self)?,
             )),
             k => return Err(format!("Unknown loot condition type: {k}")),
         })
     }
+}
 
+impl Condition {
     pub fn test(&self, ctx: &mut Ctx) -> bool {
         match self {
             Condition::Reference(id) => {

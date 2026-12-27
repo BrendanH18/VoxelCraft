@@ -13,6 +13,7 @@ use crate::entity::equipment::Slot;
 use crate::entity::passing::Passing;
 use crate::entity::targets::Key;
 use crate::inventory::Stack;
+use crate::loot_data::condition::Input;
 use crate::loot_data::slot::{
     self, ItemProvider, Selector as SlotSelector, SlotAccess, SlotHolder, SlotRef, SlotSource, Slots, equipment_slot,
 };
@@ -128,7 +129,7 @@ pub(super) fn slot_arg(r: &mut Reader) -> Parse<SlotArg> {
 }
 
 pub(super) fn modifier_arg(r: &mut Reader) -> Parse<ArgOf<Function>> {
-    resource_or_id(r, Function::parse_file)
+    resource_or_id(r, |v| Input::Nbt.modifier(v))
 }
 
 /// `ResourceOrIdArgument.parse`: an id, or SNBT decoded by `decode`.

@@ -226,7 +226,7 @@ fn selector(text: &str, players: &[String]) -> Result<Selector, String> {
 
 const TYPES: [&str; 7] = ["text", "translatable", "score", "selector", "keybind", "nbt", "object"];
 
-fn content_type(o: &serde_json::Map<String, Value>) -> Result<&'static str, String> {
+pub(crate) fn content_type(o: &serde_json::Map<String, Value>) -> Result<&'static str, String> {
     // `createLegacyComponentMatcher`: `type` first, else the first key found.
     match string(o, "type")? {
         Some(t) => TYPES.into_iter().find(|kind| *kind == t).ok_or_else(|| format!("Unknown content type: {t}")),

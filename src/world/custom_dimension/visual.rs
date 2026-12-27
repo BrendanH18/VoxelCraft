@@ -205,7 +205,7 @@ impl Visuals {
                 }
             }
             "audio/ambient_sounds" => self.ambient_sounds = AmbientSounds::parse(e.value()?)?,
-            "audio/background_music" => self.background_music = BackgroundMusic::parse(e.value()?)?,
+            "audio/background_music" => self.background_music = BackgroundMusic::parse(e.value()?, Value::as_bool)?,
             "audio/music_volume" => self.music_volume = e.unit(self.music_volume)?.clamp(0.0, 1.0),
             "audio/firefly_bush_sounds" => self.firefly_bush_sounds = e.boolean(self.firefly_bush_sounds)?,
             _ => return Err("unknown environment attribute".into()),

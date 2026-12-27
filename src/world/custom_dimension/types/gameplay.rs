@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use glam::IVec3;
 use serde_json::Value;
 
-use super::{Dimension, bare, boolean, float};
+use super::{Dimension, bare, float};
 use crate::entity::villager::Activity;
 use crate::world::terrain::Biome;
 
@@ -51,6 +51,43 @@ enum BedError {
     Other(Box<Value>),
 }
 
+/// Compare the component's own style, including explicit false flags.
+/// Only follow component children. Translation arguments can be numbers,
+/// and click events can carry arbitrary data with keys such as `bold`.
+fn component_flags(value: &mut Value, read_bool: fn(&Value) -> Option<bool>) -> Result<(), String> {
+    if let Some(parts) = value.as_array_mut() {
+        return parts.iter_mut().try_for_each(|part| component_flags(part, read_bool));
+    }
+    let Some(o) = value.as_object_mut() else { return Ok(()) };
+    for key in ["bold", "italic", "underlined", "strikethrough", "obfuscated"] {
+        if let Some(flag) = o.get_mut(key) {
+            *flag = Value::Bool(read_bool(flag).ok_or_else(|| format!("error_message.{key}: expected a boolean"))?);
+        }
+    }
+    let nested = match crate::commands::text::content_type(o)? {
+        "translatable" => Some("with"),
+        "selector" | "nbt" => Some("separator"),
+        "object" => Some("fallback"),
+        _ => None,
+    };
+    for key in std::iter::once("extra").chain(nested) {
+        if let Some(child) = o.get_mut(key) {
+            component_flags(child, read_bool)?;
+        }
+    }
+    if let Some(hover) = o.get_mut("hover_event") {
+        let child = match hover["action"].as_str() {
+            Some("show_text") => hover.get_mut("value"),
+            Some("show_entity") => hover.get_mut("name"),
+            _ => None,
+        };
+        if let Some(child) = child {
+            component_flags(child, read_bool)?;
+        }
+    }
+    Ok(())
+}
+
 impl BedRule {
     const fn builtin(straw: bool, destroy: bool) -> Self {
         Self {
@@ -67,11 +104,14 @@ impl BedRule {
         }
     }
 
-    pub(crate) fn parse(v: &Value) -> Result<Self, String> {
+    pub(crate) fn parse(v: &Value, read_bool: fn(&Value) -> Option<bool>) -> Result<Self, String> {
+        let flag =
+            |key: &str| v.get(key).map_or(Some(false), read_bool).ok_or_else(|| format!("{key}: expected a boolean"));
         let (error_message, error_component) = match v.get("error_message") {
             None => (None, None),
             Some(msg) => {
                 let mut msg = msg.clone();
+                component_flags(&mut msg, read_bool)?;
                 let text = crate::text::from_json(&msg).ok_or("invalid error_message component")?;
                 if let Some(obj) = msg.as_object_mut() {
                     obj.remove("type");
@@ -94,8 +134,8 @@ impl BedRule {
         Ok(Self {
             sleep: When::parse(v, "can_sleep")?,
             spawn: When::parse(v, "can_set_spawn")?,
-            destroy_on_use: boolean(v, "destroy_on_use", Some(false))?,
-            destroy_on_leave: boolean(v, "destroy_on_leave", Some(false))?,
+            destroy_on_use: flag("destroy_on_use")?,
+            destroy_on_leave: flag("destroy_on_leave")?,
             error_message,
             error_component,
         })
@@ -233,8 +273,8 @@ impl Gameplay {
                 return Err("custom biome spawn tables and world generation probabilities are unsupported".into());
             }
             _ if op != "override" => return Err(format!("unsupported attribute modifier {op:?}")),
-            "bed_rule" => self.bed_rule = BedRule::parse(v)?,
-            "straw_bed_rule" => self.straw_bed_rule = BedRule::parse(v)?,
+            "bed_rule" => self.bed_rule = BedRule::parse(v, Value::as_bool)?,
+            "straw_bed_rule" => self.straw_bed_rule = BedRule::parse(v, Value::as_bool)?,
             "villager_activity" => self.villager_activity = activity(v)?,
             "baby_villager_activity" => self.baby_villager_activity = activity(v)?,
             "eyeblossom_open" => {

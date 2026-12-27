@@ -617,9 +617,13 @@ struct Game {
 
 impl Game {
     fn new() -> Self {
+        Self::in_dimension(Dimension::Overworld)
+    }
+
+    fn in_dimension(dimension: Dimension) -> Self {
         let mut saved = rustc_hash::FxHashMap::default();
         saved.insert(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
-        let mut world = World::new_headless(Arc::new(Generator::new(1)), saved, 2);
+        let mut world = World::new_headless(Arc::new(Generator::for_dimension(1, dimension)), saved, 2);
         let loaded = |world: &World| {
             [-1, 0, 1].iter().all(|x| [-1, 0, 1].iter().all(|z| world.is_loaded(IVec3::new(x * 16, 150, z * 16))))
         };
@@ -647,9 +651,9 @@ impl Game {
         let players =
             self.players.iter_mut().map(|(name, session)| PlayerRef { name: name.to_string(), selected: 0, session });
         let players = players.collect();
-        let levels =
-            vec![LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities }];
-        let mut server = Server::new(players, Dimension::Overworld, levels, &self.rules, 7);
+        let dimension = self.world.generator.dimension;
+        let levels = vec![LevelRef { dimension, world: &mut self.world, entities: &mut self.entities }];
+        let mut server = Server::new(players, dimension, levels, &self.rules, 7);
         server.storage = Some(&mut self.storage);
         server.loot.registries = Some(registries());
         let reply = server.run(0, level, line);
@@ -718,6 +722,146 @@ fn execute_if_predicate() {
     // `as @e`: each entity is `this`.
     g.ok("summon zombie ~2 ~ ~");
     assert_eq!(g.ok("execute as @e[type=zombie] if predicate voxelcraft_test:zombie"), "Test passed");
+}
+
+/// Keep the pack's JSON and the command's SNBT on their real decoding paths.
+fn environment_dimension(attributes: Value) -> Result<Dimension, String> {
+    use serde_json::json;
+    use voxelcraft::datapack::{DataPacks, LoadedPack};
+    use voxelcraft::world::custom_dimension::Registry;
+    let stem = json!({
+        "type":{"min_y":-64,"height":384,"logical_height":128,"coordinate_scale":1,
+            "has_ceiling":false,"has_skylight":true,"has_ender_dragon_fight":false,
+            "ambient_light":0.0,"infiniburn":"#minecraft:infiniburn_overworld",
+            "monster_spawn_block_light_limit":0,"monster_spawn_light_level":7,"attributes":attributes},
+        "generator":{"type":"noise","settings":"overworld","biome_source":{"type":"fixed","biome":"plains"}}
+    });
+    let pack =
+        LoadedPack::from_files("file/test", [("test/dimension/room.json".into(), stem.to_string().into_bytes())]);
+    Ok(Registry::from_packs(&DataPacks::from_packs(vec![pack]))?.custom()[0])
+}
+
+fn inline_attribute(name: &str, value: &str) -> String {
+    format!("{{type:'minecraft:environment_attribute_check',attribute:'{name}',value:{value}}}")
+}
+
+#[test]
+fn inline_environment_bed_flags_follow_nbt_boolean_fields() {
+    use serde_json::json;
+    let bed = json!({"can_sleep":"never","can_set_spawn":"never","destroy_on_use":true,"destroy_on_leave":false});
+    let straw = json!({"can_sleep":"always","can_set_spawn":"never","destroy_on_use":false,"destroy_on_leave":true});
+    let level = environment_dimension(json!({"gameplay/bed_rule":bed, "gameplay/straw_bed_rule":straw})).unwrap();
+    let mut g = Game::in_dimension(level);
+    let check = |flag| {
+        inline_attribute(
+            "minecraft:gameplay/bed_rule",
+            &format!("{{can_sleep:never,can_set_spawn:never,destroy_on_use:{flag},destroy_on_leave:false}}"),
+        )
+    };
+    for flag in ["true", "1b", "-2b", "0.25d"] {
+        assert_eq!(g.ok(&format!("execute if predicate {}", check(flag))), "Test passed");
+    }
+    for flag in ["false", "0b", "-0.0f"] {
+        assert_eq!(g.err(&format!("execute if predicate {}", check(flag))), "Test failed");
+    }
+    assert!(g.err(&format!("execute if predicate {}", check("'true'"))).starts_with("Failed to parse structure"));
+    let straw = inline_attribute("gameplay/straw_bed_rule", &straw.to_string());
+    let both = format!("{{type:all_of,terms:[{straw},{{type:inverted,term:{}}}]}}", check("0b"));
+    assert_eq!(g.ok(&format!("execute if predicate {both}")), "Test passed");
+}
+
+#[test]
+fn inline_environment_bed_components_compare_styles_and_keep_numeric_payloads() {
+    use serde_json::json;
+    // 65536 decodes as an int in both versions of the custom click payload.
+    // The "with" on the literal is not a component list.
+    let mut bed = json!({"can_sleep":"when_dark","can_set_spawn":"always","error_message":{
+        "translate":"test.rest","bold":true,"shadow_color":1,"with":[{"text":"now","italic":false,"with":[{"bold":1}]}],
+        "extra":[{"text":"!","underlined":true,"obfuscated":false}],
+        "hover_event":{"action":"show_text","value":{"text":"later","strikethrough":true}},
+        "click_event":{"action":"custom","id":"test:rest","payload":{"bold":65536}}
+    }});
+    let mut g = Game::in_dimension(environment_dimension(json!({"gameplay/bed_rule":bed})).unwrap());
+    let command = |v: &Value| format!("execute if predicate {}", inline_attribute("gameplay/bed_rule", &v.to_string()));
+    assert_eq!(g.ok(&command(&bed)), "Test passed");
+    // An explicit false style differs from inheritance.
+    bed["error_message"]["with"][0].as_object_mut().unwrap().remove("italic");
+    assert_eq!(g.err(&command(&bed)), "Test failed");
+    bed["error_message"]["with"][0]["italic"] = json!(false);
+    bed["error_message"]["bold"] = json!(0.25);
+    assert_eq!(g.ok(&command(&bed)), "Test passed");
+    bed["error_message"]["bold"] = json!(false);
+    assert_eq!(g.err(&command(&bed)), "Test failed");
+    bed["error_message"]["bold"] = json!("true");
+    assert!(g.err(&command(&bed)).starts_with("Failed to parse structure"));
+}
+
+#[test]
+fn inline_environment_music_decodes_each_track_and_preserves_delays() {
+    use serde_json::json;
+    let track =
+        |replace| json!({"sound":"minecraft:music.game","min_delay":0,"max_delay":1,"replace_current_music":replace});
+    let mut music = json!({"default":track(true),"creative":track(false),"underwater":track(true)});
+    let mut g = Game::in_dimension(environment_dimension(json!({"audio/background_music":music})).unwrap());
+    let command =
+        |v: &Value| format!("execute if predicate {}", inline_attribute("audio/background_music", &v.to_string()));
+    assert_eq!(g.ok(&command(&music)), "Test passed");
+    for (key, expected) in [("default", true), ("creative", false), ("underwater", true)] {
+        music[key]["replace_current_music"] = json!(!expected);
+        assert_eq!(g.err(&command(&music)), "Test failed");
+        music[key]["replace_current_music"] = json!(expected);
+    }
+    music["creative"].as_object_mut().unwrap().remove("replace_current_music");
+    assert_eq!(g.ok(&command(&music)), "Test passed");
+    music["creative"]["replace_current_music"] = json!("false");
+    assert!(g.err(&command(&music)).starts_with("Failed to parse structure"));
+}
+
+#[test]
+fn inline_environment_conditions_keep_their_format_inside_providers_modifiers_and_tables() {
+    let mut g = Game::new();
+    let cool = inline_attribute("gameplay/fast_lava", "false");
+    let straw = inline_attribute(
+        "gameplay/straw_bed_rule",
+        "{can_sleep:when_dark,can_set_spawn:never,destroy_on_leave:1b,error_message:{translate:'block.minecraft.bed.no_sleep'}}",
+    );
+    let count = format!("{{type:conditional,condition:{straw},on_true:3}}");
+    let check = format!("{{type:int_value_check,value:{count},test:3}}");
+    assert_eq!(g.ok(&format!("execute if predicate {check}")), "Test passed");
+    assert_eq!(g.ok(&format!("compute default float {count}")), "Number provider returned value 3");
+    let cases = format!("{{type:number_dispatcher,cases:[{{condition:{cool},value:{count}}}]}}");
+    assert_eq!(g.ok(&format!("compute default integer {cases}")), "Number provider returned value 3");
+    let pool = format!("{{condition:{cool},rolls:1,entries:[{{type:item,name:stone,condition:{straw}}}]}}");
+    g.ok(&format!("loot give @s loot {{pools:[{pool}]}}"));
+    assert_eq!(g.ada().slots[0], Some(Stack::new(item("stone"), 1)));
+    g.ok(&format!("item modify entity @s hotbar.0 {{type:set_count,condition:{cool},count:{count}}}"));
+    assert_eq!(g.ada().slots[0], Some(Stack::new(item("stone"), 3)));
+}
+
+#[test]
+fn environment_attribute_json_requires_booleans_in_predicates_and_dimensions() {
+    use serde_json::json;
+    for (name, value) in [
+        ("gameplay/bed_rule", json!({"can_sleep":"never","can_set_spawn":"never","destroy_on_use":1})),
+        ("gameplay/straw_bed_rule", json!({"can_sleep":"never","can_set_spawn":"never","destroy_on_leave":0})),
+        (
+            "audio/background_music",
+            json!({"default":{"sound":"music.game","min_delay":0,"max_delay":1,"replace_current_music":1}}),
+        ),
+        (
+            "gameplay/bed_rule",
+            json!({"can_sleep":"never","can_set_spawn":"never","error_message":{"text":"no","bold":1}}),
+        ),
+        ("gameplay/fast_lava", json!(1)),
+    ] {
+        let predicate = json!({"type":"environment_attribute_check","attribute":name,"value":value});
+        assert!(Condition::parse(&predicate).is_err(), "{predicate}");
+        let count = json!({"type":"conditional","condition":predicate,"on_true":1});
+        assert!(Function::parse(&json!({"type":"set_count","count":count})).is_err(), "{predicate}");
+        let pool = json!({"condition":predicate,"rolls":1,"entries":[{"type":"item","name":"stone"}]});
+        assert!(Table::parse(&json!({"pools":[pool]})).is_err(), "{predicate}");
+        assert!(environment_dimension(json!({name:value})).is_err(), "{predicate}");
+    }
 }
 
 #[test]

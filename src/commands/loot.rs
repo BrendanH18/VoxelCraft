@@ -12,6 +12,7 @@ use super::{Server, Source, Target};
 use crate::entity::equipment::Slot;
 use crate::entity::targets::Key;
 use crate::inventory::Stack;
+use crate::loot_data::condition::Input;
 use crate::loot_data::table::Table;
 use crate::loot_data::{full_id, slot};
 
@@ -96,14 +97,14 @@ pub fn parse(r: &mut Reader) -> Parse<LootCmd> {
     let source = match r.literal(&["fish", "kill", "loot", "mine"])? {
         "fish" => {
             r.space()?;
-            let table = resource_or_id(r, Table::parse)?;
+            let table = resource_or_id(r, |v| Input::Nbt.table(v))?;
             r.space()?;
             let pos = Position::parse(r, false, true)?;
             LootSource::Fish(table, pos, tool(r)?)
         }
         "loot" => {
             r.space()?;
-            LootSource::Loot(resource_or_id(r, Table::parse)?)
+            LootSource::Loot(resource_or_id(r, |v| Input::Nbt.table(v))?)
         }
         "kill" => {
             r.space()?;
