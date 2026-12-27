@@ -43,6 +43,15 @@ class CaptureScenesTest(unittest.TestCase):
         cells = capture_scenes.fill_cells([1, 5, 0, 0, 5, 1, "stone"])
         self.assertEqual(cells, ["0,5,0,stone", "1,5,0,stone", "0,5,1,stone", "1,5,1,stone"])
 
+    def test_rain_comparisons_support_the_gravel_before_placing_it(self):
+        for mode in ("classic", "off", "high"):
+            scene = self.scene(f"surfaces-rain-ground-{mode}")
+            with self.subTest(scene=scene["name"]):
+                cells = [cell for fill in scene["fill"] for cell in capture_scenes.fill_cells(fill)]
+                for x in range(-4, -1):
+                    for z in range(17):
+                        self.assertLess(cells.index(f"{x},148,{z},stone"), cells.index(f"{x},149,{z},gravel"))
+
     def test_workshop_switch_uses_the_same_world_and_one_click(self):
         before, after = capture_scenes.select(self.data, ["workshop"])
         _, settings = capture_scenes.variants(self.data, before)[0]
