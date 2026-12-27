@@ -96,12 +96,31 @@ fn only_a_block_whose_remainder_passes_the_hurt_cooldown_is_reported() {
     s.vitals.damage(2., Cause::BEE_STING, false);
     for amount in [4., 6.] {
         s.expect_hit(Cause::ARROW);
-        assert!(s.shield_intercept(0, amount, DVec3::X).blocked);
+        let hit = s.shield_intercept(0, amount, DVec3::X);
+        assert!(hit.blocked && hit.silent_block);
     }
     let reports = reported_blocks(&s);
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].dealt, 6.);
     assert_eq!(s.stats.get(crate::session::stats::Custom::DamageBlockedByShield), 30);
+}
+
+#[test]
+fn another_block_during_the_hurt_cooldown_only_plays_the_disable_sound() {
+    use crate::combat_cues::Cue;
+    let mut s = session();
+    let mut entities = Entities::new(1);
+    s.inventory.slots[0] = Some(Stack::new(Item::SHIELD, 1));
+    raise(&mut s, SHIELD_DELAY);
+    for seconds in [0., 0., 5.] {
+        s.expect_hit(Cause::mob("was slain by a vindicator"));
+        let hit = s.shield_intercept_by(0, 5., DVec3::X, seconds);
+        assert!(hit.stopped());
+        s.shield_sounds(hit, &mut entities);
+    }
+    let cues: Vec<_> = entities.queued_combat_sounds().into_iter().map(|(cue, _)| cue).collect();
+    assert_eq!(cues, [Cue::ShieldBlock, Cue::ShieldBreak]);
+    assert_eq!(reported_blocks(&s).len(), 1);
 }
 
 #[test]

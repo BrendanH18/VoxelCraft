@@ -91,6 +91,9 @@ pub struct ShieldHit {
     pub left: f32,
     /// Its `blocks_attacks`, when it isn't a shield's, for the sounds.
     pub own: Option<&'static crate::inventory::own::BlocksAttacks>,
+    /// The hurt cooldown suppresses the block cue, but a shield can
+    /// still break or be disabled before that check.
+    pub silent_block: bool,
 }
 
 impl ShieldHit {
@@ -369,6 +372,10 @@ impl PlayerSession {
         // reaches Vitals::hurt. Wear applies even inside that window.
         let cause = self.hands.hit_cause;
         let accepted = cause.is_none_or(|c| !self.vitals.refuses_blocked_hit(c, self.mode.invulnerable(), hit.left));
+        // LivingEntity.hurtServer only calls BlocksAttacks.onBlocked for
+        // a fresh hit. A stronger hit inside the window can still count.
+        hit.silent_block = !accepted
+            || cause.is_some_and(|c| !c.is(DamageTag::BypassesCooldown) && self.vitals.cooling_down().is_some());
         if accepted {
             if let Some(cause) = cause {
                 if hit.stopped() {
@@ -460,7 +467,8 @@ impl PlayerSession {
         }
         if let Some(own) = hit.own {
             let disabled = own.disabled_sound.as_deref().filter(|_| hit.disabled);
-            for sound in [disabled, own.block_sound.as_deref()].into_iter().flatten() {
+            let blocked = own.block_sound.as_deref().filter(|_| !hit.silent_block);
+            for sound in [disabled, blocked].into_iter().flatten() {
                 entities.named_sound(sound, at);
             }
             return;
@@ -468,7 +476,9 @@ impl PlayerSession {
         if hit.disabled {
             entities.combat_sound(Cue::ShieldBreak, at);
         }
-        entities.combat_sound(Cue::ShieldBlock, at);
+        if !hit.silent_block {
+            entities.combat_sound(Cue::ShieldBlock, at);
+        }
     }
 
     /// v1.0 second gap round R3: `blockedByItem` of a hoglin or zoglin whose
