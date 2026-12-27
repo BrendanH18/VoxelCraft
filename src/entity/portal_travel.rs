@@ -809,17 +809,28 @@ impl Entities {
     }
 
     fn clear_source_references(&mut self) {
+        use super::mob::goals::Foe;
+
         // `removeAfterChangingDimensions` removes a leash without a drop.
         // Wait until the crossing succeeds, including for a saved batch.
         self.detach_portal_boat_leashes();
         for m in &mut self.mobs {
             m.leash = None;
             m.leash_pos = None;
-            // Saved anger can refer to a level-local mob ID. Reusing it
-            // after the crossing could pick an unrelated resident.
-            if m.kind == MobKind::Wolf {
+            // Both mob loaders have already restored the live target from
+            // saved anger. A local UID could name a different resident here.
+            // End that grudge too, or its timer can become universal anger.
+            let target = match m.kind {
+                MobKind::Wolf => m.wolf_target(),
+                MobKind::Enderman | MobKind::IronGolem => m.hostile_target(),
+                _ => None,
+            };
+            if matches!(target, Some(Foe::Mob(_))) {
+                m.stop_being_angry();
+            } else if m.kind == MobKind::Wolf {
+                // A player takes precedence if a record has both IDs.
                 m.set_wolf_angry_mob(None);
-            } else if m.kind == MobKind::Enderman && m.enderman_angry_mob().is_some() {
+            } else if matches!(m.kind, MobKind::Enderman | MobKind::IronGolem) && m.enderman_angry_mob().is_some() {
                 m.set_enderman_angry_mob(None);
             }
             if let Some(bee) = &mut m.bee {
@@ -1714,28 +1725,102 @@ mod tests {
         assert_eq!(alone.mount_for_player(PlayerId::HOST), None);
     }
 
-    #[test]
-    fn a_parked_crossing_keeps_seats_but_forgets_targets_from_the_old_level() {
-        use crate::entity::mob::goals::Foe;
-        let mut from = Entities::new(1);
-        let rider = PlayerId(7);
-        let boat = from.spawn_cart(super::super::minecart::CartKind::Boat { wood: 0, chest: false }, DVec3::ZERO);
-        from.cart_mut(boat).unwrap().rider = Some(rider);
-        from.spawn(MobKind::Wolf, DVec3::ZERO);
-        from.ensure_mob_ids();
-        let wolf = &mut from.mobs[0];
-        wolf.riding = Some(boat);
-        wolf.hurt_by = Some((Foe::Mob(2), 1));
-        wolf.set_wolf_angry_mob(Some(2));
-        wolf.provoked = 10.0;
-        assert!(from.park_riders(boat, &[rider]));
-        let mut to = Entities::new(2);
-        let id = to.transfer_vehicle(&mut from, rider, DVec3::Y, DVec3::ZERO, 0.0).unwrap();
-        assert_eq!(to.vehicle_riders(id), [rider]);
-        let wolf = &to.mobs[0];
-        assert_eq!(wolf.riding, Some(id));
-        assert!(wolf.hurt_by.is_none());
-        assert_eq!(wolf.wolf_angry_mob(), None);
+    mod anger {
+        use super::*;
+        use crate::entity::{minecart::CartKind, mob::goals::Foe};
+
+        const KINDS: [MobKind; 3] = [MobKind::Wolf, MobKind::Enderman, MobKind::IronGolem];
+
+        fn levels(kind: MobKind) -> (Entities, Entities) {
+            let mut from = Entities::new(1);
+            from.spawn(MobKind::Zombie, DVec3::X * 8.);
+            from.spawn(kind, DVec3::ZERO);
+            from.ensure_mob_ids();
+            let uid = from.mobs[0].uid;
+            let m = &mut from.mobs[1];
+            m.persistent = true;
+            m.hurt_by = Some((Foe::Mob(uid), 1));
+            m.provoked = 10.;
+            if kind == MobKind::Wolf {
+                m.set_wolf_angry_mob(Some(uid));
+            } else {
+                m.set_enderman_angry_mob(Some(uid));
+            }
+
+            let mut to = Entities::new(2);
+            to.spawn(MobKind::Cow, DVec3::X);
+            to.ensure_mob_ids();
+            assert_eq!(to.mobs[0].uid, uid, "the cow reuses the zombie's local ID");
+            (from, to)
+        }
+
+        fn targets(m: &Mob) -> (Option<Foe>, Option<u32>) {
+            if m.kind == MobKind::Wolf {
+                (m.wolf_target(), m.wolf_angry_mob())
+            } else {
+                (m.hostile_target(), m.enderman_angry_mob())
+            }
+        }
+
+        fn check_arrival(to: &Entities, kind: MobKind) {
+            let check = |level: &Entities| {
+                let m = level.mobs.iter().find(|m| m.kind == kind).unwrap();
+                assert_eq!(targets(m), (None, None), "{kind:?} must not target the cow");
+                assert!(m.hurt_by.is_none());
+                assert_eq!(m.provoked, 0., "mob anger must not turn into universal anger");
+            };
+            check(to);
+            let mut saved = Default::default();
+            to.save_props(&mut saved);
+            let mut reopened = Entities::new(2);
+            reopened.load_props(&saved);
+            check(&reopened);
+        }
+
+        #[test]
+        fn a_parked_crossing_keeps_seats_but_forgets_targets_from_the_old_level() {
+            for kind in KINDS {
+                let (mut from, mut to) = levels(kind);
+                let rider = PlayerId(7);
+                let boat = from.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::ZERO);
+                from.cart_mut(boat).unwrap().rider = Some(rider);
+                from.mobs[1].riding = Some(boat);
+                assert!(from.park_riders(boat, &[rider]));
+                let id = to.transfer_vehicle(&mut from, rider, DVec3::Y, DVec3::ZERO, 0.0).unwrap();
+                assert_eq!(to.vehicle_riders(id), [rider]);
+                assert_eq!(to.mobs[1].riding, Some(id));
+                check_arrival(&to, kind);
+            }
+        }
+
+        #[test]
+        fn ordinary_travellers_keep_mob_targets_only_within_the_same_level() {
+            for kind in KINDS {
+                let (mut from, mut to) = levels(kind);
+                let uid = from.mobs[0].uid;
+                let trip = from.take_roots(vec![(Root::Mob(1), PortalKind::Nether, IVec3::ZERO)]).pop().unwrap();
+                from.arrive_via(&trip.batch, DVec3::Y, None, PortalMove::WithinLevel, false);
+                assert_eq!(targets(&from.mobs[1]), (Some(Foe::Mob(uid)), Some(uid)), "{kind:?}");
+                assert_eq!(from.mobs[1].provoked, 10.);
+                to.arrive(&trip.batch, DVec3::Y, None, 0., false);
+                check_arrival(&to, kind);
+            }
+        }
+
+        #[test]
+        fn a_player_target_takes_precedence_over_a_stale_mob_id() {
+            let player = PlayerId(7);
+            for kind in KINDS {
+                let (mut from, mut to) = levels(kind);
+                from.mobs[1].angry_player = Some(player);
+                let trip = from.take_roots(vec![(Root::Mob(1), PortalKind::Nether, IVec3::ZERO)]).pop().unwrap();
+                to.arrive(&trip.batch, DVec3::Y, None, 0., false);
+                let m = &to.mobs[1];
+                assert_eq!(targets(m), (Some(Foe::Player(player)), None), "{kind:?}");
+                assert_eq!(m.angry_player, Some(player));
+                assert_eq!(m.provoked, 10.);
+            }
+        }
     }
 
     #[test]
