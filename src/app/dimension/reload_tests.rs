@@ -56,7 +56,7 @@ fn in_flight(game: &mut Game, at: DVec3) -> BTreeMap<String, String> {
     saved
 }
 
-fn flying(game: &Game) -> BTreeMap<String, String> {
+fn flying(game: &mut Game) -> BTreeMap<String, String> {
     let mut props = game.dimension_props();
     props.retain(|k, _| keys().any(|key| key == k));
     props
@@ -180,7 +180,7 @@ fn what_flies_or_burns_in_the_overworld_is_there_when_the_world_opens_again() {
     game.save();
     drop(game);
     let mut game = open();
-    assert_eq!(flying(&game), before);
+    assert_eq!(flying(&mut game), before);
 
     // Closed and opened in the Nether, twice, with nobody in the Overworld.
     load(&mut game, at);
@@ -217,7 +217,7 @@ fn a_dedicated_server_keeps_what_flies_in_its_overworld_too() {
     let mut game = open();
     load(&mut game, at);
     game.mobs.entities.sync_chunk_entities(&mut game.world);
-    assert_eq!(flying(&game), before);
+    assert_eq!(flying(&mut game), before);
 }
 
 /// Each key the game writes for a dimension comes back with the Overworld.

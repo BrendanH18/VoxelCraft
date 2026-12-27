@@ -182,7 +182,7 @@ fn storage_for(root: &Path, dim: Dimension) -> Storage {
 }
 
 /// The saved properties of one dimension (`Game::dimension_props`).
-fn dimension_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
+fn dimension_props(world: &mut World, entities: &Entities) -> BTreeMap<String, String> {
     let mut props = BTreeMap::new();
     props.insert("redstone".to_string(), world.redstone_to_string());
     props.insert("automation".to_string(), world.automation_to_string());
@@ -219,9 +219,7 @@ fn dimension_props(world: &World, entities: &Entities) -> BTreeMap<String, Strin
         props.insert("dragon".to_string(), fight.serialize(&entities.crystals));
     }
     if world.writes_records() {
-        props.insert(crate::world::REGION_KEY.to_string(), world.region_chunks_to_string());
-        props.insert(crate::world::GENERATION_KEY.to_string(), world.save_generation().to_string());
-        world.save_fluid_state(&mut props);
+        world.save_region_state(&mut props);
         props.insert("stored_index".to_string(), entities.stored_index_to_string());
         props.insert("entity_ids".to_string(), entities.entity_ids_to_string());
     }
@@ -535,7 +533,7 @@ impl Soak {
         if self.world.writes_records() {
             let stored = self.entities.take_stored_batches(&mut self.world);
             self.world.save_records(stored);
-            let props = dimension_props(&self.world, &self.entities);
+            let props = dimension_props(&mut self.world, &self.entities);
             let level = LevelInfo { seed, player, props };
             if let Some(store) = self.world.regions() {
                 store.after_writes(move || {
@@ -555,7 +553,7 @@ impl Soak {
         } else {
             self.world.finish_leaves();
             let chunks = self.world.modified_chunks();
-            let props = dimension_props(&self.world, &self.entities);
+            let props = dimension_props(&mut self.world, &self.entities);
             storage.save(&LevelInfo { seed, player, props }, &chunks).map_err(|e| format!("save: {e}"))?;
             self.last_save_ms = a.elapsed().as_secs_f64() * 1000.0;
         }
@@ -880,7 +878,7 @@ impl Soak {
         ];
         values.extend(self.world.diagnostics().into_iter().map(|(k, v)| (format!("w.{k}"), v as f64)));
         values.extend(self.entities.diagnostics().into_iter().map(|(k, v)| (format!("e.{k}"), v as f64)));
-        let props = dimension_props(&self.world, &self.entities);
+        let props = dimension_props(&mut self.world, &self.entities);
         for &key in PROP_KEYS {
             values.push((format!("p.{key}_bytes"), props.get(key).map_or(0, String::len) as f64));
         }

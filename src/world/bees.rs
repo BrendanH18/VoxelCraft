@@ -125,7 +125,7 @@ impl HiveItem {
 }
 /// One ordered queue lets a region record take a hive's releases and
 /// subsequent anger together, including when nothing was released.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum HiveEvent {
     Release(Occupant),
     Anger,

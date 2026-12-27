@@ -554,7 +554,7 @@ fn migrate(
     // dragon fight...) stay as they were.
     let mut props = level.props.clone();
     props.retain(|k, _| !STATE_KEYS.contains(&k.as_str()));
-    props.extend(state_props(&world, &entities));
+    props.extend(state_props(&mut world, &entities));
     let saved = LevelInfo { seed: level.seed, player: level.player, props };
     let writer = storage.clone();
     let Some(regions) = world.regions() else { return Err(format!("{}: no region store", d.name())) };
@@ -624,7 +624,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
 }
 
 /// What `Game::dimension_props` writes for the state [`restore`] loaded.
-fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
+fn state_props(world: &mut World, entities: &Entities) -> BTreeMap<String, String> {
     let mut props = BTreeMap::new();
     let saves: [(&str, SaveState); 23] = [
         ("redstone", World::redstone_to_string),
@@ -672,9 +672,7 @@ fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
     // doesn't load the fight, and dragon fireballs never move to chunk
     // records. Leave their original rows for a normal load to bind.
     props.remove(crate::entity::portal_travel::DRAGON_FIREBALLS_KEY);
-    props.insert(REGION_KEY.to_string(), world.region_chunks_to_string());
-    props.insert(GENERATION_KEY.to_string(), world.save_generation().to_string());
-    world.save_fluid_state(&mut props);
+    world.save_region_state(&mut props);
     props.insert("stored_index".to_string(), entities.stored_index_to_string());
     props.insert("entity_ids".to_string(), entities.entity_ids_to_string());
     props

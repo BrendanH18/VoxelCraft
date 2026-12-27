@@ -231,14 +231,18 @@ impl World {
     pub fn fluid_ticks_to_string(&self) -> String {
         let modified = |p: &IVec3| {
             let c = super::chunk::chunk_of(*p);
-            self.chunks.get(&c).is_some_and(|s| s.modified) || self.fluids.suspended.contains_key(&c)
+            self.chunks.get(&c).is_some_and(|s| s.modified)
+                || (self.fluids.suspended.contains_key(&c) && !self.region_records.provisional(c))
         };
         let mut entries: Vec<(char, IVec3)> = Vec::new();
         let state = &self.fluids;
         entries.extend(state.pending.iter().filter(|p| modified(p)).map(|&p| ('w', p)));
         entries.extend(state.lava_pending.iter().filter(|p| modified(p)).map(|&p| ('l', p)));
         entries.extend(state.bubbles.iter().filter(|p| modified(p)).map(|&p| ('b', p)));
-        for cells in state.suspended.values() {
+        for (&c, cells) in &state.suspended {
+            if self.region_records.provisional(c) {
+                continue;
+            }
             entries.extend(cells.water.iter().map(|&p| ('w', p)));
             entries.extend(cells.lava.iter().map(|&p| ('l', p)));
             entries.extend(cells.bubbles.iter().map(|&p| ('b', p)));

@@ -643,7 +643,7 @@ impl Game {
     }
 
     /// This dimension's furnaces, chests and dropped items, for saving.
-    pub(super) fn dimension_props(&self) -> BTreeMap<String, String> {
+    pub(super) fn dimension_props(&mut self) -> BTreeMap<String, String> {
         let mut props = BTreeMap::new();
         props.insert("redstone".to_string(), self.world.redstone_to_string());
         props.insert("automation".to_string(), self.world.automation_to_string());
@@ -693,9 +693,7 @@ impl Game {
         self.mobs.entities.save_props(&mut props);
         // v1.0 Track 3b: what region storage needs from the level file.
         if self.world.writes_records() {
-            props.insert(crate::world::REGION_KEY.to_string(), self.world.region_chunks_to_string());
-            props.insert(crate::world::GENERATION_KEY.to_string(), self.world.save_generation().to_string());
-            self.world.save_fluid_state(&mut props);
+            self.world.save_region_state(&mut props);
             props.insert("stored_index".to_string(), self.mobs.entities.stored_index_to_string());
             props.insert("entity_ids".to_string(), self.mobs.entities.entity_ids_to_string());
         }

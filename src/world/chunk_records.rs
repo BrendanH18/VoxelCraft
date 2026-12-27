@@ -67,6 +67,14 @@ pub(super) trait Owned: Default {
     fn by_chunk(self) -> FxHashMap<IVec3, Self>;
     /// Adds `other`'s entries (a chunk's, loading).
     fn merge(&mut self, other: Self);
+    /// Temporarily exclude generated entries from a level snapshot. Most
+    /// tables are keyed by position, so merging puts them right back.
+    fn hide(&mut self, at: At) -> Self {
+        self.take_where(at)
+    }
+    fn reveal(&mut self, saved: Self) {
+        self.merge(saved);
+    }
 }
 
 impl<T> Owned for FxHashMap<IVec3, T> {
@@ -132,7 +140,15 @@ impl Owned for BTreeSet<[i32; 3]> {
 
 /// Lists of scheduled cells keep their order: each chunk's entries stay in
 /// the order they had, and a loading chunk's go after the others.
-impl<T> Owned for Vec<(IVec3, T)> {
+impl<T: Clone> Owned for Vec<(IVec3, T)> {
+    // A save must leave the order across chunks intact too.
+    fn hide(&mut self, at: At) -> Self {
+        let kept = self.iter().filter(|(p, _)| !at(chunk_of(*p))).cloned().collect();
+        std::mem::replace(self, kept)
+    }
+    fn reveal(&mut self, saved: Self) {
+        *self = saved;
+    }
     fn take_where(&mut self, at: At) -> Self {
         if !self.iter().any(|(p, _)| at(chunk_of(*p))) {
             return Self::default();
@@ -173,6 +189,13 @@ impl Owned for FxHashSet<IVec3> {
 }
 
 impl Owned for Vec<IVec3> {
+    fn hide(&mut self, at: At) -> Self {
+        let kept = self.iter().copied().filter(|p| !at(chunk_of(*p))).collect();
+        std::mem::replace(self, kept)
+    }
+    fn reveal(&mut self, saved: Self) {
+        *self = saved;
+    }
     fn take_where(&mut self, at: At) -> Self {
         if !self.iter().any(|p| at(chunk_of(*p))) {
             return Self::default();
@@ -200,6 +223,7 @@ struct System {
     key: &'static str,
     take: fn(&mut World, At, &mut Out),
     load: fn(&mut World, &str, IVec3),
+    filtered: Option<fn(&mut World, At) -> String>,
 }
 
 /// A system whose state is the listed tables. Taking a chunk's entries
@@ -212,6 +236,12 @@ macro_rules! system {
     ($key:literal, $save:ident, $load:ident $(($pos:ident))?, [$($all:ident $part:ident: $($f:ident).+),+ $(,)?]) => {
         System {
             key: $key,
+            filtered: Some(|w, at| {
+                $(let $part = Owned::hide(&mut w$(.$f)+, at);)+
+                let text = w.$save();
+                $(Owned::reveal(&mut w$(.$f)+, $part);)+
+                text
+            }),
             take: |w: &mut World, at: At, out: &mut Out| {
                 $(let mut $all = Owned::by_chunk(Owned::take_where(&mut w$(.$f)+, at));)+
                 let mut chunks: Vec<IVec3> = Vec::new();
@@ -250,7 +280,9 @@ macro_rules! system {
 /// level file: they are scheduled ticks with a world-wide clock.
 fn systems() -> [System; 25] {
     [
-        System { key: "falling", take: take_falling, load: |w, text, _| load_falling(w, text) },
+        // Falling entities can move into an unloaded row independently of
+        // its blocks. They aren't generated block entities.
+        System { key: "falling", take: take_falling, load: |w, text, _| load_falling(w, text), filtered: None },
         // Ordinary ticks have their own record fields. Only an incomplete
         // pair of vertical rows can need the optional generation masks.
         system!("bubble_edges", bubble_edges_to_string, load_bubble_edges(pos), [a b: fluids.bubble_edges]),
@@ -308,6 +340,7 @@ fn systems() -> [System; 25] {
         // index as they leave and rejoin, sharing one queue limit on load.
         System {
             key: "structure_blocks",
+            filtered: Some(World::filtered_structure_blocks),
             take: |w, at, out| {
                 for (c, text) in w.structure_blocks.take_chunks(at) {
                     out.entry(c).or_default().push(("structure_blocks".into(), text));
@@ -363,6 +396,8 @@ pub(super) struct Records {
     /// Chunks whose state the level file holds (it named them when it was
     /// saved, or they have loaded since without their record's state).
     level_owned: FxHashSet<IVec3>,
+    /// Unmodified fallback rows excluded from the current level snapshot.
+    provisional: FxHashSet<IVec3>,
     /// With `owns_all`: chunks whose whole record was written since.
     released: FxHashSet<IVec3>,
     /// Restored entity batches, for the entity pass.
@@ -387,6 +422,10 @@ pub(super) struct Records {
 }
 
 impl Records {
+    pub(super) fn provisional(&self, c: IVec3) -> bool {
+        self.provisional.contains(&c)
+    }
+
     pub(super) fn level_owned_len(&self) -> usize {
         self.level_owned.len()
     }
@@ -751,6 +790,7 @@ impl World {
         }
         let mut fires = self.saved_fires(&|c| loaded.contains(&c), false);
         let mut now_owned = loaded;
+        self.region_records.provisional.clear();
         for (&pos, slot) in self.chunks.iter_mut() {
             if !slot.modified && slot.record == RecordStatus::Unread {
                 if owns(pos) {
@@ -759,6 +799,7 @@ impl World {
                     // No part of this record has been restored. Claiming it
                     // would hide the on-disk state at the next load.
                     now_owned.remove(&pos);
+                    self.region_records.provisional.insert(pos);
                 }
                 continue;
             }
@@ -805,6 +846,28 @@ impl World {
             store.forget_stored_at_open();
         }
         n
+    }
+
+    /// Complete the level snapshot after [`World::save_records`]. If a read
+    /// failed, the level file must omit the same provisional rows as its
+    /// ownership list. Otherwise a save before the next visit would move
+    /// their generated contents into the real record as orphaned state.
+    pub fn save_region_state(&mut self, props: &mut BTreeMap<String, String>) {
+        props.insert(REGION_KEY.into(), self.region_chunks_to_string());
+        props.insert(GENERATION_KEY.into(), self.save_generation().to_string());
+        self.save_fluid_state(props);
+        if self.region_records.provisional.is_empty() {
+            return;
+        }
+        let provisional = std::mem::take(&mut self.region_records.provisional);
+        for system in systems() {
+            if let Some(write) = system.filtered
+                && let Some(text) = props.get_mut(system.key)
+            {
+                *text = write(self, &|c| provisional.contains(&c));
+            }
+        }
+        self.region_records.provisional = provisional;
     }
 
     /// The `region_chunks` text: the chunks whose state the level file holds.

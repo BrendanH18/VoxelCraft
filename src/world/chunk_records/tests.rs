@@ -64,10 +64,8 @@ fn save_nether(w: &mut World, level: &Storage) {
         ("redstone".to_owned(), w.redstone_to_string()),
         ("chests".to_owned(), w.chests_to_string()),
         ("inhabited".to_owned(), w.inhabited_to_string()),
-        (REGION_KEY.to_owned(), w.region_chunks_to_string()),
-        (GENERATION_KEY.to_owned(), w.save_generation().to_string()),
     ]);
-    w.save_fluid_state(&mut props);
+    w.save_region_state(&mut props);
     level.save_level(&LevelInfo { seed: 12345, player: None, props }).unwrap();
 }
 
