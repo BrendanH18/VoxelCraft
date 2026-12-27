@@ -422,6 +422,29 @@ pub struct Crosshair {
     pub entity_reach: f64,
 }
 
+#[derive(Clone, Copy)]
+enum RaycastMode {
+    /// A geometric query, including the mod SDK. A ray starting inside
+    /// a shape has distance zero and no entry face.
+    Outline,
+    /// Player pick, optionally holding a block with a full outline.
+    Player(Option<Block>),
+    Sources,
+    Fluids,
+}
+
+impl RaycastMode {
+    fn hits(self, b: Block) -> bool {
+        b.is_targetable()
+            || match self {
+                Self::Outline => false,
+                Self::Player(held) => held == Some(Block::LIGHT) && b.is_light(),
+                Self::Sources => b == Block::WATER || b == Block::LAVA || b.is_waterlogged() || bubble::is_column(b),
+                Self::Fluids => b.is_fluid() || b.is_waterlogged() || bubble::is_column(b),
+            }
+    }
+}
+
 /// A wall walk already owns its downward notifications. All other
 /// shape work, including whether a walk can start, follows the edit flags.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3287,10 +3310,10 @@ impl World {
         self.raycast_hit(origin, dir, max_dist).map(|h| (h.cell, h.normal))
     }
 
-    /// Like [`World::raycast`], with the exact point where the ray meets the
-    /// block's outline (Java's `BlockHitResult.getLocation`).
+    /// Like [`World::raycast`], with the exact point where the ray meets
+    /// the outline. A ray inside a shape starts at the hit point.
     pub fn raycast_hit(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_outline(origin, dir, max_dist, None).map(|(h, _)| h)
+        self.raycast_by(origin, dir, max_dist, RaycastMode::Outline).map(|(h, _)| h)
     }
 
     /// `ScaffoldingBlock.getShape` is a full cube while holding scaffolding.
@@ -3312,8 +3335,7 @@ impl World {
         max_dist: f64,
         full_outline: Option<Block>,
     ) -> Option<(BlockHit, f64)> {
-        let hits = |b: Block| b.is_targetable() || (full_outline == Some(Block::LIGHT) && b.is_light());
-        self.raycast_by(origin, dir, max_dist, hits, false, full_outline)
+        self.raycast_by(origin, dir, max_dist, RaycastMode::Player(full_outline))
     }
 
     /// Java 26.4.1 `LocalPlayer.pick` looks as far as the longer range.
@@ -3404,39 +3426,20 @@ impl World {
     /// including the water a waterlogged block holds (Java's
     /// `ClipContext.Fluid.SOURCE_ONLY`, for buckets and bottles).
     pub fn raycast_sources(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<(IVec3, IVec3)> {
-        self.raycast_by(
-            origin,
-            dir,
-            max_dist,
-            |b| {
-                b.is_targetable() || b == Block::WATER || b == Block::LAVA || b.is_waterlogged() || bubble::is_column(b)
-            },
-            true,
-            None,
-        )
-        .map(|(h, _)| (h.cell, h.normal))
+        self.raycast_by(origin, dir, max_dist, RaycastMode::Sources).map(|(h, _)| (h.cell, h.normal))
     }
 
     /// v1.13 Track 6: [`Self::raycast_hit`], stopped by any fluid too
     /// (`ClipContext.Fluid.ANY`).
     pub fn raycast_fluids(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        let hits = |b: Block| b.is_targetable() || b.is_fluid() || b.is_waterlogged() || bubble::is_column(b);
-        self.raycast_by(origin, dir, max_dist, hits, true, None).map(|(h, _)| h)
+        self.raycast_by(origin, dir, max_dist, RaycastMode::Fluids).map(|(h, _)| h)
     }
 
-    /// DDA traversal stopping at the first cell `hits` accepts whose shape
-    /// the ray meets. With `sources`, a waterlogged cell is also met by its
+    /// DDA traversal stopping at the first accepted cell whose shape
+    /// the ray meets. In fluid modes, a waterlogged cell is also met by its
     /// water's surface (`FlowingFluid.getShape`: a full cell under more
     /// water, else as high as a source).
-    fn raycast_by(
-        &self,
-        origin: DVec3,
-        dir: DVec3,
-        max_dist: f64,
-        hits: impl Fn(Block) -> bool,
-        sources: bool,
-        full_outline: Option<Block>,
-    ) -> Option<(BlockHit, f64)> {
+    fn raycast_by(&self, origin: DVec3, dir: DVec3, max_dist: f64, mode: RaycastMode) -> Option<(BlockHit, f64)> {
         if !origin.is_finite() || !dir.is_finite() || !max_dist.is_finite() || max_dist < 0.0 || dir == DVec3::ZERO {
             return None;
         }
@@ -3467,11 +3470,11 @@ impl World {
         let mut t = 0.0;
         while t <= max_dist {
             if let Some(b) = self.get_block(cell)
-                && hits(b)
+                && mode.hits(b)
                 && cell.y >= self.min_y()
             {
                 let clip = |from| {
-                    if full_outline.is_some_and(|held| b.base() == held) {
+                    if matches!(mode, RaycastMode::Player(Some(held)) if b.base() == held) {
                         crate::physics::ray_aabb_face(from, dir, cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE)
                     } else {
                         crate::physics::ray_shape(self, cell, from, dir)
@@ -3483,7 +3486,7 @@ impl World {
                 // A ray leaving the shape before the probe can hit a later
                 // part of the same outline, or pass through to the next cell.
                 let probe = max_dist * 0.001;
-                if !sources
+                if matches!(mode, RaycastMode::Player(_))
                     && let Some((hit, _)) = intersection
                     && hit <= probe
                 {
@@ -3493,7 +3496,7 @@ impl World {
                         _ => {}
                     }
                 }
-                if sources && b.is_waterlogged() {
+                if matches!(mode, RaycastMode::Sources | RaycastMode::Fluids) && b.is_waterlogged() {
                     let full = self.get_block(cell + IVec3::Y).is_some_and(Block::holds_water);
                     let top = if full { 1.0 } else { 1.0 - Block::WATER.fluid_drop() as f64 / 16.0 };
                     let lo = cell.as_dvec3();

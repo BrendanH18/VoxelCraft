@@ -407,6 +407,9 @@ fn an_entity_enclosing_the_eye_is_nearer_than_an_inside_block_hit() {
     let eye = s.player.eye();
     w.set_block(eye.floor().as_ivec3(), Block::COBWEB);
     e.spawn(MobKind::Cow, eye - DVec3::Y * 0.6);
+    // A geometric query (including the mod SDK) has no entry face.
+    let raw = w.raycast_hit(eye, DVec3::X, s.mode.block_reach()).unwrap();
+    assert_eq!((raw.point, raw.normal), (eye, IVec3::ZERO));
     let hit = s.block_hit_with(&w, 0).unwrap();
     assert_eq!(hit.normal, IVec3::NEG_X);
     assert!((hit.point.distance(eye) - 0.001 * s.mode.block_reach()).abs() < 1e-9);
