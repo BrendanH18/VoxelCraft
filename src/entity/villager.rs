@@ -125,6 +125,8 @@ impl Profession {
             Block::SMITHING_TABLE => Self::Toolsmith,
             Block::SMOKER | Block::LIT_SMOKER => Self::Butcher,
             Block::STONECUTTER => Self::Mason,
+            // `PoiTypes.CAULDRONS`: empty or holding anything.
+            b if crate::world::utilities::cauldron_of(b).is_some() => Self::Leatherworker,
             _ => return None,
         })
     }

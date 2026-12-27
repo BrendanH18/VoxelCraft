@@ -832,14 +832,13 @@ impl Entities {
             m.wither_credit = KILL_CREDIT_SECS;
             m.expect_hit(BLAST_CAUSE.kind.id(), None);
             if m.blast(damage, push, &mut self.rng) {
-                killed.push((m.kind, m.pos));
+                killed.push((m.kind, m.pos, m.burning, m.player_hit_left > 0.0));
             }
         }
         self.particles.push(crate::particles::explosion(center, power >= 2.0 && breaks_blocks));
-        for (kind, pos) in killed {
+        for (kind, pos, burning, player_kill) in killed {
             events.push(EntityEvent::WitherRose { pos });
-            self.allay_equipment_drops(kind, pos);
-            self.copper_equipment_drops(kind, pos);
+            self.drop_loot_with_fire(kind, pos, 0, burning, player_kill);
         }
     }
 

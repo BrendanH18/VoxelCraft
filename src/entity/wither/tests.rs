@@ -441,3 +441,23 @@ fn ranged_goal_follows_its_own_live_target_until_navigation_ends_or_the_target_g
     assert!(e.mobs[boss].wither.as_ref().unwrap().shots.is_empty());
     assert!(!e.mobs[boss].wither_goal_can_continue(&c, RANGED_GOAL));
 }
+
+/// `LivingEntity.dropAllDeathLoot`: what the Wither's blast kills drops its
+/// loot, and experience only if a player hit it just before.
+#[test]
+fn mobs_the_withers_blast_kills_drop_their_loot() {
+    let world = crate::physics::test_util::Grid::flat(1);
+    for player_hit in [false, true] {
+        let mut e = Entities::new(5);
+        e.spawn(MobKind::Pig, DVec3::new(0.5, 1.0, 0.5));
+        e.mobs[0].health = 1.0;
+        if player_hit {
+            e.mobs[0].player_hit();
+        }
+        let mut events = Vec::new();
+        e.wither_blast_mobs(&world, DVec3::new(0.5, 1.9, 0.5), 3.0, true, &mut events);
+        assert!(events.iter().any(|e| matches!(e, EntityEvent::WitherRose { .. })));
+        assert!(!e.items.is_empty());
+        assert_eq!(!e.orbs.is_empty(), player_hit);
+    }
+}

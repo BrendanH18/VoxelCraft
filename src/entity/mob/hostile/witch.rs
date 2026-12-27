@@ -12,7 +12,7 @@
 //! while the heal goal cools down (`Witch.aiStep`).
 use glam::DVec3;
 
-use super::{Foe, Mob, MobWorld, Rng};
+use super::{Foe, Mob, MobWorld, Rng, View};
 use crate::entity::{Ctx, EntityEvent, MobSound};
 use crate::simulation::effects::Effect;
 
@@ -35,6 +35,9 @@ pub(crate) struct WitchGoals {
     see_time: i32,
     /// Whether the goal runs (`start` keeps the fields, `stop` resets them).
     running: bool,
+    /// `RangedAttackGoal.target`, which the goal keeps while its path runs
+    /// after the target selector drops it.
+    target: Option<Foe>,
     /// R12e: `NearestHealableRaiderTargetGoal.cooldown`, counted down every
     /// tick by `Witch.aiStep`.
     pub(crate) heal_cooldown: i32,
@@ -42,7 +45,7 @@ pub(crate) struct WitchGoals {
 
 impl Default for WitchGoals {
     fn default() -> Self {
-        Self { attack_time: -1, see_time: 0, running: false, heal_cooldown: 0 }
+        Self { attack_time: -1, see_time: 0, running: false, target: None, heal_cooldown: 0 }
     }
 }
 
@@ -68,7 +71,7 @@ impl Mob {
     pub(crate) fn witch_ranged_stop(&mut self) {
         if self.hostile_goals().is_some_and(|h| h.witch.running) {
             let w = self.witch_goals();
-            (w.attack_time, w.see_time, w.running) = (-1, 0, false);
+            (w.attack_time, w.see_time, w.running, w.target) = (-1, 0, false, None);
         }
     }
 
@@ -91,6 +94,23 @@ impl Mob {
         self.hostile_view(ctx).is_some_and(|(_, v)| v.alive)
     }
 
+    /// `RangedAttackGoal.canContinueToUse`:
+    /// `canUse() || target.isAlive() && !navigation.isDone()`.
+    pub(super) fn witch_ranged_can_continue(&self, ctx: &Ctx) -> bool {
+        self.witch_ranged_can_use(ctx)
+            || self.witch_ranged_view(ctx).is_some_and(|(_, v)| v.alive) && !self.nav.is_done()
+    }
+
+    /// The goal's own target: the mob's, or else the player it last was. A
+    /// mob it healed or fought is gone from view once it is dropped, which
+    /// ends the goal.
+    fn witch_ranged_view(&self, ctx: &Ctx) -> Option<(Foe, View)> {
+        self.hostile_view(ctx).or_else(|| {
+            let Some(foe @ Foe::Player(id)) = self.hostile_goals()?.witch.target else { return None };
+            ctx.players.iter().find(|t| t.id == id).map(|t| (foe, super::player_view(t)))
+        })
+    }
+
     /// `RangedAttackGoal.tick`, every tick: in sight for 5 ticks within 10
     /// blocks it stops, else it walks at the target (1.0); it looks at the
     /// target; `attackTime` counts down from 60 (set on the first tick) and
@@ -104,8 +124,9 @@ impl Mob {
         rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
     ) -> (Option<DVec3>, f64) {
-        let Some((foe, v)) = self.hostile_view(ctx) else { return (None, 0.0) };
-        self.witch_goals().running = true;
+        let Some((foe, v)) = self.witch_ranged_view(ctx) else { return (None, 0.0) };
+        let w = self.witch_goals();
+        (w.running, w.target) = (true, Some(foe));
         let d2 = v.pos.distance_squared(self.pos);
         let sees = self.sees_view(world, &v);
         let w = self.witch_goals();

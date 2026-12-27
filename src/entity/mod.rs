@@ -2795,7 +2795,7 @@ impl Entities {
             m.expect_hit(if by.is_some() { "player_explosion" } else { "explosion" }, by);
             let dead = m.blast(damage, push, &mut self.rng);
             if dead {
-                killed.push((i, m.kind, m.pos, m.burning));
+                killed.push((i, m.kind, m.pos, m.burning, m.player_hit_left > 0.0));
             }
             if dead || m.health < before {
                 hurt.push((i, dead));
@@ -2809,7 +2809,7 @@ impl Entities {
         self.particles.push(crate::particles::explosion(center, power >= 2.0 && breaks_blocks));
         let mut headless = charged && self.mob_loot;
         let pack = crate::datapack::game_loot::lookup("minecraft:charged_creeper/root");
-        for &(i, kind, pos, _) in &killed {
+        for &(i, kind, pos, ..) in &killed {
             if !headless {
                 break;
             }
@@ -2829,13 +2829,10 @@ impl Entities {
                 headless = false;
             }
         }
-        for (_, kind, pos, burning) in killed {
-            if credit_player {
-                self.drop_loot_with_fire(kind, pos, 0, burning, true);
-            } else {
-                self.allay_equipment_drops(kind, pos);
-                self.copper_equipment_drops(kind, pos);
-            }
+        // `LivingEntity.dropAllDeathLoot` whoever was behind it: only the
+        // experience and the player pools need a player's recent hit.
+        for (_, kind, pos, burning, player_kill) in killed {
+            self.drop_loot_with_fire(kind, pos, 0, burning, player_kill);
         }
     }
 
@@ -4343,7 +4340,8 @@ impl Entities {
             self.reports.to(owner, Trigger::FishingRodHooked.item(stack));
             let delta = player_pos - bobber.pos;
             let lift = delta.length().sqrt() * 0.08;
-            let vel = DVec3::new(delta.x * 0.1, delta.y * 0.1 + lift, delta.z * 0.1);
+            // Java's blocks a tick; items move in blocks a second.
+            let vel = (delta * 0.1 + DVec3::Y * lift) * crate::knockback::TICK_RATE;
             self.items.push(item::ItemEntity::new(stack, bobber.pos, vel, 0.1, &mut self.rng));
             self.spawn_xp(player_pos + DVec3::Y * 0.5, got.xp);
             // v1.4: `#fishes` (of which fishing catches the raw ones).
@@ -5860,11 +5858,34 @@ mod tests {
         e.spawn(MobKind::Pig, DVec3::new(0.5, 10.0, 0.5));
         e.mobs[0].health = 1.0;
         e.explode(&world, DVec3::new(0.5, 10.9, 0.5), 3.0);
-        assert!(e.items.is_empty(), "an uncredited blast drops nothing");
+        assert!(!e.items.is_empty(), "a blast nobody is behind drops the loot");
+        assert!(e.orbs.is_empty(), "but no experience");
+        e.items.clear();
         e.spawn(MobKind::Pig, DVec3::new(4.5, 10.0, 0.5));
         e.mobs.last_mut().unwrap().health = 1.0;
         e.explode_credited(&world, DVec3::new(4.5, 10.9, 0.5), 3.0);
         assert!(!e.items.is_empty(), "a deflected blast drops the victim's loot");
+        assert!(!e.orbs.is_empty(), "and its experience");
+    }
+
+    /// `FishingHook.retrieve` throws the catch at the player.
+    #[test]
+    fn a_catch_flies_to_the_angler() {
+        let world = Grid::flat(1);
+        let (angler, hook) = (DVec3::new(10.5, 1.0, 0.5), DVec3::new(0.5, 1.0, 0.5));
+        let mut e = Entities::new(5);
+        e.cast_bobber(PlayerId::HOST, hook, DVec3::X, 0, 0);
+        e.bobbers[0].pos = hook;
+        e.bobbers[0].biting = true;
+        assert_eq!(e.reel(PlayerId::HOST, angler, 0, &world, &mut Rng::new(1)), Some(1));
+        let mut catch = e.items[0];
+        let per_tick = DVec3::new(1.0, 10f64.sqrt() * 0.08, 0.0);
+        assert!((catch.vel / 20.0 - per_tick).length() < 1e-6, "{:?}", catch.vel);
+        let came = (0..100).any(|_| {
+            catch.update(0.05, &world);
+            catch.touches_player(angler)
+        });
+        assert!(came, "it stopped at {:?}", catch.pos);
     }
 
     /// Runs one mob for `secs` at 60 Hz, forcing it to walk along +X.

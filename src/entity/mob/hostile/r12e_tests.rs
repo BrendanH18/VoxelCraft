@@ -6,6 +6,7 @@ use super::*;
 use crate::entity::equipment::Slot;
 use crate::entity::{BlockSource, Entities, PlayerId, Target};
 use crate::inventory::Stack;
+use crate::item::Item;
 use crate::physics::test_util::Grid;
 use crate::simulation::lighting::SpawnLight;
 use crate::weapons::Cue;
@@ -440,4 +441,35 @@ fn a_reloaded_drowned_and_witch_run_their_tables_again() {
     let kinds: Vec<_> = back.mobs.iter().map(|m| (m.kind, m.hostile_target())).collect();
     assert!(kinds.iter().all(|(_, t)| *t == Some(Foe::Player(PlayerId(1)))), "{kinds:?}");
     assert!(thrown, "the reloaded witch threw");
+}
+
+/// `PathNavigation` ticks by itself, so a ranged goal that has lost its
+/// target ends when its path does: the mob doesn't stand there for good.
+#[test]
+fn a_ranged_mob_that_loses_its_target_on_the_way_moves_on() {
+    for (kind, goal) in [(MobKind::Skeleton, G::Bow), (MobKind::Witch, G::WitchRanged)] {
+        let slot = table(kind).unwrap().0.iter().position(|&g| g == goal).unwrap();
+        for seed in 1..=3 {
+            let world = Grid::flat(0);
+            let player = |seen: bool| ctx(vec![Target::new(PlayerId(1), DVec3::new(12.5, 0.0, 0.5), seen)], false);
+            let mut e = Entities::new(seed);
+            let i = spawn(&mut e, kind, DVec3::new(0.5, 0.0, 0.5));
+            if kind == MobKind::Skeleton {
+                e.mobs[i].equipment.set(Slot::MainHand, Some(Stack::new(Item::BOW, 1)));
+            }
+            let walking = |e: &Entities| e.mobs[i].goals.sel.running(slot) && !e.mobs[i].nav.is_done();
+            let set_off = (0..2000).any(|_| {
+                e.update(0.05, &world, &player(true));
+                walking(&e)
+            });
+            assert!(set_off, "{kind:?}, seed {seed}");
+            let from = e.mobs[i].pos;
+            let mut moved = 0.0f64;
+            for _ in 0..1200 {
+                e.update(0.05, &world, &player(false));
+                moved = moved.max(e.mobs[i].pos.distance(from));
+            }
+            assert!(moved > 1.0 && !walking(&e), "{kind:?}, seed {seed}: moved {moved}");
+        }
+    }
 }
