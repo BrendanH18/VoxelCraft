@@ -596,6 +596,9 @@ impl Entities {
                 Key::Item(i) if i < self.items.len() => drop(self.items.remove(i)),
                 Key::Orb(i) if i < self.orbs.len() => drop(self.orbs.remove(i)),
                 Key::Cart(i) if i < self.minecarts.len() => {
+                    // /kill goes straight to AbstractBoat.remove without
+                    // the vehicle damage path that releases its lead.
+                    self.release_boat_leash(i);
                     let (cart, drops) = (self.minecarts.remove(i), self.entity_drops);
                     for stack in cart.slots.into_iter().flatten().filter(|_| drops) {
                         self.scatter(stack, cart.pos);

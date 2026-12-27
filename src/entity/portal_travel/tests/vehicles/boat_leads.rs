@@ -177,24 +177,57 @@ fn re_leashing_then_untying_before_the_next_tick_cancels_the_old_lookup() {
     assert_eq!(to.items[0].stack, Stack::new(Item::LEAD, 1));
 }
 
-#[test]
-fn breaking_a_boat_drops_only_a_resolved_lead_once() {
+fn check_boat_removal(command: Option<&str>, returns_boat: bool) {
+    use crate::agent::PermissionLevel;
+    use crate::commands::{LevelRef, Server};
+    use crate::rules::GameRules;
+    use crate::world::terrain::Dimension;
+
     let mut w = world();
+    let kind = CartKind::Boat { wood: 0, chest: true };
+    let cargo = Stack::new(Item::DIAMOND, 3);
     for resolved in [false, true] {
         for drops in [false, true] {
             let (mut to, id, horse) = waiting_boat();
             to.entity_drops = drops;
+            let boat = to.cart_mut(id).unwrap();
+            boat.kind = kind;
+            boat.slots[0] = Some(cargo);
             if resolved {
                 let holder = to.arrive(&horse, AT + DVec3::X, None, 0., false).unwrap();
                 to.tick_boat_leashes(0.05, &w, &Ctx::overworld(Vec::new(), 1.));
                 to.sync_chunk_entities(&mut w);
                 assert_eq!(to.cart(id).unwrap().leash, Some(lead(holder)));
             }
-            assert!(to.hurt_cart_by(AT + DVec3::new(0., 0.3, -3.), DVec3::Z, 5., false, 5.));
+            if let Some(line) = command {
+                let mut rules = GameRules::default();
+                rules.set("entity_drops", &drops.to_string()).unwrap();
+                let level = LevelRef { dimension: Dimension::Overworld, world: &mut w, entities: &mut to };
+                let mut server = Server::new(vec![], Dimension::Overworld, vec![level], &rules, 1);
+                let reply = server.run_as_server(PermissionLevel::Owners, AT.as_ivec3(), line);
+                assert!(reply.errors.is_empty(), "{line}: {:?}", reply.errors);
+            } else {
+                assert!(to.hurt_cart_by(AT + DVec3::new(0., 0.3, -3.), DVec3::Z, 5., false, 5.));
+            }
             assert!(to.cart(id).is_none());
-            let leads: usize =
-                to.items.iter().filter(|i| i.stack.item == Item::LEAD).map(|i| usize::from(i.stack.count)).sum();
-            assert_eq!(leads, usize::from(resolved && drops));
+            let mut leads = to.items.iter().filter(|i| i.stack.item == Item::LEAD);
+            let lead = leads.next().map(|i| (i.stack, i.pos, i.pickup_delay));
+            assert_eq!(lead, resolved.then(|| (Stack::new(Item::LEAD, 1), AT, 0.5)));
+            assert!(leads.next().is_none());
+            assert_eq!(to.items.iter().any(|i| i.stack == cargo), drops);
+            assert_eq!(to.items.iter().any(|i| i.stack.item == kind.item()), drops && returns_boat);
+            assert_eq!(to.items.len(), usize::from(resolved) + usize::from(drops) + usize::from(drops && returns_boat));
         }
     }
+}
+
+#[test]
+fn breaking_a_boat_drops_only_a_resolved_lead_once() {
+    check_boat_removal(None, true);
+}
+
+#[test]
+fn kill_releases_a_boats_lead_and_deferred_damage_removal_cannot_drop_it_twice() {
+    check_boat_removal(Some("/kill @e[type=oak_chest_boat]"), false);
+    check_boat_removal(Some("/damage @e[type=oak_chest_boat,limit=1] 5"), true);
 }

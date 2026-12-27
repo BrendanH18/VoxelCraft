@@ -3,7 +3,7 @@
 //! happy ghast tows it by four corners. Its lead runs the same tick as a
 //! mob's (`Leashable.tickLeash`), with no walking toward the holder.
 use super::{Body, Cue, Holder, Leash, elastic_pull};
-use crate::entity::{Ctx, Entities, MobWorld, PlayerId, flags::Flag, targets::Key};
+use crate::entity::{Ctx, Entities, ItemEntity, MobWorld, PlayerId, flags::Flag, item::PICKUP_DELAY, targets::Key};
 use crate::inventory::Stack;
 use crate::item::Item;
 use glam::{DVec3, IVec3};
@@ -99,17 +99,37 @@ impl Entities {
         true
     }
 
-    pub(in crate::entity) fn drop_boat_leash(&mut self, index: usize, drop: bool) {
+    fn take_boat_leash(&mut self, index: usize) -> Option<DVec3> {
         let cart = &mut self.minecarts[index];
-        let attached = cart.leash.take().is_some();
         cart.portal_leash = None;
         cart.leash_wait = 0;
         cart.leash_spin = 0.0;
         (cart.leash_pos, cart.rope) = Default::default();
-        let pos = cart.pos;
-        if attached && drop && self.entity_drops {
+        cart.leash.take().map(|_| cart.pos)
+    }
+
+    pub(in crate::entity) fn drop_boat_leash(&mut self, index: usize, drop: bool) {
+        if let Some(pos) = self.take_boat_leash(index)
+            && drop
+            && self.entity_drops
+        {
             self.scatter(Stack::new(Item::LEAD, 1), pos);
         }
+    }
+
+    /// Java 26.4.1 AbstractBoat.remove only drops an attached lead. A
+    /// /damage removal can reach this again after releasing the contents.
+    pub(in crate::entity) fn release_boat_leash(&mut self, index: usize) {
+        if let Some(pos) = self.take_boat_leash(index) {
+            self.spawn_boat_lead(pos);
+        }
+    }
+
+    /// Both dropLeash on destruction and restoreLeashFromSave on timeout
+    /// call spawnAtLocation directly, even with entity drops off.
+    pub(in crate::entity) fn spawn_boat_lead(&mut self, pos: DVec3) {
+        let vel = DVec3::new(self.rng.range(-2., 2.) as f64, 4., self.rng.range(-2., 2.) as f64);
+        self.items.push(ItemEntity::new(Stack::new(Item::LEAD, 1), pos, vel, PICKUP_DELAY, &mut self.rng));
     }
 
     /// Boats `holder` leads within the 32-block cube around `at`.

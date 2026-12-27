@@ -3,15 +3,12 @@
 //! so the new boat can look up the same holder on a later leash tick.
 
 use super::super::{
-    Ctx, Entities, ItemEntity, PlayerId,
+    Ctx, Entities, PlayerId,
     holder::Uuid,
-    item::PICKUP_DELAY,
     leash::{self, Leash},
     targets::Key,
 };
-use crate::inventory::Stack;
-use crate::item::Item;
-use glam::{DVec3, IVec3};
+use glam::IVec3;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 
@@ -139,10 +136,7 @@ impl Entities {
         } else {
             c.leash_wait = 0;
             let pos = c.pos;
-            // restoreLeashFromSave calls spawnAtLocation directly, even
-            // with entity drops off. The pickup delay is ten ticks.
-            let vel = DVec3::new(self.rng.range(-2., 2.) as f64, 4., self.rng.range(-2., 2.) as f64);
-            self.items.push(ItemEntity::new(Stack::new(Item::LEAD, 1), pos, vel, PICKUP_DELAY, &mut self.rng));
+            self.spawn_boat_lead(pos);
         }
     }
 

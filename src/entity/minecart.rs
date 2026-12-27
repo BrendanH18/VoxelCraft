@@ -1651,9 +1651,7 @@ impl super::Entities {
         let item = if cart.kind == CartKind::CommandBlock { Item::MINECART } else { item };
         let name = cart.map_data.name;
         let contents = std::mem::take(&mut cart.slots);
-        // Java 26.4.1 AbstractBoat.remove checks isLeashed: a delayed
-        // lookup alone doesn't drop a lead when the boat is destroyed.
-        self.drop_boat_leash(index, true);
+        self.release_boat_leash(index);
         if !self.entity_drops {
             return;
         }
