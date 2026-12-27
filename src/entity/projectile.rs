@@ -2,9 +2,10 @@
 //! the player; the player's own arrows hurt mobs and can be picked back up.
 
 use glam::{DVec3, Vec3};
+use rustc_hash::FxHashMap;
 
 use super::projectile_tick::ProjectileTick;
-use super::{EntityEvent, Mob, PlayerId, Rng};
+use super::{EntityEvent, Mob, PlayerId, Rng, Target, minecart::Minecart, mounts::MOB_VEHICLE, trident::Owner};
 use crate::physics::BlockSource;
 
 const SPEED: f64 = 22.0;
@@ -1354,29 +1355,120 @@ pub(super) fn landed(pos: DVec3) -> EntityEvent {
 
 /// v1.0 gap Track 8e: a projectile's owner from its player owner and the
 /// mob that shot it, the mob first.
-pub(super) fn owner_of(player: Option<PlayerId>, mob: Option<u32>) -> Option<super::trident::Owner> {
-    use super::trident::Owner;
+pub(super) fn owner_of(player: Option<PlayerId>, mob: Option<u32>) -> Option<Owner> {
     mob.map(Owner::Mob).or(player.map(Owner::Player))
 }
 
-/// Java 26.4.1 Projectile.isOutsideOwnerCollisionRange checks the box
-/// swept over one tick, expanded by one block in every direction. Once
-/// clear, the projectile can hit its owner even if it comes back.
-pub(super) fn outside_owner(
-    (min, max): (DVec3, DVec3),
-    movement: DVec3,
-    owner: Option<super::trident::Owner>,
-    mobs: &[Mob],
-    players: &[super::Target],
-) -> bool {
-    use super::trident::Owner;
-    let min = min + movement.min(DVec3::ZERO) - DVec3::ONE;
-    let max = max + movement.max(DVec3::ZERO) + DVec3::ONE;
-    let overlaps = |(lo, hi): (DVec3, DVec3)| min.cmplt(hi).all() && max.cmpgt(lo).all();
-    match owner {
-        Some(Owner::Player(id)) => !players.iter().any(|p| p.id == id && p.alive && overlaps(p.aabb())),
-        Some(Owner::Mob(uid)) => !mobs.iter().any(|m| m.uid == uid && m.alive() && overlaps(m.aabb())),
-        None => true,
+/// Java 26.4.1 Entity.getRootVehicle and getSelfAndPassengers. Index
+/// only occupied vehicles, once per projectile pass while a shot still
+/// needs its owner. A dismount takes effect on the next pass.
+#[derive(Default)]
+pub(super) struct ProjectileVehicles {
+    carts: Vec<(u32, DVec3, DVec3)>,
+    roots: FxHashMap<Owner, u32>,
+}
+
+impl ProjectileVehicles {
+    pub(super) fn new(mobs: &[Mob], carts: &[Minecart], check_owners: bool) -> Self {
+        let mut vehicles = Self { carts: Vec::with_capacity(carts.len()), roots: FxHashMap::default() };
+        let mut riders = FxHashMap::<u32, Vec<Owner>>::default();
+        for cart in carts {
+            let (min, max) = cart.aabb();
+            vehicles.carts.push((cart.id, min, max));
+            if check_owners {
+                for player in [cart.rider, cart.second_rider].into_iter().flatten() {
+                    riders.entry(cart.id).or_default().push(Owner::Player(player));
+                }
+            }
+        }
+        if !check_owners {
+            return vehicles;
+        }
+        for m in mobs.iter().filter(|m| m.uid != 0) {
+            if let Some(parent) = m.riding {
+                riders.entry(parent).or_default().push(Owner::Mob(m.uid));
+            }
+            for player in m.player_riders() {
+                riders.entry(MOB_VEHICLE | m.uid).or_default().push(Owner::Player(player));
+            }
+        }
+        if riders.is_empty() {
+            return vehicles;
+        }
+        // Walk down from loaded roots. Each passenger list is removed
+        // once. A broken link or cycle in a save cannot join two groups
+        // through an absent vehicle or keep the walk running.
+        let roots = mobs.iter().filter(|m| m.riding.is_none()).map(|m| MOB_VEHICLE | m.uid);
+        for root in roots.chain(carts.iter().map(|c| c.id)) {
+            let Some(mut pending) = riders.remove(&root) else { continue };
+            if root & MOB_VEHICLE != 0 {
+                vehicles.roots.insert(Owner::Mob(root & !MOB_VEHICLE), root);
+            }
+            while let Some(rider) = pending.pop() {
+                vehicles.roots.insert(rider, root);
+                if let Owner::Mob(uid) = rider
+                    && let Some(children) = riders.remove(&(MOB_VEHICLE | uid))
+                {
+                    pending.extend(children);
+                }
+            }
+        }
+        vehicles
+    }
+
+    pub(super) fn group(&self, owner: Option<Owner>, players: &[Target]) -> OwnerGroup<'_> {
+        // A saved seat alone doesn't resolve an absent player.
+        let owner = owner.filter(|o| match *o {
+            Owner::Player(id) => players.iter().any(|p| p.id == id),
+            Owner::Mob(uid) => uid != 0,
+        });
+        let root = owner.and_then(|o| self.roots.get(&o).copied());
+        OwnerGroup { owner, root, vehicles: self }
+    }
+}
+
+pub(super) struct OwnerGroup<'a> {
+    owner: Option<Owner>,
+    root: Option<u32>,
+    vehicles: &'a ProjectileVehicles,
+}
+
+impl OwnerGroup<'_> {
+    /// Projectile.canHitEntity excludes the entire entity graph until
+    /// LeftOwner, even when the shot is already clear of the shooter.
+    pub(super) fn contains(&self, target: Owner) -> bool {
+        self.owner == Some(target) || self.root.is_some_and(|root| self.vehicles.roots.get(&target) == Some(&root))
+    }
+
+    pub(super) fn hittable_carts(&self) -> impl Iterator<Item = (u32, DVec3, DVec3)> + '_ {
+        self.vehicles.carts.iter().copied().filter(|(id, ..)| self.root != Some(*id))
+    }
+
+    /// Projectile.checkLeftOwner tests the swept box inflated by one
+    /// block against *each* box, independent of whether it can be hit.
+    /// A rocket can hit its group in this same tick once clear.
+    pub(super) fn check_left_owner(
+        &mut self,
+        (min, max): (DVec3, DVec3),
+        movement: DVec3,
+        mobs: &[Mob],
+        players: &[Target],
+    ) -> bool {
+        if self.owner.is_none() {
+            return true;
+        }
+        let min = min + movement.min(DVec3::ZERO) - DVec3::ONE;
+        let max = max + movement.max(DVec3::ZERO) + DVec3::ONE;
+        let overlaps = |(lo, hi): (DVec3, DVec3)| min.cmplt(hi).all() && max.cmpgt(lo).all();
+        if players.iter().any(|p| self.contains(Owner::Player(p.id)) && overlaps(p.aabb()))
+            || mobs.iter().any(|m| self.contains(Owner::Mob(m.uid)) && overlaps(m.aabb()))
+            || self.vehicles.carts.iter().any(|&(id, lo, hi)| self.root == Some(id) && overlaps((lo, hi)))
+        {
+            return false;
+        }
+        self.owner = None;
+        self.root = None;
+        true
     }
 }
 
@@ -1448,6 +1540,38 @@ mod tests {
     use crate::world::block::Block;
     use crate::world::terrain::Dimension;
     use glam::IVec3;
+
+    #[test]
+    fn owner_groups_only_connect_through_loaded_vehicles() {
+        use crate::entity::minecart::CartKind;
+        let mut cart = Minecart::new(1, CartKind::Rideable, DVec3::ZERO);
+        let rider = PlayerId(1);
+        cart.rider = Some(rider);
+        let mut mobs: Vec<_> = (1..=5)
+            .map(|uid| {
+                let mut m = Mob::new(MobKind::Cow, DVec3::ZERO, 0.0);
+                m.uid = uid;
+                m
+            })
+            .collect();
+        mobs[1].riding = Some(MOB_VEHICLE | 1);
+        mobs[2].riding = Some(MOB_VEHICLE | 2);
+        // Neither missing parents nor a cycle in an old save can
+        // connect unrelated shots to a vehicle or another passenger.
+        for (a, b) in [(9, 9), (5, 4)] {
+            mobs[3].riding = Some(MOB_VEHICLE | a);
+            mobs[4].riding = Some(MOB_VEHICLE | b);
+            let vehicles = ProjectileVehicles::new(&mobs, std::slice::from_ref(&cart), true);
+            let root = vehicles.group(Some(Owner::Mob(1)), &[]);
+            assert!(root.contains(Owner::Mob(3)));
+            assert!(!root.contains(Owner::Player(rider)));
+            assert_eq!(root.hittable_carts().count(), 1);
+            assert!(!vehicles.group(Some(Owner::Mob(4)), &[]).contains(Owner::Mob(5)));
+            // The player logged out, but their seat is still saved.
+            let missing = vehicles.group(Some(Owner::Player(rider)), &[]);
+            assert_eq!(missing.hittable_carts().count(), 1);
+        }
+    }
 
     /// Java 26.4.1 AbstractArrow.startFalling resets life, even for an
     /// arrow saved in the block for longer than our flight limit.

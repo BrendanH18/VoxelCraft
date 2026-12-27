@@ -13,7 +13,8 @@
 
 use glam::{DVec3, Vec3};
 
-use super::{Entities, EntityEvent, MobSound, PlayerId, Rng};
+use super::projectile::{OwnerGroup, ProjectileVehicles};
+use super::{Entities, EntityEvent, MobSound, PlayerId, Rng, trident::Owner};
 use crate::content::fireworks::{self as fw, Cue};
 use crate::inventory::Stack;
 use crate::inventory::components::{Payload, StackPayload};
@@ -245,16 +246,15 @@ impl Rocket {
     }
 }
 
-/// The first mob or player box the segment `from..to` passes through,
-/// with how far along it (0..1) and whose it is.
+/// The first entity box the segment `from..to` passes through. A cart or
+/// boat stops a rocket too, without a living target for the hit event.
 fn first_hit(
     from: DVec3,
     to: DVec3,
     mobs: &[super::Mob],
     players: &[super::Target],
-    skip: Option<super::trident::Owner>,
-) -> Option<(f64, super::trident::Owner)> {
-    use super::trident::Owner;
+    skip: &OwnerGroup<'_>,
+) -> Option<(f64, Option<Owner>)> {
     let dir = to - from;
     let grow = DVec3::splat(SHAPE.half_width);
     let mut best = None;
@@ -266,13 +266,16 @@ fn first_hit(
             best = Some((t, who));
         }
     };
-    for m in mobs.iter().filter(|m| m.alive() && Some(Owner::Mob(m.uid)) != skip) {
+    for m in mobs.iter().filter(|m| m.alive() && !skip.contains(Owner::Mob(m.uid))) {
         let (min, max) = m.aabb();
-        consider(min, max, Owner::Mob(m.uid));
+        consider(min, max, Some(Owner::Mob(m.uid)));
     }
-    for p in players.iter().filter(|p| p.alive && !p.spectator && Some(Owner::Player(p.id)) != skip) {
+    for p in players.iter().filter(|p| p.alive && !p.spectator && !skip.contains(Owner::Player(p.id))) {
         let (min, max) = p.shape.aabb(p.pos);
-        consider(min, max, Owner::Player(p.id));
+        consider(min, max, Some(Owner::Player(p.id)));
+    }
+    for (_, min, max) in skip.hittable_carts() {
+        consider(min, max, None);
     }
     best
 }
@@ -341,14 +344,16 @@ impl Entities {
             return;
         }
         let mut rockets = std::mem::take(&mut self.fireworks);
+        let check_owners = rockets.iter().any(|r| !r.left_owner && (r.owner.is_some() || r.shooter.is_some()));
+        let vehicles = ProjectileVehicles::new(&self.mobs, &self.minecarts, check_owners);
         rockets.retain_mut(|r| {
             r.previous_pos = r.pos;
             // FireworkRocketEntity.tick calls Projectile.tick before it
             // changes speed. A slow launch can overlap the owner for many ticks.
             let owner = super::projectile::owner_of(r.owner, r.shooter);
+            let mut group = vehicles.group(owner.filter(|_| !r.left_owner), &ctx.players);
             if !r.left_owner {
-                r.left_owner =
-                    super::projectile::outside_owner(SHAPE.aabb(r.pos), r.vel, owner, &self.mobs, &ctx.players);
+                r.left_owner = group.check_left_owner(SHAPE.aabb(r.pos), r.vel, &self.mobs, &ctx.players);
             }
             let mut burst = false;
             if let Some(holder) = r.attached {
@@ -367,12 +372,11 @@ impl Entities {
                     r.vel = DVec3::new(r.vel.x * h, r.vel.y + VERTICAL_ACCELERATION, r.vel.z * h);
                 }
                 let movement = r.vel;
-                let skip = owner.filter(|_| !r.left_owner);
                 // v1.0 gap Track 4c: an End crystal or a dragon part stops it
                 // too (`onHitEntity` explodes; its blast reaches only the
                 // living, so a crystal stands).
-                let entity_hit = first_hit(r.pos, r.pos + movement, &self.mobs, &ctx.players, skip)
-                    .map(|(_, who)| Some(who))
+                let entity_hit = first_hit(r.pos, r.pos + movement, &self.mobs, &ctx.players, &group)
+                    .map(|(_, who)| who)
                     .or_else(|| boss.raycast(r.pos, movement, 1.0, true).map(|_| None));
                 let (mut pos, mut vel) = (r.pos, movement);
                 let hit = crate::physics::move_box(world, &mut pos, &mut vel, movement, SHAPE);
@@ -588,7 +592,106 @@ impl Entities {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::{Ctx, MobKind, Target, minecart::CartKind, mounts::MOB_VEHICLE};
     use crate::physics::test_util::Grid;
+
+    #[test]
+    fn a_mounted_crossbow_rocket_can_only_hit_the_rear_passenger_on_its_return() {
+        use crate::{color::DyeColor, content::harness::harness};
+        let world = Grid::flat(10);
+        let mut e = Entities::new(42);
+        e.spawn(MobKind::HappyGhast, DVec3::new(0.5, 14.0, 0.5));
+        e.ensure_mob_ids();
+        e.mobs[0].yaw = 0.0;
+        let vehicle = MOB_VEHICLE | e.mobs[0].uid;
+        e.use_happy_ghast(0, Some(Stack::new(harness(DyeColor::Red), 1)));
+        let mut players = Vec::new();
+        for id in [PlayerId::HOST, PlayerId(1), PlayerId(2)] {
+            assert!(e.board_happy_ghast(0, id));
+            let pos = e.mount_seat(vehicle, id).unwrap();
+            players.push(Target { passenger: true, ..Target::new(id, pos, true) });
+        }
+        // At eye height the rocket clears the ghast's box. Only the third
+        // passenger keeps the launch area occupied once it passes the middle.
+        let ctx = Ctx::overworld(players, 1.0);
+        let stack = fw::rocket(fw::Fireworks { flight: 3, explosions: vec![] }, 1);
+        e.shoot_firework(&stack, ctx.players[0].eye(), DVec3::NEG_X, PlayerId::HOST);
+        let tick = |e: &mut Entities| e.update_fireworks(&world, &ctx, &Default::default(), &mut Vec::new());
+        let reload = |e: &mut Entities| {
+            let mut props = Default::default();
+            e.save_props(&mut props);
+            *e = Entities::new(43);
+            e.load_props(&props);
+            assert_eq!(e.mount_for_player(PlayerId(2)), Some(vehicle));
+        };
+        tick(&mut e);
+        reload(&mut e);
+        tick(&mut e);
+        assert_eq!(e.fireworks.len(), 1, "the rear rider is still protected");
+        assert!(!e.fireworks[0].left_owner);
+        for _ in 0..3 {
+            tick(&mut e);
+        }
+        assert!(e.fireworks[0].left_owner);
+        e.fireworks[0].vel *= -1.0;
+        tick(&mut e);
+        tick(&mut e);
+        reload(&mut e);
+        assert!(e.fireworks[0].left_owner);
+        tick(&mut e);
+        assert!(e.fireworks.is_empty(), "the returning shot hits the rear rider before reaching its owner");
+    }
+
+    #[test]
+    fn dismounting_during_launch_makes_the_cart_a_rocket_target_immediately() {
+        let world = Grid::flat(10);
+        let id = PlayerId::HOST;
+        for dismount in [false, true] {
+            let mut e = Entities::new(1);
+            let cart = e.spawn_cart(CartKind::Rideable, DVec3::new(0.5, 11.0, 0.5));
+            e.minecarts[0].rider = Some(id);
+            let feet = e.minecarts[0].seat_for(id).unwrap();
+            let mut ctx = Ctx::overworld(vec![Target { passenger: true, ..Target::new(id, feet, true) }], 1.0);
+            let stack = Stack::new(fw::FIREWORK_ROCKET, 1);
+            let start = ctx.players[0].eye() - DVec3::Y * 0.15;
+            e.fireworks.push(Rocket::shot(start, &stack, Some(id), DVec3::NEG_Y, 0.2, 0.0, &mut e.rng));
+            e.update_fireworks(&world, &ctx, &Default::default(), &mut Vec::new());
+            assert!(!e.fireworks[0].left_owner);
+            if dismount {
+                e.leave_vehicle(id, cart).unwrap();
+                ctx.players[0].passenger = false;
+                ctx.players[0].pos += DVec3::X;
+            }
+            e.update_fireworks(&world, &ctx, &Default::default(), &mut Vec::new());
+            assert_eq!(e.fireworks.is_empty(), dismount);
+        }
+    }
+
+    #[test]
+    fn a_rocket_passes_through_its_mount_but_not_an_unrelated_rider() {
+        let world = Grid::flat(0);
+        let mut e = Entities::new(2);
+        let at = DVec3::new(0.5, 14.0, 0.5);
+        let id = PlayerId::HOST;
+        e.spawn(MobKind::Cow, at);
+        e.spawn(MobKind::Cow, at);
+        e.ensure_mob_ids();
+        // A /ride seat, above a cow in a separate minecart.
+        e.mobs[0].player_passenger = Some(id);
+        let seat = e.mount_seat(MOB_VEHICLE | e.mobs[0].uid, id).unwrap();
+        let ctx = Ctx::overworld(vec![Target { passenger: true, ..Target::new(id, seat, true) }], 1.0);
+        let cart = e.spawn_cart(CartKind::Rideable, at - DVec3::Y * 2.4);
+        e.mobs[1].riding = Some(cart);
+        e.mobs[1].pos = e.minecarts[0].mob_seat(0, &e.mobs[1]);
+        e.shoot_firework(&Stack::new(fw::FIREWORK_ROCKET, 1), ctx.players[0].eye(), DVec3::NEG_Y, id);
+        let mut events = Vec::new();
+        e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+        assert_eq!(e.fireworks.len(), 1, "the shot passes through its own mount");
+        assert!(!e.fireworks[0].left_owner);
+        e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+        assert!(e.fireworks.is_empty());
+        assert!(events.iter().any(|e| matches!(e, EntityEvent::FireworkBurst { .. })));
+    }
 
     /// Java 26.4.1 Projectile.checkLeftOwner and FireworkRocketEntity.onHitEntity.
     /// A slow rocket stays safe through launch but can hit on its way back.

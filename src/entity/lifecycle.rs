@@ -846,7 +846,8 @@ impl Entities {
         let boss = super::dragon::Boxes::new(self.fight.as_ref(), &self.wild_dragons, &self.crystals);
         self.update_wither_skulls(world, ctx, &boss, &mut events);
         if !self.fireballs.is_empty() {
-            let carts: Vec<_> = self.minecarts.iter().map(|c| (c.id, c.aabb().0, c.aabb().1)).collect();
+            let check_owners = self.fireballs.iter().any(|f| f.protected_owner().is_some());
+            let vehicles = projectile::ProjectileVehicles::new(&self.mobs, &self.minecarts, check_owners);
             let mut fireballs = std::mem::take(&mut self.fireballs);
             fireballs.retain_mut(|f| {
                 if !world.entity_ticking(f.pos.floor().as_ivec3()) {
@@ -855,7 +856,7 @@ impl Entities {
                 let before = f.pos;
                 let from = events.len();
                 self.sculk.flies(if f.large { "fireball" } else { "small_fireball" }, Default::default());
-                let keep = f.update(dt, world, ctx, &self.mobs, &carts, &boss, &mut events);
+                let keep = f.update(dt, world, ctx, &self.mobs, &vehicles, &boss, &mut events);
                 // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
                 let source = match f.owner {
                     Some(super::trident::Owner::Player(id)) => sculk_events::Sculk::projectile_source(Some(id), None),
