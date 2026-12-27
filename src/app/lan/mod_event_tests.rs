@@ -1133,8 +1133,7 @@ fn a_spear_asks_mods_before_attacking_a_dragon() {
                 }
                 p.heard();
                 if charge {
-                    p.tick(2);
-                    p.button(who, false, false);
+                    p.tick(1);
                 } else {
                     p.click(who, true);
                 }
@@ -1153,6 +1152,22 @@ fn a_spear_asks_mods_before_attacking_a_dragon() {
                     assert_eq!(event["entity"], uuid.to_string(), "{case}");
                     assert_eq!(event["pos"], json!(at.to_array()), "{case}");
                     assert_eq!(event["item"]["id"], "minecraft:wooden_spear", "{case}");
+                }
+                if charge {
+                    // Repeat at the same speed. A veto permits one new
+                    // attempt next tick. Only an accepted hit is on cooldown.
+                    p.session(who).player.vel = DVec3::NEG_Z * 10.;
+                    p.tick(1);
+                    let next = p.heard();
+                    if refused {
+                        assert_eq!(names(&next), ["before.player.attack"], "{case}");
+                        assert_eq!(next[0]["entity"], uuid.to_string(), "{case}");
+                        assert_eq!(next[0]["player"], who.uuid(), "{case}");
+                        assert_ne!(next[0]["tick"], heard[0]["tick"], "{case}");
+                    } else {
+                        assert!(next.is_empty(), "{case} {next:?}");
+                    }
+                    p.button(who, false, false);
                 }
                 let dragon = match p.host.mobs.entities.fight.take() {
                     Some(fight) => fight.dragon.unwrap(),
