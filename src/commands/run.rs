@@ -910,7 +910,11 @@ impl Server<'_> {
             Target::Player(i) => {
                 let vitals = &mut self.players[i].session.vitals;
                 if !vitals.is_dead() {
-                    vitals.damage(f32::MAX, Cause::GENERIC_KILL, false);
+                    if vitals.damage(f32::MAX, Cause::GENERIC_KILL, false) > 0.0
+                        && let Some(l) = self.player_level(i)
+                    {
+                        self.players[i].session.hurt_sound(Cause::GENERIC_KILL, self.levels[l].entities);
+                    }
                     self.after_hit(i);
                 }
             }
@@ -947,6 +951,7 @@ impl Server<'_> {
         if self.rules.damage_immunity().blocks(cause) {
             return false;
         }
+        let level = self.player_level(i);
         let s = &mut *self.players[i].session;
         s.expect_hit(cause);
         let (points, toughness) = s.armor();
@@ -957,6 +962,9 @@ impl Server<'_> {
         });
         if landed <= 0.0 {
             return false;
+        }
+        if let Some(l) = level {
+            s.hurt_sound(cause, self.levels[l].entities);
         }
         if taken > 0.0 {
             s.sleeping = None;

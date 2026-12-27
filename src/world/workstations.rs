@@ -342,6 +342,8 @@ impl World {
         // has_book, unpowered, `setBlockAndUpdate` and `updateBelow`.
         self.container_changed(p);
         self.lectern_set_and_update_below(p, lectern_state(facing, true, false));
+        // `LecternBlock.placeBook` plays this for everyone in range.
+        self.block_cue_sound(p, crate::event_cues::Cue::BookPut);
         true
     }
 

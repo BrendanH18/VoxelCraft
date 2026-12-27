@@ -223,6 +223,14 @@ pub enum Cry {
     Death,
 }
 
+/// Player sounds, at the position and in the level where they
+/// happened. Players keep ticking while the rest of the level is frozen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerSound {
+    Hurt { player: PlayerId, effects: crate::simulation::damage::DamageEffects, lethal: bool },
+    Event(crate::event_cues::Cue),
+}
+
 /// Sounds entities make (the game maps them to audio).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MobSound {
@@ -2025,6 +2033,7 @@ pub struct Entities {
     /// Villagers meeting at each bell (Java `PoiTypes.MEETING`: 32 tickets).
     claimed_meetings: rustc_hash::FxHashMap<IVec3, u8>,
     pending_sounds: Vec<EntityEvent>,
+    player_sounds: Vec<(DVec3, PlayerSound)>,
     /// R11: each fence knot's `checkInterval` (`leash::tick_knots`), not saved.
     knot_checks: rustc_hash::FxHashMap<IVec3, u8>,
     /// Independently summoned knots, including ones with no leads yet.
@@ -2247,13 +2256,25 @@ impl Entities {
 }
 
 impl Entities {
-    /// Creates an empty entity simulation with deterministic randomness from `seed`.
     /// Drops sounds no frame will play (the headless harness has no audio,
     /// and nobody hears a background level, v1.0 final F11).
     pub fn clear_pending_sounds(&mut self) {
         self.pending_sounds.clear();
+        self.player_sounds.clear();
     }
 
+    /// Keep the same bound as the level's LAN sound tap.
+    pub fn player_sound(&mut self, pos: DVec3, sound: PlayerSound) {
+        if self.player_sounds.len() < 512 {
+            self.player_sounds.push((pos, sound));
+        }
+    }
+
+    pub fn take_player_sounds(&mut self) -> Vec<(DVec3, PlayerSound)> {
+        std::mem::take(&mut self.player_sounds)
+    }
+
+    /// Creates an empty entity simulation with deterministic randomness from `seed`.
     pub fn new(seed: u64) -> Self {
         Self {
             steering: Default::default(),
@@ -2339,6 +2360,7 @@ impl Entities {
             claimed_jobs: Default::default(),
             claimed_meetings: Default::default(),
             pending_sounds: Vec::new(),
+            player_sounds: Vec::new(),
             knot_checks: rustc_hash::FxHashMap::default(),
             knots: Vec::new(),
             door_watch: Vec::new(),

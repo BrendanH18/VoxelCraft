@@ -1836,30 +1836,15 @@ impl Game {
             crate::enchant::protect(a, &inv.armor, cause)
         });
         let wear = if worn { landed } else { 0.0 };
+        if landed > 0.0 {
+            self.session.hurt_sound(cause, &mut self.mobs.entities);
+        }
         if taken > 0.0 {
             // A stronger hit inside the immunity window keeps the hurt direction, as Java skips it.
             if self.session.vitals.last_hit_fresh() {
                 self.session.player.animation.hurt_direction = 0.0;
             }
             self.session.sleeping = None;
-            // `Player.getHurtSound` by damage type (R16: the drowning, fire,
-            // freezing and berry bush cries have their own events).
-            use voxelcraft::event_cues::Cue as C;
-            use voxelcraft::simulation::damage::DamageType as T;
-            let own = match cause.kind {
-                T::OnFire => Some(C::PlayerHurtOnFire),
-                T::Drown => Some(C::PlayerHurtDrown),
-                T::SweetBerryBush => Some(C::PlayerHurtSweetBerryBush),
-                T::Freeze => Some(C::PlayerHurtFreeze),
-                _ => None,
-            };
-            // R16b: `LivingEntity.hurtServer`: a lethal hit plays no hurt
-            // cry; the death sound (or the totem) follows below.
-            match own {
-                _ if self.session.vitals.is_dead() => {}
-                Some(cue) => self.audio.play_event(cue, None, None),
-                None => self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05)),
-            }
         }
         let saved =
             taken > 0.0 && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected);
@@ -2098,6 +2083,8 @@ impl Game {
                     self.show_popup(dimension::NO_RESPAWN_BLOCK);
                 }
                 self.session.respawn(at, yaw, keep_inventory);
+                self.sync_listeners();
+                self.local_respawn_sound(&lan::PlayerRef::Host);
                 self.grab_after_respawn();
                 return;
             }
@@ -2675,12 +2662,7 @@ impl Game {
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
             }
-            // `LecternBlock.placeBook`: `BOOK_PUT`, `BLOCKS`, 1, 1 (R16).
-            Used::LecternBook { cell } => {
-                self.resolve_book_use(None, used);
-                let at = cell.as_dvec3() + DVec3::splat(0.5);
-                self.audio.play_event(voxelcraft::event_cues::Cue::BookPut, Some(at), None);
-            }
+            Used::LecternBook { .. } => self.resolve_book_use(None, used),
             Used::Utility { cell, effect } => self.present_utility(cell, effect),
             _ => {}
         }

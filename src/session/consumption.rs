@@ -3,7 +3,8 @@ use super::PlayerSession;
 use super::events::Trigger;
 use crate::{
     content::consumption::{Meal, meal},
-    entity::{Entities, PlayerId},
+    entity::{Entities, PlayerId, PlayerSound},
+    event_cues::Cue,
     inventory::{HOTBAR_SLOTS, Stack},
     item::Item,
 };
@@ -238,6 +239,9 @@ impl PlayerSession {
         };
         if let Some(food) = held.food() {
             self.vitals.hunger.eat(food.nutrition.min(20) as u8, food.saturation);
+            // `FoodProperties.onConsume` includes food that is drunk (honey)
+            // and runs before any teleport from the consume effects.
+            entities.player_sound(self.player.pos, PlayerSound::Event(Cue::PlayerBurp));
         }
         if let Some(contents) = held.potion_contents() {
             for a in contents.scaled(held.potion_duration_scale()) {

@@ -70,6 +70,7 @@ impl Game {
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended(arriving);
+        self.play_player_sounds();
         self.mod_level_tick();
         // R16c: the merchant's yes or no as its payment slots change.
         self.trade_notify();
@@ -264,6 +265,8 @@ impl Game {
         // scheduled functions, entities, block entities and time) waits
         // while the game is frozen (`isEntityFrozen`, `runsNormally`).
         if !runs {
+            // Players can still put books on lecterns and harvest hives.
+            self.play_composter_events();
             if self.has_host() {
                 self.sync_host_operator();
             }
@@ -614,14 +617,7 @@ impl Game {
             (hurts.magic, Cause::MAGIC),
         ] {
             if damage > 0.0 {
-                let before = self.session.vitals.health;
                 self.damage_player_armored(damage, cause);
-                // R16c: `lavaHurt`'s `GENERIC_BURN` on a hit that hurt
-                // (`PLAYERS`, 0.4, `2 + r × 0.4`).
-                if cause == Cause::LAVA && self.session.vitals.health < before {
-                    let cue = voxelcraft::event_cues::Cue::GenericBurn;
-                    self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));
-                }
             }
         }
         if hurts.freeze > 0.0 {
@@ -685,7 +681,11 @@ impl Game {
             (hurts.starve, Cause::STARVE),
         ] {
             if damage > 0.0 {
+                let hits = self.session.vitals.hits_landed();
                 self.damage_player_armored(damage, cause);
+                if cause == Cause::LAVA {
+                    self.session.lava_burn_sound(hits, &mut self.mobs.entities);
+                }
             }
         }
         self.border_damage();

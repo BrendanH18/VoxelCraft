@@ -6,7 +6,8 @@
 use super::PlayerSession;
 use crate::{
     enchant::{self, Creature},
-    entity::{Entities, MobKind, PlayerId, PlayerMelee},
+    entity::{Entities, MobKind, PlayerId, PlayerMelee, PlayerSound},
+    event_cues::Cue,
     inventory::HOTBAR_SLOTS,
     item::{Item, ToolKind},
     knockback, mining,
@@ -388,6 +389,27 @@ impl PlayerSession {
         let resistance = f64::from(self.knockback_resistance());
         let motion = hit.apply(self.player.vel / knockback::TICK_RATE, resistance, self.player.on_ground, jitter);
         self.player.vel = motion * knockback::TICK_RATE;
+    }
+
+    /// `hurtServer` broadcasts a fresh hit before checking for a totem.
+    /// The victim's `handleDamageEvent` plays the cry even on that lethal
+    /// hit. Only a nonlethal hit also plays it to the surrounding players.
+    pub fn hurt_sound(&self, cause: crate::simulation::damage::Cause, entities: &mut Entities) {
+        use crate::simulation::damage::DamageTag;
+        if self.vitals.last_hit_fresh() && !cause.is(DamageTag::NoHurtSound) {
+            let cry =
+                PlayerSound::Hurt { player: self.id, effects: cause.kind.effects(), lethal: self.vitals.is_dead() };
+            entities.player_sound(self.player.pos, cry);
+        }
+    }
+
+    /// `Entity.lavaHurt` adds a burn on successful contact, even if the
+    /// hit was absorbed or only its excess got through the cooldown.
+    /// A command with the lava damage type doesn't call `lavaHurt`.
+    pub fn lava_burn_sound(&self, hits_before: u32, entities: &mut Entities) {
+        if self.vitals.hits_landed() != hits_before {
+            entities.player_sound(self.player.pos, PlayerSound::Event(Cue::GenericBurn));
+        }
     }
 
     /// v1.0 gap Track 2b: `causeExtraKnockback` pushes on this player with

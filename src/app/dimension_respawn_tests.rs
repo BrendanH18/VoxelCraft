@@ -169,6 +169,9 @@ fn a_guest_and_a_controller_seat_travel_to_their_own_saved_spawn() {
 
 #[test]
 fn visiting_an_anchor_alive_never_spends_the_charge_and_a_failed_death_changes_level_once() {
+    use crate::audio::{Sound, SoundSource, named_tests::Ear};
+    use voxelcraft::event_cues::Cue;
+
     let f = Folder::new("spawn-charge");
     let mut game = open(&f);
     let i = game.open_level(Dimension::Nether);
@@ -184,15 +187,35 @@ fn visiting_an_anchor_alive_never_spends_the_charge_and_a_failed_death_changes_l
         g.world.set_block(NETHER, respawn_anchor(1));
     });
     game.session.set_spawn_anchor(Dimension::Nether, NETHER);
+    let ear = Ear::new(&mut game.audio, None);
+    let depletions = || {
+        ear.heard()
+            .into_iter()
+            .filter(|s| s.sound == Some(Sound::Event(Cue::RespawnAnchorDeplete)))
+            .map(|s| (s.level, s.pos, s.source, s.gain))
+            .collect::<Vec<_>>()
+    };
+    let expected = [(Dimension::Nether, Some(NETHER.as_vec3().to_array()), SoundSource::Blocks, 1.0)];
     let (to, arrival) = game.home_trip();
     assert!(game.switch_dimension(to, arrival));
     assert!(!game.update_arrival());
     assert_eq!(game.world.get_block(NETHER), Some(respawn_anchor(1)));
+    assert!(depletions().is_empty(), "the living return is silent");
     game.session.vitals.damage(1000.0, "test", false);
     game.respawn();
     assert!(!game.update_arrival());
     assert_eq!(game.world.get_block(NETHER), Some(respawn_anchor(0)));
     assert_eq!(game.session.spawn_anchor, Some(NETHER));
+    assert_eq!(depletions(), expected, "the last charge still sounds");
+    // PlayerList.respawn checks the block, even for a forced point
+    // taking the same-level fast path with no charge to spend.
+    game.session.set_spawn_point(Dimension::Nether, NETHER, [0.0; 2]);
+    game.session.vitals.damage(1000.0, "test", false);
+    game.respawn();
+    assert_eq!(depletions(), expected);
+    assert_eq!(game.world.get_block(NETHER), Some(respawn_anchor(0)));
+    game.session.clear_spawn();
+    game.session.set_spawn_anchor(Dimension::Nether, NETHER);
     game.session.vitals.damage(1000.0, "test", false);
     game.respawn();
     assert!(game.update_arrival());
@@ -201,6 +224,7 @@ fn visiting_an_anchor_alive_never_spends_the_charge_and_a_failed_death_changes_l
     game.world.load_ground_now(game.world_spawn, 0);
     assert!(!game.update_arrival());
     assert_eq!(game.level_index(Dimension::Overworld), None);
+    assert!(depletions().is_empty(), "an invalid point is silent");
 }
 
 #[test]

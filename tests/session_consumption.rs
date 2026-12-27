@@ -4,7 +4,8 @@ use serde_json::Value;
 use std::sync::Arc;
 use voxelcraft::{
     agent::{Agent, Command},
-    entity::{Entities, PlayerId},
+    entity::{Entities, PlayerId, PlayerSound},
+    event_cues::Cue,
     inventory::Stack,
     item::Item,
     player::MoveInput,
@@ -47,6 +48,10 @@ fn reference_durations_complete_at_the_same_tick_through_cli_and_shared_executio
             let step = direct.tick_consumption(0, true, &mut direct_entities).unwrap();
             cli.tick(&mut world, &mut cli_entities);
             assert_eq!(step.completed.is_some(), tick == ticks, "{} tick {tick}", item.name());
+            let burp = (tick == ticks && matches!(item, Item::APPLE | Item::MUSHROOM_STEW | Item::DRIED_KELP))
+                .then_some((direct.player.pos, PlayerSound::Event(Cue::PlayerBurp)));
+            assert_eq!(direct_entities.take_player_sounds(), burp.as_slice());
+            assert_eq!(cli_entities.take_player_sounds(), burp.as_slice());
             assert_eq!(direct.inventory, cli.inventory);
             if tick < ticks {
                 assert_eq!(direct.inventory.get(0), Some(Stack::new(item, 1)));
@@ -59,6 +64,23 @@ fn reference_durations_complete_at_the_same_tick_through_cli_and_shared_executio
         assert_eq!(cli.remaining, 0);
     }
 }
+
+#[test]
+fn an_offhand_burp_follows_the_food_component_even_when_the_animation_is_a_drink() {
+    use voxelcraft::agent::item_argument::parse;
+    for (stack, burps) in [
+        (r#"stick[consumable={consume_seconds:0.05,animation:"drink"},food={nutrition:1,saturation:0.0}]"#, true),
+        ("apple[!food,consumable={consume_seconds:0.05}]", false),
+    ] {
+        let mut s = session(Item::STICK);
+        let mut e = Entities::new(7);
+        s.inventory.offhand = Some(parse(stack).unwrap());
+        assert!(s.tick_consumption_either(0, true, &mut e).unwrap().completed.is_some());
+        let expected = burps.then_some((s.player.pos, PlayerSound::Event(Cue::PlayerBurp)));
+        assert_eq!(e.take_player_sounds(), expected.as_slice(), "{stack}");
+    }
+}
+
 #[test]
 fn interrupted_or_replaced_food_requires_a_whole_new_bite() {
     let mut s = session(Item::APPLE);

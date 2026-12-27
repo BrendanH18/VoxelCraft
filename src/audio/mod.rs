@@ -58,6 +58,7 @@ use std::time::Instant;
 use crossbeam_channel::{Sender, TrySendError};
 use glam::{DVec3, IVec3};
 
+use crate::entity::PlayerId;
 use crate::player::{HALF_WIDTH, Player};
 use crate::world::World;
 use crate::world::block::Block;
@@ -85,8 +86,18 @@ pub struct StepState {
 /// `MultiPlayerGameMode.continueDestroyBlock` plays one every fourth tick.
 const HIT_INTERVAL: f64 = 0.2;
 
-/// A sound copied for LAN clients: (sound, position or `None` for the host's own, gain, pitch range).
-pub type Tapped = (Sound, Option<DVec3>, f32, (f32, f32), SoundSource);
+/// The damage packet plays the victim's own pitch. A lethal hit has
+/// no corresponding server cry for other players.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HurtPitch {
+    pub player: PlayerId,
+    pub pitch: f32,
+    pub lethal: bool,
+}
+
+/// Sound, position, gain, pitch range, source and optional hurt details.
+/// Only the chosen pitch goes on the wire.
+pub type Tapped = (Sound, Option<DVec3>, f32, (f32, f32), SoundSource, Option<HurtPitch>);
 
 /// Many callers supply the game's calibrated gain, with Java's full
 /// volume in `Sound::java_loudness`. Others roll a volume for each play.
@@ -488,10 +499,28 @@ impl Audio {
     /// note under a record this game's resource packs replaced, which the
     /// guests, with their own packs, still hear.
     pub fn tap_only(&mut self, sound: Sound, pos: Option<DVec3>, gain: f32, pitch: (f32, f32)) {
+        self.copy_for_guests((sound, pos, gain, pitch, sound.source(), None));
+    }
+
+    fn copy_for_guests(&mut self, play: Tapped) {
         if let Some(tap) = &mut self.tap
             && tap.len() < 512
         {
-            tap.push((sound, pos, gain, pitch, sound.source()));
+            tap.push(play);
+        }
+    }
+
+    /// `LivingEntity.handleDamageEvent` rolls the victim's local cry.
+    /// For a nonlethal hit, others hear `Player.getVoicePitch` of 1.
+    pub fn player_hurt(&mut self, sound: Sound, at: DVec3, player: PlayerId, local: bool, lethal: bool) {
+        if self.suppressed {
+            return;
+        }
+        let hurt = HurtPitch { player, pitch: self.spread(0.2), lethal };
+        self.copy_for_guests((sound, Some(at), 1.0, (1.0, 1.0), SoundSource::Players, Some(hurt)));
+        if local || !lethal {
+            let pitch = if local { hurt.pitch } else { 1.0 };
+            self.local_only(|audio| audio.play(sound, Some(at), 1.0, (pitch, pitch)));
         }
     }
 
@@ -522,11 +551,7 @@ impl Audio {
             Volume::Linear(v) => (v.min(1.0), v, v.max(1.0) * sound.attenuation_distance()),
             Volume::Unattenuated(v) => (v.min(1.0), v, f32::INFINITY),
         };
-        if let Some(tap) = &mut self.tap
-            && tap.len() < 512
-        {
-            tap.push((sound, pos, gain, pitch, source));
-        }
+        self.copy_for_guests((sound, pos, gain, pitch, source, None));
         // Every attended level has its own LAN tap. Only levels with a
         // local view also send their sounds to this computer's speakers.
         if self.muted || !self.listens_to(self.level) || gain <= 0.0 {

@@ -527,6 +527,8 @@ impl Game {
         if frozen {
             if attended {
                 self.tick_level_players(dt);
+                self.play_player_sounds();
+                self.play_composter_events();
             }
             // As the host's level: `entityManager.tick` runs all the same.
             self.mobs.entities.ensure_mob_ids();
@@ -634,6 +636,7 @@ impl Game {
         if attended {
             // v1.10 Track 1: its guests hear its blocks and see its
             // particles ([`Game::with_level`] taps the audio for them).
+            self.play_player_sounds();
             self.play_notes();
             // v1.12 Track 1: its crafters, composters, dispensers, brewing
             // stands and blocks lost to support too (`ServerLevel.levelEvent`

@@ -1092,7 +1092,8 @@ impl Game {
             return None;
         }
         let mode = bot.agent.session.mode;
-        let (at, yaw, missing) = match self.respawn_point_of(&super::lan::PlayerRef::Agent(name.to_owned())) {
+        let who = super::lan::PlayerRef::Agent(name.to_owned());
+        let (at, yaw, missing) = match self.respawn_point_of(&who) {
             Some(place) => place,
             None if self.keeps_levels() => {
                 self.agents.players.get_mut(name)?.missing_spawn = true;
@@ -1109,6 +1110,10 @@ impl Game {
         // Hardcore's Spectate World, as the server does for `PERFORM_RESPAWN`.
         if self.hardcore {
             agent.set_mode(voxelcraft::rules::GameMode::Spectator);
+        }
+        if !bot.lan_guest {
+            self.sync_listeners();
+            self.local_respawn_sound(&who);
         }
         Some(missing)
     }

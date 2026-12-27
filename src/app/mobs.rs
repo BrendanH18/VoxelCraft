@@ -537,6 +537,31 @@ impl Game {
         (&mut self.mobs.entities, players)
     }
 
+    /// Drain after both player and entity hits, even on a frozen player
+    /// tick. A world position lets the level's guests hear these too.
+    pub(super) fn play_player_sounds(&mut self) {
+        use voxelcraft::entity::PlayerSound;
+        use voxelcraft::event_cues::Cue;
+        use voxelcraft::simulation::damage::DamageEffects as E;
+
+        for (pos, sound) in self.mobs.entities.take_player_sounds() {
+            match sound {
+                PlayerSound::Hurt { player, effects, lethal } => {
+                    let cry = match effects {
+                        E::Hurt | E::Thorns => Sound::Hurt,
+                        E::Burning => Sound::Event(Cue::PlayerHurtOnFire),
+                        E::Drowning => Sound::Event(Cue::PlayerHurtDrown),
+                        E::Poking => Sound::Event(Cue::PlayerHurtSweetBerryBush),
+                        E::Freezing => Sound::Event(Cue::PlayerHurtFreeze),
+                    };
+                    let local = self.local_sound_level(player) == Some(self.dimension);
+                    self.audio.player_hurt(cry, pos, player, local, lethal);
+                }
+                PlayerSound::Event(cue) => self.audio.play_event(cue, Some(pos), Some(SoundSource::Players)),
+            }
+        }
+    }
+
     pub(super) fn update_mobs(&mut self, dt: f64) {
         // Entities leave the level with their chunk and return when it loads.
         self.mobs.entities.sync_chunk_entities(&mut self.world);
@@ -854,31 +879,24 @@ impl Game {
                 // (`applyItemBlocking`, `BlocksAttacks.onBlocked`).
                 EntityEvent::PlayerShove { player, pushes, hurt } => {
                     use voxelcraft::session::{combat::ZeroHit, hands::ShieldHit};
-                    let blocked = ShieldHit { blocked: true, ..ShieldHit::default() };
-                    if player == PlayerId::HOST {
-                        let entities = &mut self.mobs.entities;
-                        let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
-                        match hurt {
-                            Some(cause) => match self.session.zero_hit(cause, pushes, &mut jitter) {
-                                ZeroHit::Landed => {
-                                    self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
-                                }
-                                ZeroHit::Blocked => self.session.shield_sounds(blocked, &mut self.mobs.entities),
-                                ZeroHit::Refused => {}
-                            },
-                            None => self.session.shoved(pushes, &mut jitter),
-                        }
+                    let session = if player == PlayerId::HOST {
+                        &mut self.session
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
-                        let entities = &mut self.mobs.entities;
-                        let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
-                        match hurt {
-                            Some(cause) => {
-                                if bot.agent.session.zero_hit(cause, pushes, &mut jitter) == ZeroHit::Blocked {
-                                    bot.agent.session.shield_sounds(blocked, &mut self.mobs.entities);
-                                }
+                        &mut bot.agent.session
+                    } else {
+                        continue;
+                    };
+                    let entities = &mut self.mobs.entities;
+                    let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
+                    match hurt {
+                        Some(cause) => match session.zero_hit(cause, pushes, &mut jitter) {
+                            ZeroHit::Landed => session.hurt_sound(cause, entities),
+                            ZeroHit::Blocked => {
+                                session.shield_sounds(ShieldHit { blocked: true, ..ShieldHit::default() }, entities);
                             }
-                            None => bot.agent.session.shoved(pushes, &mut jitter),
-                        }
+                            ZeroHit::Refused => {}
+                        },
+                        None => session.shoved(pushes, &mut jitter),
                     }
                 }
                 EntityEvent::PlayerDismount { player } => {

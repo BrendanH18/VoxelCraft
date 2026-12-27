@@ -97,7 +97,7 @@ pub(crate) struct Heard {
     pub(crate) gain: f32,
     pub(crate) range: f32,
     buf: u16,
-    pitch: f32,
+    pub(crate) pitch: f32,
     event: Option<Event>,
 }
 

@@ -746,24 +746,8 @@ impl Actor<'_> {
             Used::EyeInserted { cell, opened } => items::frame_filled_sounds(audio, cell, opened),
             // `DragonEggBlock.teleport` plays no sound.
             Used::EggTeleported { .. } => {}
-            // R16: berries' own pick sounds; a beehive's shearing, or its
-            // honey bottled (`BOTTLE_FILL` at the player, `BLOCKS`).
-            Used::Harvested { cell } => {
-                let block = self.world.get_block(cell).unwrap_or(Block::AIR);
-                if crate::world::bees::hive(block).is_some() {
-                    let shears =
-                        self.session.inventory.get(self.body.actions.selected).map(|s| s.item) == Some(Item::SHEARS);
-                    if shears {
-                        audio.play_event(EventCue::BeehiveShear, Some(centre(cell)), None);
-                    } else {
-                        audio.play_event(EventCue::BottleFill, Some(feet), Some(SoundSource::Blocks));
-                    }
-                } else {
-                    let cave = crate::world::plant_ages::is_cave_vines(block);
-                    let cue = if cave { EventCue::CaveVinesPickBerries } else { EventCue::SweetBerryBushPickBerries };
-                    audio.play_event(cue, Some(centre(cell)), None);
-                }
-            }
+            // The harvest queued its sound before changing the hand or block.
+            Used::Harvested { .. } => {}
             Used::Door { cell, open: Some(open) } => {
                 // R4: copper doors and trapdoors have their own events
                 // (`BlockSetType.COPPER`); the rest keep the shared door sound.

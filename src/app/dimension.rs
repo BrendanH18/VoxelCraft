@@ -1264,6 +1264,9 @@ impl Game {
         self.session.vitals.arrive_at(self.session.player.pos.y);
         self.arrival = None;
         self.sync_listeners();
+        if matches!(arrival, Arrival::Personal { death: true }) {
+            self.local_respawn_sound(&super::lan::PlayerRef::Host);
+        }
         if let Some(at) = ticket_at {
             self.place_portal_ticket(at);
         } else if ticket_here {

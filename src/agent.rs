@@ -1417,8 +1417,12 @@ impl Agent {
             (hurts.burn, Cause::ON_FIRE),
             (hurts.starve, Cause::STARVE),
         ] {
-            if damage > 0.0 && self.hurt(damage, cause, DVec3::ZERO, entities) > 0.0 {
-                self.session.sleeping = None;
+            if damage > 0.0 {
+                let hits = self.session.vitals.hits_landed();
+                self.hurt(damage, cause, DVec3::ZERO, entities);
+                if cause == Cause::LAVA {
+                    self.session.lava_burn_sound(hits, entities);
+                }
             }
         }
         // v0.15 Track D: silverfish from hits taken under Infested, and
@@ -1523,7 +1527,7 @@ impl Agent {
         self.previous_pos = pos;
         self.session.player.vel = DVec3::ZERO;
         self.session.vitals.reset_fall_at(pos.y);
-        self.damage(crate::entity::pearl::DAMAGE, Cause::ENDER_PEARL);
+        self.damage(crate::entity::pearl::DAMAGE, Cause::ENDER_PEARL, entities);
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
             self.remaining = 0;
@@ -1594,7 +1598,7 @@ impl Agent {
             if let Some(from) = self.session.finish_teleport(world, entities) {
                 self.emit(Event::ChorusTeleport(from));
             }
-            self.damage(consumed.magic_damage, Cause::MAGIC);
+            self.damage(consumed.magic_damage, Cause::MAGIC, entities);
             if self.remaining <= 1 {
                 self.eating = false;
             }
@@ -1702,15 +1706,15 @@ impl Agent {
     }
 
     /// Damage through protection enchantments (armor points aside).
-    fn damage(&mut self, amount: f32, cause: impl Into<Cause>) -> f32 {
-        self.damage_through(amount, cause.into(), false).1
+    fn damage(&mut self, amount: f32, cause: impl Into<Cause>, entities: &mut Entities) -> f32 {
+        self.damage_through(amount, cause.into(), false, entities).1
     }
 
     /// [`Agent::damage`], through armor points too when `armored`: the hurt
     /// cooldown sees `amount` before armor and enchantments, as Java's
     /// `hurtServer` does (v1.0 gap Track 8d). Returns what armor wears by
     /// and the damage taken.
-    fn damage_through(&mut self, amount: f32, cause: Cause, armored: bool) -> (f32, f32) {
+    fn damage_through(&mut self, amount: f32, cause: Cause, armored: bool, entities: &mut Entities) -> (f32, f32) {
         if self.immunity.blocks(cause) {
             return (0.0, 0.0);
         }
@@ -1729,6 +1733,9 @@ impl Agent {
             };
             crate::enchant::protect(a, &inv.armor, cause)
         });
+        if landed > 0.0 {
+            self.session.hurt_sound(cause, entities);
+        }
         if taken > 0.0 && self.session.vitals.is_dead() {
             self.session.totem_saves(self.selected);
         }
@@ -1845,7 +1852,7 @@ impl Agent {
 
     /// Mounted falls bypass armor points, retaining protection and death/drop rules.
     pub fn hurt_fall(&mut self, amount: f32, entities: &mut Entities) {
-        self.damage(amount, Cause::FALL);
+        self.damage(amount, Cause::FALL, entities);
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
         }
@@ -1896,7 +1903,7 @@ impl Agent {
         if self.session.vitals.is_dead() {
             return 0.0;
         }
-        let (wear, taken) = self.damage_through(amount, cause, armored);
+        let (wear, taken) = self.damage_through(amount, cause, armored, entities);
         if taken <= 0.0 {
             return 0.0;
         }

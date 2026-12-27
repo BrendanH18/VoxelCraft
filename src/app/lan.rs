@@ -2101,6 +2101,11 @@ impl Game {
         if let Some(bot) = self.agents.players.get(name) {
             let player = &bot.agent.session.player;
             peer.turn(player.yaw, player.pitch);
+            // `drive_lan` holds the peers outside the level while it runs.
+            // Address this connection directly, including on a delayed arrival.
+            if let Some(sound) = self.anchor_respawn_sound(&bot.agent.session) {
+                peer.show(super::server_commands::sound_to_json(&sound));
+            }
         }
         peer.body = Body::default();
         peer.forget_menu();
@@ -5328,7 +5333,7 @@ fn peer_sounds(
     let own = horns.iter().filter(|(player, _)| *player == id).map(|&(_, at)| {
         json!([horn.key(), at.x, at.y, at.z, 1.0, 1.0, 1.0, crate::audio::SoundSource::Neutral.index()])
     });
-    let heard = tapped.iter().filter(|t| t.0 != horn).filter_map(|&(sound, pos, gain, (lo, hi), source)| {
+    let heard = tapped.iter().filter(|t| t.0 != horn).filter_map(|&(sound, pos, gain, pitch, source, personal)| {
         let movement = matches!(
             sound,
             Sound::Step(_)
@@ -5347,6 +5352,11 @@ fn peer_sounds(
         if movement && pos.distance_squared(me) < 1.0 {
             return None;
         }
+        let (lo, hi) = match personal {
+            Some(hurt) if hurt.player == id => (hurt.pitch, hurt.pitch),
+            Some(hurt) if hurt.lethal => return None,
+            _ => pitch,
+        };
         // ServerLevel.playSeededSound uses SoundEvent.getRange(volume).
         // Keep the LAN minimum of 64 blocks. The guest resolves the file
         // and its attenuation independently of the host's resource packs.
@@ -5526,14 +5536,35 @@ mod tests {
         // The host played its own horn beside the guest: the guest still
         // hears only its own, and another guest only theirs.
         let near = DVec3::new(4.5, 64.0, 0.5);
-        let tapped = [(horn, Some(DVec3::new(17.5, 64.0, 0.5)), 1.0, (1.0, 1.0), SoundSource::Neutral)];
+        let tapped = [(horn, Some(DVec3::new(17.5, 64.0, 0.5)), 1.0, (1.0, 1.0), SoundSource::Neutral, None)];
         let theirs = DVec3::new(0.5, 64.0, 13.5);
         let horns = [(guest, mine), (other, theirs)];
         assert_eq!(heard(peer_sounds(&tapped, &horns, guest, me, near)), [mine]);
         assert_eq!(heard(peer_sounds(&tapped, &horns, other, me, near)), [theirs]);
         // Other sounds still reach a guest in range.
-        let hurt = [(Sound::Hurt, Some(near), 1.0, (1.0, 1.0), SoundSource::Neutral)];
+        let hurt = [(Sound::Hurt, Some(near), 1.0, (1.0, 1.0), SoundSource::Neutral, None)];
         assert_eq!(peer_sounds(&hurt, &[], guest, me, near).len(), 1);
+    }
+
+    #[test]
+    fn a_hurt_pitch_belongs_to_the_injured_player_even_at_the_same_position() {
+        use crate::audio::{HurtPitch, Sound, SoundSource};
+        use crate::entity::PlayerId;
+        use voxelcraft::event_cues::Cue;
+
+        let (guest, other) = (PlayerId(2), PlayerId(3));
+        let at = DVec3::new(0.5, 64.0, 0.5);
+        let cry = Sound::Event(Cue::PlayerHurtOnFire);
+        let hit = HurtPitch { player: guest, pitch: 0.875, lethal: false };
+        let tapped = [
+            (cry, Some(at), 1.0, (1.0, 1.0), SoundSource::Players, Some(hit)),
+            (Sound::Event(Cue::RespawnAnchorDeplete), None, 1.0, (1.0, 1.0), SoundSource::Blocks, None),
+        ];
+        for (player, pitch) in [(guest, 0.875), (other, 1.0)] {
+            let heard = peer_sounds(&tapped, &[], player, at, at);
+            let expected = json!([cry.key(), at.x, at.y, at.z, 1.0, pitch, pitch, SoundSource::Players.index()]);
+            assert_eq!(heard, [expected]);
+        }
     }
 
     /// v1.10 Track 2 (UX-02): the break sounds v1.9 added (fire's
@@ -5549,7 +5580,7 @@ mod tests {
         let at = DVec3::new(10.5, 64.5, 0.5);
         for block in [Block::FIRE, voxelcraft::world::ice_blocks::BRITTLE_ICE] {
             let (sound, volume, pitch) = block_sounds::play(block, BlockCue::Break).unwrap();
-            let tapped = [(sound, Some(at), volume, (pitch, pitch), SoundSource::Blocks)];
+            let tapped = [(sound, Some(at), volume, (pitch, pitch), SoundSource::Blocks, None)];
             let sent = peer_sounds(&tapped, &[], voxelcraft::entity::PlayerId(2), me, me);
             assert_eq!(sent.len(), 1, "{block:?}");
             let key = sent[0][0].as_u64().unwrap() as usize;
@@ -5571,11 +5602,11 @@ mod tests {
         use crate::audio::{SoundSource, sounds::Sound};
         let me = DVec3::new(0.5, 64.0, 0.5);
         let host = DVec3::new(200.5, 64.0, 0.5);
-        let horn = [(Sound::Horn(2), Some(host), 1.0, (1.0, 1.0), SoundSource::Records)];
+        let horn = [(Sound::Horn(2), Some(host), 1.0, (1.0, 1.0), SoundSource::Records, None)];
         let sent = peer_sounds(&horn, &[], voxelcraft::entity::PlayerId(2), me, host);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0][0], json!(Sound::Horn(2).key()));
-        let hurt = [(Sound::Hurt, Some(host), 1.0, (1.0, 1.0), SoundSource::Players)];
+        let hurt = [(Sound::Hurt, Some(host), 1.0, (1.0, 1.0), SoundSource::Players, None)];
         assert!(peer_sounds(&hurt, &[], voxelcraft::entity::PlayerId(2), me, host).is_empty());
     }
 

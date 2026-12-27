@@ -9,6 +9,7 @@
 use super::PlayerSession;
 use crate::{
     entity::{Entities, PlayerId},
+    event_cues::Cue,
     inventory::{HOTBAR_SLOTS, Stack},
     item::{Item, ToolKind},
     survival_items,
@@ -1884,11 +1885,15 @@ impl PlayerSession {
         {
             // v1.0 Track 9: `BeehiveBlock.useItemOn` posts `shear` or
             // `fluid_pickup` from the player (and no `block_change`).
-            let event = if held == Some(Item::SHEARS) {
-                crate::world::vibration::GameEvent::Shear
+            // Both sounds originate at the player. Use the hand that
+            // succeeded, before its last bottle or worn shears disappear.
+            use crate::world::vibration::GameEvent;
+            let (event, sound) = if held == Some(Item::SHEARS) {
+                (GameEvent::Shear, Cue::BeehiveShear)
             } else {
-                crate::world::vibration::GameEvent::FluidPickup
+                (GameEvent::FluidPickup, Cue::BottleFill)
             };
+            world.cue_sound(self.player.pos, sound);
             world.emit_block_event(pos, event, self.event_source(), None);
             if held == Some(Item::SHEARS) {
                 let by = self.loot_view(slot);
@@ -1954,13 +1959,16 @@ impl PlayerSession {
             return Ok(Some(used));
         }
         // v0.15 Track B: `LecternBlock.useItemOn` / `useWithoutItem`. A
-        // lectern with a book opens; an empty one takes a held book, and
-        // otherwise swallows the click.
+        // lectern with a book opens. An empty lectern passes an empty
+        // main hand so a book in the off-hand gets its turn.
         if !skipped
             && let Some((_, has_book, _)) = world.get_block(pos).and_then(|b| crate::world::workstations::lectern(b.0))
         {
             if has_book {
                 return Ok(Some(Used::Lectern { cell: pos }));
+            }
+            if held.is_none() && !self.clicks.off {
+                return Ok(None);
             }
             if let Some(book) = self.inventory.get(slot).filter(|s| crate::content::books::lectern_book(s.item))
                 && can_build
@@ -2072,7 +2080,12 @@ impl PlayerSession {
                     return Ok(Some(Used::CakeBitten { cell: pos }));
                 }
                 Some(b) if b.is_bed() => return Ok(Some(Used::Bed { cell: pos })),
-                Some(_) if held != Some(Item::BONE_MEAL) && world.harvest_by(pos, Some(&self.loot_view(slot))) => {
+                Some(b) if held != Some(Item::BONE_MEAL) && world.harvest_by(pos, Some(&self.loot_view(slot))) => {
+                    let cave = crate::world::plant_ages::is_cave_vines(b);
+                    world.block_cue_sound(
+                        pos,
+                        if cave { Cue::CaveVinesPickBerries } else { Cue::SweetBerryBushPickBerries },
+                    );
                     return Ok(Some(Used::Harvested { cell: pos }));
                 }
                 // `DoorBlock.useWithoutItem` passes for a door hands can't

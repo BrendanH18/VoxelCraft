@@ -49,6 +49,7 @@ fn books_go_on_lecterns_turn_pages_pulse_and_come_back() {
     assert_eq!(w.get_block(P), Some(lectern_state(Facing::North, true, false)));
     assert_eq!(w.lectern_at(P).unwrap().book.count, 1, "one book goes on");
     assert!(!w.place_lectern_book(P, book), "a lectern holds one book");
+    assert_eq!(w.take_cue_sounds(), [(P.as_dvec3() + glam::DVec3::splat(0.5), crate::event_cues::Cue::BookPut)]);
     assert_eq!(w.lectern_comparator(P), Some(1), "page 1 of 3");
     assert!(w.set_lectern_page(P, 1));
     assert_eq!(w.lectern_comparator(P), Some(8));
@@ -67,6 +68,7 @@ fn books_go_on_lecterns_turn_pages_pulse_and_come_back() {
     assert_eq!(taken, book);
     assert_eq!(w.get_block(P), Some(lectern_state(Facing::North, false, false)));
     assert_eq!(w.lectern_comparator(P), Some(0));
+    assert!(w.take_cue_sounds().is_empty(), "turning pages and taking a book don't place another");
 }
 
 /// v0.15 integration review: a save during the two-tick pulse keeps the
@@ -86,6 +88,7 @@ fn a_lectern_saved_mid_pulse_turns_off_after_reload() {
         loaded.tick_redstone();
     }
     assert_eq!(loaded.get_block(P), Some(lectern_state(Facing::North, true, false)));
+    assert!(loaded.take_cue_sounds().is_empty(), "restoring a lectern must not replay the placement");
 }
 
 #[test]

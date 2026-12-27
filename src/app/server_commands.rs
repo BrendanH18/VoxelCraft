@@ -46,7 +46,7 @@ fn title_from_json(v: &Value) -> Option<TitleChange> {
     })
 }
 
-fn sound_to_json(s: &PlayedSound) -> Value {
+pub(super) fn sound_to_json(s: &PlayedSound) -> Value {
     json!(["sound", s.sound, s.source, s.pos.to_array(), s.volume, s.pitch])
 }
 
@@ -546,20 +546,14 @@ impl Game {
                         bot.agent.heard_xp(Some(volume));
                     }
                 }
-                Output::Hurt(PlayerId::HOST, dead) => {
-                    if dead {
-                        self.audio.play_event(voxelcraft::event_cues::Cue::PlayerDeath, None, None);
-                        self.on_death();
-                    } else {
-                        self.audio.play(Sound::Hurt, None, 0.9, (0.92, 1.05));
-                    }
+                // The hit already queued its cry in the target's level.
+                Output::Hurt(_, false) => {}
+                Output::Hurt(PlayerId::HOST, true) => {
+                    self.audio.play_event(voxelcraft::event_cues::Cue::PlayerDeath, None, None);
+                    self.on_death();
                 }
                 // v1.12 Track 1: into the player's own level.
-                Output::Hurt(id, dead) => {
-                    if dead {
-                        self.command_death(id);
-                    }
-                }
+                Output::Hurt(id, true) => self.command_death(id),
                 Output::SilentWorld(_, line) => {
                     if let Ok(c) = Command::parse(&line.0)
                         && world_only(&c)
@@ -704,7 +698,7 @@ impl Game {
     /// `/playsound` on this computer alone. v1.13 Track 4: of any event the
     /// game or a loaded resource pack has; others are silent, as an unknown
     /// event is in Java.
-    fn play_command_sound(&mut self, s: &PlayedSound) {
+    pub(super) fn play_command_sound(&mut self, s: &PlayedSound) {
         let source = SoundSource::ALL.get(s.source).copied().unwrap_or(SoundSource::Master);
         self.audio.play_named(source, &s.sound, Some(s.pos), s.volume, s.pitch);
     }

@@ -15,6 +15,8 @@ use voxelcraft::commands::riding::Camera;
 use voxelcraft::content::item_use::UseAnimation;
 use voxelcraft::simulation::damage::Cause;
 
+mod sound_delivery;
+
 const GUEST: &str = "Alex";
 
 /// A host that plays, as on the desktop, and Alex, its guest.
