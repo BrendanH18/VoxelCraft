@@ -16,18 +16,30 @@ pub fn equip_armor(
     mode: crate::rules::GameMode,
     world: &World,
 ) -> bool {
+    let hit =
+        world.raycast_outline(player.eye(), player.forward().as_dvec3(), mode.block_reach(), None).map(|(hit, _)| hit);
+    equip_armor_at(inventory, slot, mode, world, hit, player.sneaking)
+}
+
+pub(crate) fn equip_armor_at(
+    inventory: &mut Inventory,
+    slot: usize,
+    mode: crate::rules::GameMode,
+    world: &World,
+    hit: Option<crate::world::BlockHit>,
+    sneaking: bool,
+) -> bool {
     if !mode.can_interact() || inventory.get(slot).is_none_or(|s| s.equip_piece().is_none()) {
         return false;
     }
     // Only a block the player could actually use (Java's block interaction
     // range) takes the click instead of the armor.
-    if world.raycast(player.eye(), player.forward().as_dvec3(), mode.block_reach()).is_some_and(|(pos, _)| {
-        crate::content::interaction::block_use_precedes_stack(
+    if hit.is_some_and(|hit| {
+        crate::content::interaction::block_use_precedes_hit(
             world,
-            pos,
+            hit,
             inventory.get(slot),
-            crate::content::interaction::skips_block_use(inventory, slot, player.sneaking),
-            (player.eye(), player.forward().as_dvec3()),
+            crate::content::interaction::skips_block_use(inventory, slot, sneaking),
         )
     }) {
         return false;
@@ -463,7 +475,7 @@ pub fn knot_target(player: &Player, world: &World, entities: &Entities, reach: f
 }
 
 pub(crate) fn knot_at(player: &Player, world: &World, entities: &Entities, ray: Crosshair) -> Option<glam::IVec3> {
-    let p = ray.block?.cell;
+    let p = ray.knot_cell?;
     (world.get_block(p).is_some_and(crate::entity::leash::fence)
         && entities.has_fence_knot(p)
         && entities.raycast(player.eye(), player.forward().as_dvec3(), ray.entity_reach).is_none())

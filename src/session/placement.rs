@@ -181,8 +181,6 @@ impl PlayerSession {
                 return Err("frogspawn needs water");
             }
             Some(crate::world::BlockHit { cell, normal, point: cell.as_dvec3() + DVec3::new(0.5, 1.0, 0.5) })
-        } else if held.item == Item::SCAFFOLDING {
-            world.raycast_scaffolding(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
         } else {
             self.block_hit_with(world, slot)
         }
@@ -219,9 +217,6 @@ impl PlayerSession {
         let mut ctx = self.place_context(target, clicked, held.item, at);
         if held.item == Item::SCAFFOLDING {
             let inside = self.player.eye().floor().as_ivec3() == hit;
-            if ctx.face == IVec3::ZERO {
-                ctx.face = crate::physics::inside_hit_face(self.player.forward().as_dvec3());
-            }
             ctx.at = crate::world::scaffolding::placement_target(
                 |p| world.support_block(p),
                 &ctx,

@@ -412,7 +412,8 @@ impl PlayerSession {
         if self.skips_blocks(slot, sneaking) {
             return false;
         }
-        let Some((pos, _)) = self.block_target_with(world, slot) else { return false };
+        let Some(hit) = self.block_hit_with(world, slot) else { return false };
+        let pos = hit.cell;
         // v1.0 R15b (ENV-01b): riders too (`useItemOn` has no vehicle check).
         if world.get_block(pos).is_some_and(|block| {
             block.is_light()
@@ -421,13 +422,8 @@ impl PlayerSession {
         }) {
             return true;
         }
-        crate::content::interaction::block_use_precedes_stack(
-            world,
-            pos,
-            self.inventory.get(slot),
-            false,
-            (self.player.eye(), self.player.forward().as_dvec3()),
-        ) || (world.get_block(pos).is_some_and(|b| {
+        crate::content::interaction::block_use_precedes_hit(world, hit, self.inventory.get(slot), false)
+        || (world.get_block(pos).is_some_and(|b| {
             b.cake_bites().is_some() || crate::world::colour_blocks::candle::decode_cake(b.0).is_some()
         }) && (self.mode.is_creative() || self.vitals.hunger.can_eat()))
             // v1.5 Track 4: an operator's click opens a command block.
@@ -437,22 +433,25 @@ impl PlayerSession {
 
     /// The mob under the crosshair within entity reach and in front of the targeted block.
     pub fn mob_target(&self, world: &World, entities: &Entities) -> Option<usize> {
-        let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
-        entities.raycast(eye, dir, world.entity_pick_reach(eye, dir, self.entity_reach())).map(|(i, _)| i)
+        self.mob_before(entities, self.crosshair(world, None))
     }
 
     /// Use the main hand's outline rules for the whole pick, including
     /// entity attacks, off-hand uses and the adapters' crosshair displays.
     pub fn crosshair_with(&self, world: &World, slot: usize) -> Crosshair {
+        self.crosshair(world, self.full_outline(slot))
+    }
+
+    pub(super) fn crosshair(&self, world: &World, full_outline: Option<Block>) -> Crosshair {
         if self.clicks.missed {
-            return Crosshair { block: None, entity_reach: -1.0 };
+            return Crosshair { block: None, entity_reach: -1.0, knot_cell: None };
         }
         world.crosshair(
             self.player.eye(),
             self.player.forward().as_dvec3(),
             self.block_reach(),
             self.entity_reach(),
-            self.full_outline(slot),
+            full_outline,
         )
     }
 

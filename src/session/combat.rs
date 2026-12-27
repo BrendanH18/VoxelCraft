@@ -591,9 +591,7 @@ impl PlayerSession {
             return Ok(self.jab(slot, world, entities));
         }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
-        // Fence knots are entities too, so only consider fences in entity range.
-        let range = self.entity_reach();
-        let ray = world.crosshair(eye, dir, range, range, self.full_outline(slot));
+        let ray = self.crosshair_with(world, slot);
         let reach = ray.entity_reach;
         use super::interact::InteractionPick;
         let interaction = self.interaction_pick(world, entities, slot);

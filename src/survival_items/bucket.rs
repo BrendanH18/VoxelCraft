@@ -4,7 +4,7 @@
 use glam::{DVec3, IVec3};
 
 use crate::{
-    content::interaction::{block_use_precedes_item, skips_block_use},
+    content::interaction::{block_use_precedes_hit, skips_block_use},
     entity::Entities,
     inventory::Inventory,
     item::Item,
@@ -73,14 +73,14 @@ pub fn use_held(
     entities: &mut Entities,
     reach: f64,
 ) -> Use {
-    let Some(held) = inventory.get(slot).map(|stack| stack.item).filter(|&item| handles(item)) else {
+    let Some(held) = inventory.get(slot).filter(|s| handles(s.item)) else {
         return Use::NotHeld;
     };
     let skipped = skips_block_use(inventory, slot, sneaking);
-    if let Some((pos, _)) = world.raycast(player.eye(), player.forward().as_dvec3(), reach)
-        && block_use_precedes_item(world, pos, Some(held), skipped, (player.eye(), player.forward().as_dvec3()))
+    if let Some((hit, _)) = world.raycast_outline(player.eye(), player.forward().as_dvec3(), reach, None)
+        && block_use_precedes_hit(world, hit, Some(held), skipped)
     {
-        return Use::Block(pos);
+        return Use::Block(hit.cell);
     }
     Use::Item(use_bucket(player, inventory, slot, mode, world, entities, reach))
 }

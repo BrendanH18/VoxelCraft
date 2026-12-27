@@ -323,19 +323,24 @@ impl PlayerSession {
 
     /// `Equippable.swapWithEquipmentSlot`: puts the held armour on.
     pub fn equip_held(&mut self, slot: usize, world: &World, entities: &mut Entities) -> bool {
-        if self.item_cooling_down(slot) {
+        let stack = self.inventory.get(slot);
+        if self.item_cooling_down(slot) || stack.is_none_or(|s| s.equip_piece().is_none()) {
             return false;
         }
-        let stack = self.inventory.get(slot);
         let held = stack.map(|s| s.item);
+        let hit = self.block_hit_with(world, slot);
+        let (mode, sneaking) = (self.mode, self.player.sneaking);
+        let equip = |inventory: &mut crate::inventory::Inventory| {
+            crate::survival_items::equip_armor_at(inventory, slot, mode, world, hit, sneaking)
+        };
         // v1.13 Track 5: a mod is asked once it is sure to go on.
         if self.mods.wants_before(crate::mods::Event::ItemUsed)
-            && crate::survival_items::equip_armor(&self.player, &mut self.inventory.clone(), slot, self.mode, world)
+            && equip(&mut self.inventory.clone())
             && self.refuses_item(stack, false, None)
         {
             return false;
         }
-        let did = crate::survival_items::equip_armor(&self.player, &mut self.inventory, slot, self.mode, world);
+        let did = equip(&mut self.inventory);
         if let Some(item) = held.filter(|_| did) {
             self.tell_item_used(stack, false, None, true);
             self.record(PlayerEvent::Used(item));

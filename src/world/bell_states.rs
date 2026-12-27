@@ -219,7 +219,7 @@ pub fn updated(b: Block, at: IVec3, d: IVec3, get: impl Fn(IVec3) -> Option<Bloc
 /// `BellBlock.isProperHit`: whether a hit on the `face` side (its outward
 /// normal) at `y` (0..1 up the cell) rings a bell in this state.
 pub fn proper_hit(b: Block, face: IVec3, y: f64) -> bool {
-    if face.y != 0 || y > 0.812_399_983_406_066_9 {
+    if face == IVec3::ZERO || face.y != 0 || y > 0.812_399_983_406_066_9 {
         return false;
     }
     let Some((attach, facing)) = decode(b) else { return false };

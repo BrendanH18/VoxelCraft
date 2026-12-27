@@ -420,6 +420,9 @@ pub struct BlockHit {
 pub struct Crosshair {
     pub block: Option<BlockHit>,
     pub entity_reach: f64,
+    /// A fence knot is targeted through the outline of its fence,
+    /// but uses entity reach even when it exceeds block reach.
+    pub(crate) knot_cell: Option<IVec3>,
 }
 
 #[derive(Clone, Copy)]
@@ -3351,6 +3354,7 @@ impl World {
         let hit = self.raycast_outline(eye, dir, block.max(entity), full_outline);
         Crosshair {
             block: hit.filter(|&(_, t)| t <= block).map(|(h, _)| h),
+            knot_cell: hit.filter(|&(_, t)| t <= entity).map(|(h, _)| h.cell),
             // Entity ray helpers accept their upper bound. Java requires
             // strictly nearer than both the block and the entity range.
             entity_reach: hit.map_or(entity, |(_, t)| t.min(entity)).next_down(),

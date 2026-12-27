@@ -304,6 +304,22 @@ fn bells_ring_only_for_proper_hits_and_other_clicks_pass_to_the_held_item() {
     assert_eq!(w.get_block(WALL), Some(bell));
 }
 
+#[test]
+fn bell_priority_and_ringing_use_the_same_face_from_inside_the_shape() {
+    use voxelcraft::world::bell_states::{Attach, state};
+    use voxelcraft::world::block::Facing;
+
+    let (mut w, mut s, mut e) = scene(Some(Item::WHEAT));
+    s.player.pos.x = 7.5;
+    w.set_block(WALL, state(Attach::Floor, Facing::East));
+    let hit = s.block_hit_with(&w, 0).unwrap();
+    assert_eq!((hit.cell, hit.normal), (WALL, IVec3::NEG_X));
+    assert!(s.block_takes_use(0, &w, false));
+    assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Redstone { cell: WALL }));
+    w.set_block(WALL, state(Attach::Floor, Facing::South));
+    assert!(!s.block_takes_use(0, &w, false));
+}
+
 /// Java 26.4.1 BellBlock.onHit takes both the side and height from the
 /// outline. This ray enters the cell from the north at x=0.1, then hits the
 /// west face of the floor bell at x=0.25.
@@ -423,6 +439,36 @@ fn an_entity_enclosing_the_eye_is_nearer_than_an_inside_block_hit() {
 }
 
 #[test]
+fn both_reach_limits_use_the_same_inside_probe_for_picking_and_attacking() {
+    use voxelcraft::entity::{MobKind, attributes};
+    use voxelcraft::session::combat::{Outcome, Target};
+
+    // The eye is leaving the web. Only a probe along the longer ray
+    // clears it, whichever interaction attribute supplies that range.
+    for (block_range, gap) in [(4.5, 0.0035), (1.0, 0.002)] {
+        let (mut w, mut s, mut e) = scene(Some(Item::WHEAT));
+        s.vitals.attributes.set_base(attributes::by_id("block_interaction_range").unwrap(), block_range);
+        s.player.pos.x = 5.0 - gap;
+        let web = s.player.eye().floor().as_ivec3();
+        w.set_block(web, Block::COBWEB);
+        e.spawn(MobKind::Cow, DVec3::new(6., 145.5, 4.5));
+        let block = (block_range > 2.5).then_some(WALL);
+        assert_eq!(s.block_hit(&w).map(|h| h.cell), block);
+        assert_eq!(s.block_hit_with(&w, 0).map(|h| h.cell), block);
+        assert_eq!(s.crosshair_with(&w, 0).block.map(|h| h.cell), block);
+        assert_eq!(s.mob_target(&w, &e), Some(0));
+        assert_eq!(s.mob_target_with(&w, &e, 0), Some(0));
+        assert!(s.targets_mob_or_end_fight(&w, &e, 0));
+        assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+        assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Hit { target: Target::Mob(0), .. })));
+
+        s.player.pos.x = 4.995;
+        assert_eq!(s.block_hit_with(&w, 0).unwrap().cell, web);
+        assert_eq!(s.mob_target_with(&w, &e, 0), None);
+    }
+}
+
+#[test]
 fn cli_milks_a_cow_between_the_cell_centre_and_a_far_side_door() {
     use voxelcraft::entity::MobKind;
     use voxelcraft::world::block::Facing;
@@ -461,6 +507,35 @@ fn holding_light_or_scaffolding_changes_the_outline_for_attacks_too() {
 }
 
 #[test]
+fn placing_from_the_offhand_cannot_give_scaffolding_a_full_outline() {
+    use voxelcraft::world::scaffolding::{SCAFFOLDING, is_scaffolding};
+    for spawn in [None, Some((WALL, 0))] {
+        let (mut w, mut s, mut e) = scene(None);
+        w.set_block(WALL - IVec3::Y, Block::STONE);
+        w.set_block(WALL, SCAFFOLDING);
+        let stack = Some(Stack::new(Item::SCAFFOLDING, 2));
+        s.inventory.offhand = stack;
+        s.protected_spawn = spawn;
+        assert!(s.block_hit_with(&w, 0).is_none());
+        assert!(s.debug_block_hit(&w, 0, 20.).is_none());
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+        assert!(!matches!(s.use_held(0, &mut w, &mut e, &ctx), Ok(Some(_))));
+        assert_eq!(s.inventory.offhand, stack);
+        assert_eq!(w.get_block(WALL + IVec3::Y), Some(Block::AIR));
+
+        s.inventory.swap_offhand(0);
+        assert_eq!(s.debug_block_hit(&w, 0, 20.).unwrap().cell, WALL);
+        if spawn.is_some() {
+            assert_eq!(s.use_held(0, &mut w, &mut e, &ctx).unwrap_err(), "that block is under spawn protection");
+            assert_eq!(s.inventory.get(0), stack);
+        } else {
+            assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Placed(_))));
+            assert!(w.get_block(WALL + IVec3::Y).is_some_and(is_scaffolding));
+        }
+    }
+}
+
+#[test]
 fn a_block_outside_block_reach_still_occludes_a_longer_entity_reach() {
     use voxelcraft::entity::{MobKind, attributes};
     let (mut w, mut s, mut e) = scene(Some(Item::WHEAT));
@@ -472,6 +547,22 @@ fn a_block_outside_block_reach_still_occludes_a_longer_entity_reach() {
     w.set_block(WALL, Block::AIR);
     assert_eq!(s.mob_target(&w, &e), Some(0));
     assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+}
+
+#[test]
+fn fence_knots_follow_entity_reach_even_when_block_reach_is_different() {
+    use voxelcraft::entity::{MobKind, attributes, leash::Leash};
+    use voxelcraft::session::combat::{Outcome, Target};
+    for (short_range, can_hit) in [("block_interaction_range", true), ("entity_interaction_range", false)] {
+        let (mut w, mut s, mut e) = scene(None);
+        s.vitals.attributes.set_base(attributes::by_id(short_range).unwrap(), 1.0);
+        w.set_block(WALL, Block::OAK_FENCE);
+        e.spawn(MobKind::Cow, DVec3::new(9., 145.5, 4.5));
+        e.mobs[0].leash = Some(Leash::Fence(WALL));
+        let hit = s.attack(0, &w, &mut e, false).unwrap();
+        assert_eq!(matches!(hit, Outcome::Hit { target: Target::FenceKnot, .. }), can_hit);
+        assert_eq!(e.has_fence_knot(WALL), !can_hit);
+    }
 }
 
 #[test]

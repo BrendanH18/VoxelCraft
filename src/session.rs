@@ -489,9 +489,7 @@ impl PlayerSession {
 
     /// The targeted block with the exact point the crosshair meets it.
     pub fn block_hit(&self, world: &crate::world::World) -> Option<crate::world::BlockHit> {
-        world
-            .raycast_outline(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach(), None)
-            .map(|(h, _)| h)
+        self.crosshair(world, None).block
     }
 
     /// During an off-hand use the two stacks are temporarily swapped.
@@ -525,16 +523,19 @@ impl PlayerSession {
     }
 
     pub fn block_hit_with(&self, world: &crate::world::World, slot: usize) -> Option<crate::world::BlockHit> {
-        if self.clicks.missed {
-            return None;
-        }
+        self.crosshair_with(world, slot).block
+    }
+
+    /// The debug display has its own fixed range and the same main-hand
+    /// outline rules as a player pick.
+    pub fn debug_block_hit(
+        &self,
+        world: &crate::world::World,
+        slot: usize,
+        range: f64,
+    ) -> Option<crate::world::BlockHit> {
         world
-            .raycast_outline(
-                self.player.eye(),
-                self.player.forward().as_dvec3(),
-                self.block_reach(),
-                self.full_outline(slot),
-            )
+            .raycast_outline(self.player.eye(), self.player.forward().as_dvec3(), range, self.full_outline(slot))
             .map(|(h, _)| h)
     }
 
