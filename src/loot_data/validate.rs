@@ -551,7 +551,10 @@ impl<'a> Validator<'a> {
                     self.report(path, true, format!("Unknown enchantment tag: #{tag}"));
                 }
                 super::Ids::List(ids) => {
-                    if let Some(id) = ids.iter().find(|id| super::enchantments::by_id(id).is_none()) {
+                    if let Some(id) = ids.iter().find(|id| {
+                        super::enchantments::by_id(id).is_none()
+                            && !self.registries.is_some_and(|r| r.pack_enchantments.contains(*id))
+                    }) {
                         self.report(path, true, format!("Unknown enchantment: {id}"));
                     }
                 }

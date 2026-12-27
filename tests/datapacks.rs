@@ -838,6 +838,22 @@ fn pack_enchantments_bind_loot_tags_without_entering_the_draw() {
     assert_eq!(manager.reload_with(&selected).unwrap_err(), RELOAD_FAILED);
     assert!(PackManager::open_world(&dir, manager.config(), &[]).is_err());
     assert_eq!(built_in_loot_books(), [expected; 2]);
+
+    // The same binding rules apply when an item modifier names a
+    // definition directly and the pack supplies no tags.
+    let modifier =
+        ("data/demo/item_modifier/pick.json", r#"{"type":"enchant_randomly","options":["demo:zap","mending"]}"#);
+    pack(&dir, "choices", &[(definition, zap), modifier]);
+    manager.reload_with(&selected).unwrap();
+    let (_, registries, _) = PackManager::open_world(&dir, manager.config(), &[]).unwrap();
+    let mut rng = LootRandom::new(2);
+    let mut ctx = voxelcraft::loot_data::Ctx::new(&voxelcraft::loot_data::NoEnv, &mut rng);
+    ctx.registries = Some(&registries);
+    let result = registries.item_modifiers["demo:pick"].apply(Some(Stack::new(Item::BOOK, 1)), &mut ctx);
+    assert_eq!(result, Some(expected));
+    pack(&dir, "choices", &[modifier]);
+    assert_eq!(manager.reload_with(&selected).unwrap_err(), RELOAD_FAILED);
+    assert!(PackManager::open_world(&dir, manager.config(), &[]).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

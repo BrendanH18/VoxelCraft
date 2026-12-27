@@ -525,6 +525,9 @@ pub struct Registries {
     sets: sets::Sets,
     potion_tags: BTreeMap<String, Vec<crate::potion::Potion>>,
     enchantment_tags: Option<BTreeMap<String, Vec<String>>>,
+    /// Direct holder lists can refer to a pack definition without ever
+    /// using a tag. Validate them against the same candidate snapshot.
+    pack_enchantments: BTreeSet<String>,
     pub item_modifiers: BTreeMap<String, Function>,
     pub loot_tables: BTreeMap<String, Arc<table::Table>>,
     /// A broken pack file shadows the built-in table for this install.
@@ -623,6 +626,7 @@ impl Registries {
         out.add_providers(&packs.files("context_float_provider"), &packs.files("context_int_provider"));
         out.sets = sets::Sets::load(packs, &out);
         out.enchantment_tags = Some(crate::datapack::active::resolve_kind(packs, "enchantment"));
+        out.pack_enchantments = packs.ids("enchantment").into_iter().collect();
         out.potion_tags = resolve_tags(&packs.tags("tags/potion"), |id| Potion::from_id(id).is_some())
             .into_iter()
             .map(|(tag, ids)| (tag, ids.iter().filter_map(|id| Potion::from_id(id)).collect()))
