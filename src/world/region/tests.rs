@@ -197,6 +197,17 @@ fn patches_merge_in_order_and_partial_ones_keep_the_rest() {
     assert!(early.is_total());
 }
 
+fn check_queued_level_transfers(disk: &ChunkRecord, mut first: Patch, second: Patch) -> ChunkRecord {
+    let mut separate = disk.clone();
+    first.apply(&mut separate);
+    second.apply(&mut separate);
+    first.then(second);
+    let mut queued = disk.clone();
+    first.apply(&mut queued);
+    same(&queued, &separate);
+    queued
+}
+
 #[test]
 fn queued_fire_saves_and_level_transfers_match_separate_writes() {
     let pos = IVec3::ZERO;
@@ -233,12 +244,59 @@ fn queued_fire_saves_and_level_transfers_match_separate_writes() {
                 first.apply(&mut queued);
                 same(&queued, &separate);
             }
+            // A regenerated row's eviction can still be waiting to read
+            // this record when another level transfer arrives.
+            let eviction = Patch {
+                state: Some(StateParts {
+                    state: props(&[("chests", "evicted"), (FIRE_STATE, "5|1,7;")]),
+                    fires: vec![(p, 29)],
+                    ..Default::default()
+                }),
+                fire: FirePatch::FromLevel(level),
+                generation: 5,
+                ..Default::default()
+            };
+            let queued = check_queued_level_transfers(&record, eviction, transfer);
+            let (delay, cells) = if level <= 4 { (13, "2,0;") } else { (29, "1,7;") };
+            assert_eq!(queued.fires, [(p, delay)]);
+            assert_eq!(fire_state(&queued.state), Some((6, cells)));
         }
     }
     let mut queued = saved;
     queued.then(Patch::replace(ChunkRecord::default()));
     queued.apply(&mut record);
     assert!(record.is_empty());
+}
+
+#[test]
+fn queued_level_transfers_match_separate_writes_with_partial_fire_state() {
+    let transfer = |generation, state| Patch { generation, state, fire: FirePatch::FromLevel(4), ..Default::default() };
+    let parts = |chests, markers, fires| {
+        Some(StateParts { state: props(&[("chests", chests), (FIRE_STATE, markers)]), fires, ..Default::default() })
+    };
+    // No replacement, no fire property, a stale one, timers without
+    // idle cells, or idle cells without timers.
+    let earlier = [
+        None,
+        Some(StateParts::default()),
+        parts("first", "3|", vec![(IVec3::X, 29)]),
+        parts("first", "5|", vec![(IVec3::X, 29)]),
+        parts("first", "5|1,7;", vec![]),
+    ];
+    let later =
+        [None, Some(StateParts::default()), parts("last", "6|", vec![(IVec3::Y, 17)]), parts("last", "6|2,0;", vec![])];
+    for markers in [None, Some("3|2,0;"), Some("4|"), Some("7|2,0;")] {
+        let mut disk = ChunkRecord::default();
+        if let Some(markers) = markers {
+            disk.state = props(&[(FIRE_STATE, markers)]);
+            disk.fires.push((IVec3::Z, 13));
+        }
+        for first in &earlier {
+            for second in &later {
+                check_queued_level_transfers(&disk, transfer(5, first.clone()), transfer(6, second.clone()));
+            }
+        }
+    }
 }
 
 #[test]

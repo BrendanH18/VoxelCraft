@@ -163,10 +163,14 @@ pub enum FirePatch {
 }
 
 impl FirePatch {
-    fn carry(level: u64, save: u64, previous: Option<(u64, &str)>, ticks: &[(IVec3, u32)]) -> Option<Self> {
+    fn carried_markers(level: u64, save: u64, previous: Option<(u64, &str)>) -> Option<String> {
         let (generation, cells) = previous?;
-        (generation >= level)
-            .then(|| Self::Save { markers: format!("{}|{cells}", generation.max(save)), ticks: ticks.to_vec() })
+        (generation >= level).then(|| format!("{}|{cells}", generation.max(save)))
+    }
+
+    fn carry(level: u64, save: u64, previous: Option<(u64, &str)>, ticks: &[(IVec3, u32)]) -> Option<Self> {
+        let markers = Self::carried_markers(level, save, previous)?;
+        Some(Self::Save { markers, ticks: ticks.to_vec() })
     }
 }
 
@@ -207,7 +211,7 @@ impl Patch {
     }
 
     /// `later` applied after this one.
-    fn then(&mut self, later: Patch) {
+    fn then(&mut self, mut later: Patch) {
         self.generation = self.generation.max(later.generation);
         if later.blocks.is_some() {
             self.blocks = later.blocks;
@@ -216,12 +220,27 @@ impl Patch {
         // A queued fire snapshot has the same precedence as one the
         // writer already put on disk. Resolve it before replacing state.
         if let FirePatch::FromLevel(level) = later.fire {
-            let carried = match (&self.fire, &self.state) {
+            let carried = match (&self.fire, &mut self.state) {
                 (FirePatch::Save { markers, ticks }, _) => {
                     FirePatch::carry(level, later.generation, fire_header(markers), ticks)
                 }
-                (_, Some(s)) => FirePatch::carry(level, later.generation, fire_state(&s.state), &s.fires),
-                _ => Some(later.fire),
+                (FirePatch::WithState, Some(s)) => {
+                    FirePatch::carry(level, later.generation, fire_state(&s.state), &s.fires)
+                }
+                (FirePatch::FromLevel(_), Some(earlier)) => {
+                    // Both transfers use the same level generation, so a current
+                    // disk schedule wins both. Merge only their fallbacks here.
+                    let previous = fire_state(&earlier.state);
+                    if let Some(markers) = FirePatch::carried_markers(level, later.generation, previous) {
+                        let ticks = std::mem::take(&mut earlier.fires);
+                        let fallback = later.state.as_mut().unwrap_or(earlier);
+                        fallback.state.retain(|(key, _)| key != FIRE_STATE);
+                        fallback.state.push((FIRE_STATE.into(), markers));
+                        fallback.fires = ticks;
+                    }
+                    Some(later.fire)
+                }
+                (_, None) => Some(later.fire),
             };
             if let Some(fire) = carried {
                 self.fire = fire;
