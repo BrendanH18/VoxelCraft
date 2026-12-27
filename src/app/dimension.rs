@@ -87,7 +87,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 78] = [
+pub(super) const DIMENSION_KEYS: [&str; 79] = [
     // v1.14: `saved_projectiles::KEYS`, bullets and dragon fireballs. Until
     // then those in the Overworld's loaded chunks were gone at a restart.
     "arrows",
