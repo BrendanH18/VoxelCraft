@@ -72,7 +72,9 @@ compared by screenshot, and nobody has played this build.
 The audit found these 182 by reading the code against the Java
 source. The [1.15 follow-up](2026-12-26-v1.15-reliability.md) addresses
 13 medium and 28 low findings. The [next round](2026-12-27-v1.15-audit.md)
-tracks the other 141. Each link gives the outcome and its limits.
+covers the remaining 21 medium and 120 low findings. All but one are
+addressed. The enchanting text is partial. Each link gives the outcome
+and its limits.
 
 ### Medium
 
@@ -127,15 +129,15 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Off-hand slot shows no cooldown for pearls, wind charges, chorus fruit or goat horns. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - Two tests share one server folder and can delete each other's world. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - Weapon sounds get a random pitch although their doc says Java plays them at pitch 1. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
-- Replaying queued inputs runs the guest's horn and bundle prediction timers extra times.
+- Replaying queued inputs runs the guest's horn and bundle prediction timers extra times. [Addressed](2026-12-27-v1.15-audit.md#guest-effects-and-combat)
 - Locator bar uses a 4-block third-person camera although the drawn camera may be farther back. [Addressed](2026-12-27-v1.15-audit.md#cameras-and-player-views)
-- Some shield blocks are not reported for advancements.
-- Guests get the elder guardian's Mining Fatigue without its curse sound or image.
-- The elder guardian's curse image and sound are shown only to the desktop player.
+- Some shield blocks are not reported for advancements. [Addressed](2026-12-27-v1.15-audit.md#guest-effects-and-combat)
+- Guests get the elder guardian's Mining Fatigue without its curse sound or image. [Addressed](2026-12-27-v1.15-audit.md#guest-effects-and-combat)
+- The elder guardian's curse image and sound are shown only to the desktop player. [Addressed](2026-12-27-v1.15-audit.md#guest-effects-and-combat)
 - Player hurt sound ignores the damage type's effects: lava, fire blocks, magma, campfires and fireballs play the ordinary hurt cry. [Addressed](2026-12-27-v1.15-audit.md#player-and-block-sounds)
 - Placing a book on a lectern is silent when a guest or second seat does it. [Addressed](2026-12-27-v1.15-audit.md#player-and-block-sounds)
 - Controller cursor does not start on the hotbar in a double chest. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
-- A player's own death message is sent to them under hideForOtherTeams.
+- A player's own death message is sent to them under hideForOtherTeams. [Addressed](2026-12-27-v1.15-audit.md#guest-effects-and-combat)
 - A console line that isn't valid UTF-8 stops the dedicated server. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - Custom dimensions are missing from the "Saving chunks for level" log lines. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - One unreadable byte in options.txt resets every option, and the next save makes it permanent. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
@@ -234,24 +236,24 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Dragon breath from the last held bottle does not land in the emptied hand. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - A LAN guest's pick-block selects the wrong stack for decorated pots and light blocks. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - A lodestone compass in the off-hand never loses its target. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
-- Spear hits on the ender dragon bypass the player.attack mod event.
+- Spear hits on the ender dragon bypass the player.attack mod event. [Addressed](2026-12-27-v1.15-audit.md#guest-effects-and-combat)
 - A UUID part too long for 64 bits silently becomes zeros. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Hopper minecarts fill matching stacks before earlier empty slots. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
 - The struck face is taken from the full cell cube instead of the bell's shape. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
 - Bells rung by redstone, mobs or wind always swing as if they faced north. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
 - Brown mushrooms and brewing stands give off no light (Java: 1). [Addressed](2026-12-27-v1.15-audit.md#map-colours-and-block-properties)
-- Generated bubble columns are missing when the magma or soul sand is in the top layer of a 32-block chunk.
+- Generated bubble columns are missing when the magma or soul sand is in the top layer of a 32-block chunk. [Addressed](2026-12-27-v1.15-audit.md#generation-and-heightmaps)
 - Replacing a command block with another kind keeps the old block's command and settings. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Safe stand-up spots ignore the level's real world border. [Addressed](2026-12-27-v1.15-audit.md#passengers-and-borders)
 - A dispenser filling a glass bottle posts no fluid_pickup game event. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 - Failed entity-pass dispenses play the fail click without the smoke puff. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
-- Generated Nether fire starts ticking once its chunk is saved and reloaded.
+- Generated Nether fire starts ticking once its chunk is saved and reloaded. [Addressed](2026-12-27-v1.15-audit.md#generation-and-heightmaps)
 - Note block instrument is chosen by whether the block's name contains "stone", so common blocks give the wrong sound. [Addressed](2026-12-27-v1.15-audit.md#map-colours-and-block-properties)
 - Any enchantment tag in loot options is treated as #on_random_loot. [Addressed](2026-12-27-v1.15-audit.md#environment-and-enchantments-in-loot)
-- Mansion staircases lose their first step, and the third-floor flight loses its last one.
+- Mansion staircases lose their first step, and the third-floor flight loses its last one. [Addressed](2026-12-27-v1.15-audit.md#generation-and-heightmaps)
 - Weeping and twisting vines ignore sturdy faces of slabs and stairs. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
 - Breaking the top of tall seagrass leaves the lower half standing. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
-- Several MOTION_BLOCKING height scans use collision or skip waterlogged blocks instead of the heightmap tag.
+- Several MOTION_BLOCKING height scans use collision or skip waterlogged blocks instead of the heightmap tag. [Addressed](2026-12-27-v1.15-audit.md#generation-and-heightmaps)
 - A partial patch overwrites a chunk's good record when reading it fails. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Creative banner washing gives nothing when a matching clean banner is already carried. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
 - Armor-type completeness check uses proper subset, so a missing slot passes. [Addressed](2026-12-27-v1.15-audit.md#reference-tools)
