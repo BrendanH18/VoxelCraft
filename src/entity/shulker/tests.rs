@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     entity::{Target, mob::goals},
     physics::test_util::Grid,
-    simulation::{effects::Effect, lighting::SpawnLight},
+    simulation::effects::Effect,
     world::terrain::Dimension,
 };
 use serde_json::Value;
@@ -13,14 +13,7 @@ fn facts() -> Value {
 }
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: SpawnLight::NIGHT,
-        players,
-        daylight: 0.0,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::End,
-    }
+    Ctx { dimension: Dimension::End, ..Ctx::overworld(players, 0.0) }
 }
 
 /// A shulker on the floor of a flat grid (floor at y 10).

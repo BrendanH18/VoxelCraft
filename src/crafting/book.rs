@@ -867,10 +867,6 @@ pub fn page(
 
 /// The recipe search: the result's name or Java ID contains every word
 /// (Java's recipe search tree indexes result names and item IDs).
-pub fn matches_query(id: RecipeId, query: &str) -> bool {
-    id.recipe().is_some_and(|r| result_matches(&r, query))
-}
-
 fn result_matches(recipe: &BookRecipe, query: &str) -> bool {
     let item = recipe.result.item;
     let name = recipe.result.display_name().to_lowercase();

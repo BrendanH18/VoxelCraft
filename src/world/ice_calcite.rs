@@ -122,17 +122,7 @@ pub const fn is_pillar(b: Block) -> bool {
 
 /// `RotatedPillarBlock.getStateForPlacement`: the axis of the clicked face.
 pub fn axis_placed(b: Block, normal: glam::IVec3) -> Option<Block> {
-    is_pillar(b).then(|| Block(CALCITE_PILLAR.0 + axis_of(normal)))
-}
-
-fn axis_of(normal: glam::IVec3) -> u16 {
-    if normal.x != 0 {
-        1
-    } else if normal.z != 0 {
-        2
-    } else {
-        0
-    }
+    is_pillar(b).then(|| Block(CALCITE_PILLAR.0 + super::block::axis_of(normal)))
 }
 
 /// The placed state of a held calcite pillar clicked on face `normal`;

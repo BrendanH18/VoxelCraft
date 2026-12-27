@@ -491,7 +491,7 @@ impl Screen<'_> {
             return false;
         }
         if let Container::Beacon(pos) = *self.container {
-            return self.beacon_click(pos, slot, right);
+            return self.beacon_click(pos, slot);
         }
         match slot {
             SlotRef::CutRecipe(i) => {

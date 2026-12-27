@@ -497,20 +497,10 @@ mod tests {
     use crate::{
         crafting::Grid,
         entity::Target,
-        world::{
-            brewing::{BrewingStand, brew_stack},
-            terrain::Dimension,
-        },
+        world::brewing::{BrewingStand, brew_stack},
     };
     fn context() -> Ctx {
-        Ctx {
-            players: vec![Target::new(PlayerId(7), DVec3::ZERO, true)],
-            spawning: false,
-            daylight: 0.,
-            raining: false,
-            dimension: Dimension::Overworld,
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId(7), DVec3::ZERO, true)], 0.)
     }
     #[test]
     fn lingering_brewing_and_eight_arrow_crafting_preserve_every_registered_potion() {

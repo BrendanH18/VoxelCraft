@@ -201,11 +201,7 @@ impl World {
                 // Unsupported: the whole hanging run below drops.
                 let mut at = q;
                 while let Some(v) = self.get_block(at).filter(|v| matches!(Vine::of(*v), Some((Vine::Weeping, _)))) {
-                    self.edit(at, Block::AIR, true);
-                    self.spill_block(at, v);
-                    self.post_destroyed(at, v);
-                    // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-                    self.destroy_effects(at, v);
+                    self.break_unsupported(at, v, Block::AIR);
                     at -= IVec3::Y;
                 }
                 continue;

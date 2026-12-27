@@ -565,10 +565,6 @@ impl World {
         }
         false
     }
-    pub fn drop_honeycomb(&mut self, p: IVec3) {
-        let state = self.get_block(p);
-        self.drop_honeycomb_by(p, state, None, None);
-    }
 
     /// `BeehiveBlock.dropHoneycomb` for the full hive `state`, sheared with
     /// `tool` by `by` (a dispenser has none): v1.8 Track 1, a pack's

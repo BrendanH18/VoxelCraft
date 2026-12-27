@@ -88,19 +88,7 @@ pub fn palette_ids() -> impl Iterator<Item = u16> {
     [HEART.0, RESIN_CLUMP.0, RESIN_BLOCK.0, RESIN_BRICKS.0, CHISELED.0, STAIRS.0, SLAB.0, WALL.0].into_iter()
 }
 pub fn placed(b: Block, normal: IVec3) -> Block {
-    heart(b).map_or(b, |(_, a, n)| {
-        block(
-            if normal.x != 0 {
-                1
-            } else if normal.z != 0 {
-                2
-            } else {
-                0
-            },
-            a,
-            n,
-        )
-    })
+    heart(b).map_or(b, |(_, a, n)| block(super::block::axis_of(normal), a, n))
 }
 pub fn pale_log(b: Block) -> bool {
     b.base() == super::overworld_blocks::PALE_OAK_LOG

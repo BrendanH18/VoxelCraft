@@ -94,10 +94,8 @@ pub(super) struct Dialogs {
     /// A guest: a dialog its host showed by an id its copy of the
     /// registry doesn't have yet (the copy is on its way).
     pending: Option<Json>,
-    /// The custom click actions the host received, newest last (Java's
-    /// server only logs them; kept for `/` tests and the log).
-    pub custom_actions: Vec<(String, Option<Json>)>,
-    /// v1.13 Track 4: the same, with who sent them, until the mods are told
+    /// v1.13 Track 4: the custom click actions the host received, newest
+    /// last, with who sent them, until the mods are told
     /// ([`Game::take_dialog_answers`]).
     answers: VecDeque<Answer>,
     /// v1.13 Track 13: the mod's dialog each player was shown last. One
@@ -351,11 +349,7 @@ impl Game {
     pub(super) fn received_custom_action(&mut self, from: Option<&str>, id: String, payload: Option<Json>) {
         let who = from.unwrap_or(&self.lan.profile);
         log::info!("Received custom click action {id} with payload {payload:?} from {who}");
-        if self.dialogs.custom_actions.len() == 64 {
-            self.dialogs.custom_actions.remove(0);
-        }
-        self.dialogs.custom_actions.push((id.clone(), payload.clone()));
-        // v1.13 Track 4: and for the mods, with the player.
+        // v1.13 Track 4: for the mods, with the player.
         let player = match from {
             Some(name) => self.online_bots().find(|(n, _)| *n == name).map(|(_, b)| b.id),
             None => Some(PlayerId::HOST),

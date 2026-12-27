@@ -83,8 +83,7 @@ fn an_unloading_chunk_takes_what_it_owns_to_its_record_and_gets_it_back() {
 #[test]
 fn restoring_an_unrelated_hive_neither_erases_nor_replays_a_pending_explosion() {
     use crate::entity::{Ctx, Entities, PlayerId, bee::Occupant};
-    use crate::simulation::lighting::SpawnLight;
-    use crate::world::{bees::HIVE, terrain::Dimension};
+    use crate::world::bees::HIVE;
 
     let dir = temp("hive-anger");
     let mut w = world(&dir, Some(FxHashSet::default()));
@@ -110,14 +109,7 @@ fn restoring_an_unrelated_hive_neither_erases_nor_replays_a_pending_explosion() 
     let mut entities = Entities::new(31);
     let (lo, hi) = crate::physics::Shape::new(0.3, 1.8).aabb(p.as_dvec3() + 2.0 * glam::DVec3::Z);
     entities.set_bee_box_players(vec![(PlayerId::HOST, lo, hi)]);
-    let ctx = Ctx {
-        players: vec![],
-        spawn_light: SpawnLight::DAY,
-        daylight: 1.,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    };
+    let ctx = Ctx::overworld(vec![], 1.);
     w.tick_beehives(&mut entities, 0.05, &ctx);
     assert_eq!(entities.mobs.len(), 1);
     assert_eq!(entities.mobs[0].bee_target_player(), Some(PlayerId::HOST));

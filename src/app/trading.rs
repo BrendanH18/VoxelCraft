@@ -126,8 +126,7 @@ impl Game {
         let Some(m) = self.mobs.entities.mount(id) else { return };
         let gear = [slots.first().copied().flatten().map(|s| s.item), slots.get(1).copied().flatten().map(|s| s.item)];
         let seen = self.mount_seen.replace((id, gear));
-        let Some((was_id, was)) = seen.filter(|(was_id, _)| *was_id == id) else { return };
-        let _ = was_id;
+        let Some((_, was)) = seen.filter(|(was_id, _)| *was_id == id) else { return };
         let (kind, pos, in_water) = (m.kind, m.pos, m.in_water);
         use voxelcraft::entity::MobSound;
         let mut sounds = Vec::new();

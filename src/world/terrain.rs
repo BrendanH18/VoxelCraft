@@ -1551,7 +1551,6 @@ impl Generator {
             self.java_placed_v7(&mut blocks, base, java_placed::Pass::CaveVegetal, near);
         }
         if base.y <= rooted + TREE_TOP && top >= min_h - 40 {
-            self.column_features(&mut blocks, base, &columns);
             let mut tops = Default::default();
             if let Some(near) = &near {
                 // R7b: Java's bamboo comes before the trees.
@@ -1560,12 +1559,13 @@ impl Generator {
                 // cactus and forest rock features.
                 tops = self.place_trees_v7(&mut blocks, base, near);
             } else {
+                self.column_features(&mut blocks, base, &columns);
                 self.place_trees(&mut blocks, base);
                 if self.generation >= Generation::V2 {
                     self.place_ground_features(&mut blocks, base);
                 }
+                self.place_plants(&mut blocks, base, &columns);
             }
-            self.place_plants(&mut blocks, base, &columns);
             if let Some(near) = &near {
                 // R7 (GEN-03): Java's surface plant patches.
                 self.place_plants_v7(&mut blocks, base, &tops);
@@ -1669,13 +1669,6 @@ impl Generator {
     fn ice_sheet(&self, x: i32, z: i32, biome: Biome) -> bool {
         let biome = self.biome_source.map_or(biome, |source| source.block(self, IVec3::new(x, SEA_LEVEL - 1, z)));
         !biome.is_ocean() || self.feature.noise2(x as f32 / 23.0, z as f32 / 23.0) > -0.3
-    }
-
-    /// The lowest column top plants grow on. The sea fills up to y 62, so
-    /// ground at y 62 is dry; generations before 7 left it bare, while
-    /// Java decorates it (R7, the stabilisation record's "not fixed" item).
-    fn lowest_dry_ground(&self) -> i32 {
-        if self.generation >= Generation::V7 { SEA_LEVEL - 1 } else { SEA_LEVEL }
     }
 
     /// Whether an ice spikes biome lies within reach of chunk column `cpos`
@@ -1897,6 +1890,7 @@ impl Generator {
 
     /// Features decided column by column, so they agree across chunk
     /// seams: ocean vegetation and coral, icebergs, ice spikes, lily pads.
+    /// Generation 7 places Java's instead (`java_placed`, `icebergs`).
     fn column_features(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, columns: &ChunkColumns) {
         use Biome::*;
         for z in 0..CHUNK_SIZE {
@@ -1916,9 +1910,7 @@ impl Generator {
                 let depth = SEA_LEVEL - 1 - col.height;
                 let is_water = |b: Block| b == Block::WATER;
                 // Nothing grows on a generation 3 mangrove pool's water floor.
-                // Generation 7 places Java's ocean vegetation (R7b).
                 if depth >= 1
-                    && self.generation < Generation::V7
                     && !col.frozen
                     && (col.biome.is_ocean() || col.biome.is_river() || col.biome.is_swamp())
                     && !self.swamp_pool(col.biome, col.height, wx, wz)
@@ -1963,14 +1955,12 @@ impl Generator {
                     } else if matches!(col.biome, LukewarmOcean | DeepLukewarmOcean) && roll > 0.985 {
                         put(floor + 1, ob::sea_pickles(1 + (roll * 1000.0) as u8 % 4), is_water);
                     }
-                    // Generation 7 places Java's `patch_waterlily` (`world::terrain::java_trees`).
-                    if col.biome == Swamp && depth <= 2 && roll > 0.95 && self.generation < Generation::V7 {
+                    if col.biome == Swamp && depth <= 2 && roll > 0.95 {
                         put(SEA_LEVEL, ob::LILY_PAD, |b| b == Block::AIR);
                     }
                 }
-                // Icebergs: packed ice mounds rising from frozen seas
-                // (generation 7 builds Java's instead, `world::icebergs`).
-                if matches!(col.biome, FrozenOcean | DeepFrozenOcean) && self.generation < Generation::V7 {
+                // Icebergs: packed ice mounds rising from frozen seas.
+                if matches!(col.biome, FrozenOcean | DeepFrozenOcean) {
                     let n = self.feature.fbm2(wx as f32 / 30.0 - 50.0, wz as f32 / 30.0, 3);
                     if n > 0.38 {
                         let up = ((n - 0.38) * 70.0) as i32;
@@ -1984,7 +1974,7 @@ impl Generator {
                     }
                 }
                 // Ice spikes: tall needles of packed ice.
-                if col.biome == IceSpikes && self.generation < Generation::V7 {
+                if col.biome == IceSpikes {
                     let spike = self.spike_height(wx, wz);
                     for dy in 1..=spike {
                         put(col.height + dy, super::gadgets::PACKED_ICE, |b| b == Block::AIR);
@@ -2133,11 +2123,6 @@ impl Generator {
                 if !self.terrain_vegetation(tx, tz) {
                     continue;
                 }
-                // R8: Java grows trees after its surface structures, so no
-                // trunk stands inside a generation 7 temple, hut or igloo.
-                if self.generation >= Generation::V7 && self.temples.covers_column(self, tx, tz) {
-                    continue;
-                }
                 let ground_col = self.terrain_column(tx, tz);
                 let col = if self.biome_source.is_some() { Column { biome, ..ground_col } } else { ground_col };
                 // Nothing this chunk could hold: skip the rest of the work.
@@ -2276,15 +2261,16 @@ impl Generator {
 
     /// Scatters grass, flowers, ferns, bushes, cane, pumpkins, bamboo and
     /// more on the untouched surface (after trees, so trunks keep their
-    /// spot). Only columns whose ground and the cell above both lie in this
-    /// chunk get plants.
+    /// spot), before generation 7 (`java_plants` places Java's patches). Only
+    /// columns whose ground and the cell above both lie in this chunk get
+    /// plants.
     fn place_plants(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, columns: &ChunkColumns) {
         use Biome::*;
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
                 let col = *columns.at(x, z);
                 let y = col.height - base.y;
-                if !(0..CHUNK_SIZE_I - 2).contains(&y) || col.height < self.lowest_dry_ground() {
+                if !(0..CHUNK_SIZE_I - 2).contains(&y) || col.height < SEA_LEVEL {
                     continue;
                 }
                 let (wx, wz) = (base.x + x as i32, base.z + z as i32);
@@ -2304,14 +2290,9 @@ impl Generator {
                 });
                 let roll = hash_f(wx, 0, wz, self.seed ^ 0x9A5);
                 let grassy = matches!(soil, Block::GRASS | Block::SNOWY_GRASS) || soil == ob::PODZOL;
-                // Generation 7 places Java's patches instead (`java_plants`);
-                // only the bamboo and the pale gardens' moss carpets below
-                // stay from here (R7).
-                let java = self.generation >= Generation::V7;
 
                 // Sugar cane on the banks of rivers, lakes and the sea.
-                if !java
-                    && matches!(soil, Block::GRASS | Block::SAND | Block::RED_SAND | Block::DIRT)
+                if matches!(soil, Block::GRASS | Block::SAND | Block::RED_SAND | Block::DIRT)
                     && hash_f(wx, 1, wz, self.seed ^ 0xCA5) < 0.12
                     && Self::water_beside(blocks, x, y as usize, z)
                 {
@@ -2324,7 +2305,6 @@ impl Generator {
                 // Bamboo grows in clumps in bamboo jungles, rarely in jungles.
                 let clump = self.feature.fbm2(wx as f32 / 9.0, wz as f32 / 9.0, 2);
                 if grassy
-                    && !java
                     && ((col.biome == BambooJungle && clump > -0.05 && roll < 0.55)
                         || (col.biome.is_jungle() && clump > 0.45 && roll < 0.3))
                 {
@@ -2352,7 +2332,6 @@ impl Generator {
                     y as usize + 2 < CHUNK_SIZE && b[index(x, y as usize + 2, z)] == Block::AIR
                 };
                 let plant: Option<(Block, Option<Block>)> = match (col.biome, grassy) {
-                    _ if java => None,
                     (_, true) if pumpkins && roll > 0.97 && !col.biome.is_cold() => Some((Block::PUMPKIN, None)),
                     (Plains | SunflowerPlains | Meadow, true) if flowery && roll < 0.07 => Some((flower, None)),
                     (SunflowerPlains, true) if roll < 0.12 && tall_grass(blocks) => {

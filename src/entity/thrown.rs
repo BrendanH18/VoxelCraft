@@ -393,24 +393,7 @@ impl Thrown {
         let aim = d + DVec3::Y * (d.with_y(0.0).length() * 0.2);
         let mut wobble = || rng.range(-0.0172, 0.0172) as f64 * 10.0 * 0.5;
         let dir = aim.normalize_or(DVec3::X) + DVec3::new(wobble(), wobble(), wobble()) * 0.1;
-        Self {
-            identity: Default::default(),
-            portal_cooldown: 0,
-            watch: super::targets::next_watch(),
-            kind: Kind::LlamaSpit,
-            owner: None,
-            shooter: Some(shooter),
-            pos: from,
-            previous_pos: from,
-            vel: dir.normalize() * SPEED,
-            age: 0.0,
-            origin: from,
-            deflector: None,
-            spat_on: [None; 4],
-            fire: 0,
-            own: None,
-            turn: None,
-        }
+        Self { shooter: Some(shooter), vel: dir.normalize() * SPEED, ..Self::stationary(Kind::LlamaSpit, from) }
     }
 
     /// A breeze's wind charge from `from` along `dir` (`Shoot.tick`:
@@ -425,22 +408,9 @@ impl Thrown {
         let d = dir.normalize_or(DVec3::X);
         let aim = d + DVec3::new(gauss(), gauss(), gauss()) * 0.0075 * inaccuracy;
         Self {
-            identity: Default::default(),
-            portal_cooldown: 0,
-            watch: super::targets::next_watch(),
-            kind: Kind::BreezeWindCharge,
-            owner: None,
             shooter: Some(shooter),
-            pos: from,
-            previous_pos: from,
             vel: aim * super::wind::BREEZE_SPEED,
-            age: 0.0,
-            origin: from,
-            deflector: None,
-            spat_on: [None; 4],
-            fire: 0,
-            own: None,
-            turn: None,
+            ..Self::stationary(Kind::BreezeWindCharge, from)
         }
     }
 
@@ -452,70 +422,19 @@ impl Thrown {
             let heading = heading_from_rotation(dir, BOTTLE_PITCH_OFFSET);
             let vel = shot_movement(heading, BOTTLE_POWER, BOTTLE_UNCERTAINTY, rng) * 20.0 + carry;
             let pos = eye - DVec3::Y * 0.1;
-            return Self {
-                identity: Default::default(),
-                portal_cooldown: 0,
-                watch: super::targets::next_watch(),
-                kind,
-                owner: Some(owner),
-                shooter: None,
-                pos,
-                previous_pos: pos,
-                vel,
-                age: 0.0,
-                origin: pos,
-                deflector: None,
-                spat_on: [None; 4],
-                fire: 0,
-                own: None,
-                turn: None,
-            };
+            return Self { owner: Some(owner), vel, ..Self::stationary(kind, pos) };
         }
         let mut wobble = || rng.range(-0.017, 0.017) as f64;
         let aim = dir.normalize_or(DVec3::X) + DVec3::new(wobble(), wobble(), wobble());
         let pos = eye - DVec3::Y * 0.1;
-        Self {
-            identity: Default::default(),
-            portal_cooldown: 0,
-            watch: super::targets::next_watch(),
-            kind,
-            owner: Some(owner),
-            shooter: None,
-            pos,
-            previous_pos: pos,
-            vel: aim.normalize() * SPEED + carry,
-            age: 0.0,
-            origin: pos,
-            deflector: None,
-            spat_on: [None; 4],
-            fire: 0,
-            own: None,
-            turn: None,
-        }
+        Self { owner: Some(owner), vel: aim.normalize() * SPEED + carry, ..Self::stationary(kind, pos) }
     }
 
     /// `ProjectileDispenseBehavior`: a dispenser's ownerless shot from `pos`
     /// along the facing `step`.
     pub fn dispensed(kind: Kind, pos: DVec3, step: DVec3, power: f64, uncertainty: f64, rng: &mut Rng) -> Self {
         let vel = shot_movement(step, power, uncertainty, rng) * 20.0;
-        Self {
-            identity: Default::default(),
-            portal_cooldown: 0,
-            watch: super::targets::next_watch(),
-            kind,
-            owner: None,
-            shooter: None,
-            pos,
-            previous_pos: pos,
-            vel,
-            age: 0.0,
-            origin: pos,
-            deflector: None,
-            spat_on: [None; 4],
-            fire: 0,
-            own: None,
-            turn: None,
-        }
+        Self { vel, ..Self::stationary(kind, pos) }
     }
 
     /// Velocity in blocks per second.
@@ -1064,14 +983,7 @@ mod tests {
     use crate::physics::test_util::Grid;
 
     fn ctx(players: Vec<Target>) -> Ctx {
-        Ctx {
-            players,
-            daylight: 1.0,
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        }
+        Ctx::overworld(players, 1.0)
     }
 
     #[test]
@@ -1505,14 +1417,7 @@ mod tests {
             }
         }
         let world = Floor(Grid::flat(0));
-        let ctx = super::super::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = super::super::Ctx::overworld(vec![], 1.0);
         let mut totals = std::collections::BTreeSet::new();
         for seed in 0..40 {
             let mut e = super::super::Entities::new(seed);

@@ -149,13 +149,7 @@ pub fn placed(raw: Block, face: glam::IVec3) -> Option<Block> {
     if raw != INFESTED_DEEPSLATE {
         return None;
     }
-    let axis = if face.x != 0 {
-        1
-    } else if face.z != 0 {
-        2
-    } else {
-        0
-    };
+    let axis = super::block::axis_of(face);
     Some(Block(INFESTED_DEEPSLATE.0 + axis))
 }
 

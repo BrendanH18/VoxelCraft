@@ -441,7 +441,6 @@ impl Entities {
                 s.angry_at = Some(t.foe);
                 s.anger_end = end(now, &mut self.rng);
             }
-            s.current = target;
             if target.is_none() {
                 s.standing = false;
             }

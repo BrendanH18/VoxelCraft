@@ -878,14 +878,7 @@ mod tests {
         w
     }
     fn ctx(p: DVec3) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId(7), p, true)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId(7), p, true)], 1.0)
     }
     #[test]
     fn swimming_fish_stay_in_the_water() {

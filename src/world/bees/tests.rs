@@ -29,14 +29,7 @@ fn world() -> World {
     w
 }
 fn ctx() -> Ctx {
-    Ctx {
-        players: vec![Target::new(PlayerId::HOST, P.as_dvec3() + glam::DVec3::new(5., 0., 0.), true)],
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        daylight: 1.,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(vec![Target::new(PlayerId::HOST, P.as_dvec3() + glam::DVec3::new(5., 0., 0.), true)], 1.)
 }
 fn occupant(nectar: bool, ticks: u32) -> Occupant {
     let mut m = crate::entity::Mob::new(MobKind::Bee, P.as_dvec3(), 0.);

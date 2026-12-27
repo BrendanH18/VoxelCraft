@@ -276,14 +276,7 @@ fn silent_rockets_keep_the_stars_and_damage_but_never_queue_a_twinkle() {
         },
         1,
     );
-    let ctx = Ctx {
-        players: vec![Target::new(PlayerId::HOST, AT + DVec3::X * 2., true)],
-        daylight: 1.,
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    };
+    let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, AT + DVec3::X * 2., true)], 1.);
     let world = crate::physics::test_util::Grid::flat(0);
     for silent in [true, false] {
         let mut e = Entities::new(8);

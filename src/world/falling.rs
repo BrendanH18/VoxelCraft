@@ -561,10 +561,7 @@ impl World {
                 Some(a) if !super::plant_soils::stands_on(a, b) && super::growth_states::cactus_age(a).is_none() => {
                     // A plant or torch that just lost its support pops off;
                     // kelp and seagrass leave their water behind.
-                    self.edit(above, if a.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
-                    self.spill_block(above, a);
-                    self.post_destroyed(above, a);
-                    self.destroy_effects(above, a);
+                    self.break_unsupported(above, a, if a.is_waterlogged() { Block::WATER } else { Block::AIR });
                     p = above;
                 }
                 Some(a) if super::archaeology::owns(a.0) && yielding::free(b) => {
@@ -649,11 +646,7 @@ impl World {
                 && ladder.shaped() == Some(Shaped::Ladder(f))
                 && !super::mount_states::face_sturdy(wall, f.offset())
             {
-                self.edit(at, Block::AIR, true);
-                self.spill_block(at, ladder);
-                self.post_destroyed(at, ladder);
-                // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-                self.destroy_effects(at, ladder);
+                self.break_unsupported(at, ladder, Block::AIR);
             }
         }
     }
@@ -669,11 +662,7 @@ impl World {
         {
             return;
         }
-        self.edit(below, if lantern.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
-        self.spill_block(below, lantern);
-        self.post_destroyed(below, lantern);
-        // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-        self.destroy_effects(below, lantern);
+        self.break_unsupported(below, lantern, if lantern.is_waterlogged() { Block::WATER } else { Block::AIR });
     }
 
     /// v1.2 Track 4 (PLY-02c): the boxes of the entities falling blocks

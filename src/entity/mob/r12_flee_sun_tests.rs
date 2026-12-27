@@ -44,14 +44,7 @@ impl MobWorld for Shade {
 }
 
 fn day() -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players: Vec::new(),
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(Vec::new(), 1.0)
 }
 
 #[test]

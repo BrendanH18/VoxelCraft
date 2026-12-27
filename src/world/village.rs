@@ -611,16 +611,6 @@ impl Village {
         if self.v4 { catalogue::library() } else { jigsaw::villages() }
     }
 
-    /// Whether this is an abandoned (zombie) village: Java's zombie town
-    /// centres, which lead only to zombie pools.
-    pub fn abandoned(&self) -> bool {
-        self.v4
-            && self
-                .placed
-                .first()
-                .is_some_and(|p| self.library().templates[p.template as usize].name.contains("/zombie/"))
-    }
-
     /// Every bed (its head) of a generated house. Generation 4 villages
     /// house no one by bed: Java's residents come from spawn pieces.
     pub fn homes(&self) -> Vec<IVec3> {

@@ -473,10 +473,6 @@ impl Paint<'_, Piece> {
             self.fill(0, y, d / 2 - 2, 1, y + 4, d / 2 + 2, AIR);
             self.fill(w - 2, y, d / 2 - 2, w - 1, y + 4, d / 2 + 2, AIR);
         }
-        self.fill(w / 2 - 2, 3, 0, w / 2 + 2, 7, 1, AIR);
-        self.fill(w / 2 - 2, 3, d - 2, w / 2 + 2, 7, d - 1, AIR);
-        self.fill(0, 3, d / 2 - 2, 1, 7, d / 2 + 2, AIR);
-        self.fill(w - 2, 3, d / 2 - 2, w - 1, 7, d / 2 + 2, AIR);
         self.fill(w / 2 - 2, 2, d / 2 - 2, w / 2 + 2, 2, d / 2 + 2, Block::GOLD_BLOCK);
     }
     fn treasure(&mut self, w: i32, d: i32) {

@@ -125,12 +125,6 @@ impl Potion {
         [self.info().effect, self.info().secondary_effect].into_iter().flatten()
     }
 
-    /// R14: `PotionContents.hasEffects` (a lingering potion without any
-    /// makes no cloud).
-    pub fn has_effects(self) -> bool {
-        self.effects().next().is_some()
-    }
-
     /// v1.14 Track 8: `Potion.hasInstantEffects`.
     pub fn has_instant_effects(self) -> bool {
         self.effects().any(|(effect, ..)| effect.is_instant())

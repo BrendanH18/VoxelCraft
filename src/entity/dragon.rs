@@ -3415,14 +3415,7 @@ mod tests {
     }
 
     fn ctx(players: Vec<Target>) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players,
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::End,
-        }
+        Ctx { dimension: Dimension::End, ..Ctx::overworld(players, 0.0) }
     }
 
     /// A killing blow on a perched dragon, which dies where it sits (in

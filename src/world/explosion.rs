@@ -662,8 +662,6 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
             6.0
         } else if let Some(r) = super::gen5_blocks::resistance(b) {
             r
-        } else if let Some(r) = super::ice_blocks::resistance(b) {
-            r
         } else if let Some(r) = super::ice_calcite::resistance(b) {
             r
         } else if super::infested::owns(b.0) {

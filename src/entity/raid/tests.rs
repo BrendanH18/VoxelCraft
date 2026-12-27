@@ -89,14 +89,7 @@ fn player_at(pos: DVec3) -> Target {
 }
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players,
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(players, 1.0)
 }
 
 fn tick<W: MobWorld + ?Sized>(e: &mut Entities, w: &W, c: &Ctx, d: Difficulty) -> Vec<EntityEvent> {

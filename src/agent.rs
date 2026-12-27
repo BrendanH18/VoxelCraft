@@ -3139,12 +3139,8 @@ mod tests {
                 a.execute(Command::Chest(true, 0), &mut world, &mut entities, &[]).unwrap();
             }
             let ctx = Ctx {
-                spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-                players: vec![Target { gold_armor: true, ..Target::new(a.id, a.player.pos, true) }],
-                spawning: false,
                 dimension: Dimension::Nether,
-                daylight: 0.0,
-                raining: false,
+                ..Ctx::overworld(vec![Target { gold_armor: true, ..Target::new(a.id, a.player.pos, true) }], 0.0)
             };
             assert!(
                 entities
@@ -3488,14 +3484,7 @@ mod village_agent_tests {
         e.refuse_trade(id);
         assert_eq!(unhappy(&e), UNHAPPY_TICKS);
         // `Villager.tick` counts it down to the end of the shake.
-        let ctx = crate::entity::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = crate::entity::Ctx::overworld(vec![], 1.0);
         let mut rng = crate::entity::Rng::new(1);
         for _ in 0..UNHAPPY_TICKS {
             e.mobs[0].update(0.05, &w, &ctx, &mut rng, &mut Vec::new());

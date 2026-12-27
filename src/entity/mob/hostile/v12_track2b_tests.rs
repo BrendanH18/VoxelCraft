@@ -6,19 +6,10 @@ use glam::{DVec3, IVec3};
 use super::*;
 use crate::entity::{Entities, EntityEvent, PlayerId, Target};
 use crate::physics::test_util::Grid;
-use crate::simulation::lighting::SpawnLight;
 use crate::world::block::Block;
-use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 0.0,
-        spawn_light: SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 0.0)
 }
 
 fn player(pos: DVec3) -> Target {

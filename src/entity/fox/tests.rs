@@ -2,11 +2,7 @@ use super::*;
 use crate::{
     entity::{Ctx, Entities, MobWorld, nether},
     physics::{BlockSource, test_util::Grid},
-    simulation::lighting::SpawnLight,
-    world::{
-        block::Block,
-        terrain::{Biome, Dimension},
-    },
+    world::{block::Block, terrain::Biome},
 };
 use glam::IVec3;
 
@@ -39,14 +35,7 @@ impl MobWorld for Field {
 }
 
 fn ctx(daylight: f32) -> Ctx {
-    Ctx {
-        players: Vec::new(),
-        daylight,
-        spawn_light: if daylight > 0.5 { SpawnLight::DAY } else { SpawnLight::NIGHT },
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(Vec::new(), daylight)
 }
 
 fn fox(e: &mut Entities, at: DVec3) -> usize {

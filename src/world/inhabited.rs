@@ -181,14 +181,7 @@ mod tests {
         let mut e = crate::entity::Entities::new(1);
         e.clock_time = 0;
         e.moon_brightness = 0.0;
-        let ctx = crate::entity::Ctx {
-            players: Vec::new(),
-            daylight: 1.0,
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = crate::entity::Ctx::overworld(Vec::new(), 1.0);
         e.update_difficulty(0.05, &w, &ctx, Difficulty::Hard);
         assert_eq!(e.local_difficulty_at(DVec3::new(8.5, 64.0, 8.5)), 5.25);
         assert_eq!(e.local_difficulty_at(DVec3::new(40.5, 64.0, 8.5)), 2.25);

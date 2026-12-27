@@ -13,7 +13,6 @@ use std::sync::{Arc, RwLock};
 
 /// Block texture layer of the water tile (5690 to 5694 are the track's).
 pub const UNDERWATER: u16 = 5690;
-pub const TEX_END: u16 = UNDERWATER + 1;
 
 /// Cells across and down a full-screen picture.
 pub const GRID: [usize; 2] = [64, 36];

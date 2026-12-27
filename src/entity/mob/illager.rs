@@ -207,12 +207,8 @@ impl Mob {
             events.push(EntityEvent::MobArrow { from, vel, cause, shooter: self.uid, enchants });
         }
         self.attack_anim = 0.35;
-        let cue = if self.kind == MobKind::Pillager { Cue::CrossbowShoot } else { Cue::Cast };
-        if self.kind == MobKind::Pillager {
-            events.push(EntityEvent::Sound { sound: MobSound::Illager(cue), pos: from });
-        } else {
-            events.push(EntityEvent::Sound { sound: MobSound::Bow, pos: from });
-        }
+        let sound = if self.kind == MobKind::Pillager { MobSound::Illager(Cue::CrossbowShoot) } else { MobSound::Bow };
+        events.push(EntityEvent::Sound { sound, pos: from });
     }
 
     // ------------------------------------------------------------------

@@ -243,10 +243,6 @@ impl Screen<Game> for StructureEdit {
         Some(if self.draft.mode == Mode::Data { Id::Metadata } else { Id::Name })
     }
 
-    fn pauses(&self) -> bool {
-        true
-    }
-
     fn tick(&mut self, game: &mut Game) -> Step<Game> {
         let present = match self.source {
             Source::Here(serial) => game.world.structure_serial(self.cell).is_some_and(|s| s.is(serial)),
@@ -440,7 +436,7 @@ impl Game {
 
     pub(super) fn open_structure_block(&mut self, p: IVec3) {
         if let Some(screen) = self.structure_screen(p, Editor::Local) {
-            self.show_structure_editor(screen);
+            self.open_game_screen(screen);
         }
     }
 
@@ -454,29 +450,8 @@ impl Game {
         if Dimension::from_name(data["dimension"].as_str()?)? != self.dimension {
             return None;
         }
-        self.show_structure_editor(StructureEdit::new(
-            Editor::Local,
-            p,
-            self.dimension,
-            Source::Remote(serial),
-            settings,
-        ));
+        self.open_game_screen(StructureEdit::new(Editor::Local, p, self.dimension, Source::Remote(serial), settings));
         Some(())
-    }
-
-    fn show_structure_editor(&mut self, screen: StructureEdit) {
-        if self.inventory_open {
-            self.toggle_inventory();
-        }
-        self.menu.close();
-        self.menu.open(screen);
-        self.set_grab(false);
-        self.keys.clear();
-        self.body.left_held = false;
-        self.body.right_held = false;
-        self.body.actions.reset();
-        self.session.cancel_mining();
-        self.session.cancel_consumption();
     }
 
     pub(super) fn apply_structure_edit(

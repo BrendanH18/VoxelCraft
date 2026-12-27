@@ -15,14 +15,7 @@ use crate::simulation::damage::DamageType;
 use crate::world::block::Block;
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players,
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(players, 1.0)
 }
 
 fn llama(e: &mut Entities, uid: u32) {

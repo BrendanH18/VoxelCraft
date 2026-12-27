@@ -2,7 +2,6 @@ use super::*;
 use crate::{
     entity::{EntityEvent, PlayerId, Target},
     physics::{BlockSource, test_util::Grid},
-    simulation::lighting::SpawnLight,
 };
 use glam::IVec2;
 struct Habitat {
@@ -39,14 +38,7 @@ fn habitat() -> Habitat {
     Habitat { grid: Grid::flat(1), biome: Biome::Swamp, active: true }
 }
 fn context() -> Ctx {
-    Ctx {
-        players: vec![Target::new(PlayerId::HOST, DVec3::new(10.0, 1.0, 0.5), false)],
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-        spawn_light: SpawnLight::DAY,
-    }
+    Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(10.0, 1.0, 0.5), false)], 1.0)
 }
 fn world() -> World {
     let mut w =

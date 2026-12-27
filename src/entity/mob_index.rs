@@ -526,14 +526,7 @@ mod tests {
                 w.set(IVec3::new(x, y, z), Block::STONE);
             }
         }
-        let c = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId(1), DVec3::new(40.5, 0.0, 0.5), true)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let c = Ctx::overworld(vec![Target::new(PlayerId(1), DVec3::new(40.5, 0.0, 0.5), true)], 1.0);
         let hurt = |count: usize, rule: i32| {
             let mut e = Entities::new(21);
             e.max_entity_cramming = rule;

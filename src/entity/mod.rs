@@ -1741,6 +1741,21 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// The unit tests' context: a dry Overworld with nothing spawning and
+    /// full daylight or night to match `daylight`.
+    #[cfg(test)]
+    pub(crate) fn overworld(players: Vec<Target>, daylight: f32) -> Self {
+        use crate::simulation::lighting::SpawnLight;
+        Self {
+            players,
+            daylight,
+            spawn_light: if daylight > 0.5 { SpawnLight::DAY } else { SpawnLight::NIGHT },
+            spawning: false,
+            raining: false,
+            dimension: Dimension::Overworld,
+        }
+    }
+
     /// Fox, zombie and sun-avoidance goals historically test the adapter's
     /// daylight fraction. For custom types they need `Level.isBrightOutside`
     /// even with no sun, a ceiling, or fixed time.
@@ -5038,14 +5053,7 @@ mod tests {
     }
 
     fn ctx(player: DVec3) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, player, false)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, player, false)], 1.0)
     }
 
     #[test]
@@ -6327,14 +6335,7 @@ mod tests {
         let mut e = Entities::new(5);
         e.spawn(MobKind::Zombie, DVec3::new(0.5, 10.0, 0.5));
         let player = DVec3::new(1.5, 10.0, 0.5);
-        let c = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![Target::new(PlayerId::HOST, player, true)],
-            daylight: 0.1,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        };
+        let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, player, true)], 0.1);
         let mut hits = Vec::new();
         let mut at = Vec::new();
         for tick in 0..200 {
@@ -6373,14 +6374,7 @@ mod tests {
         }
         let mut e = Entities::new(8);
         e.spawn(MobKind::Zombie, DVec3::new(0.5, 10.0, 0.5));
-        let c = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(8.5, 10.0, 0.5), true)],
-            daylight: 0.1,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        };
+        let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(8.5, 10.0, 0.5), true)], 0.1);
         // v1.0 gap Track 2c: 20 seconds, not 10. The zombie first strolls
         // until a 1-in-5 target search sees the player past the pillar, so
         // the first hit's time follows the random stream, which the idle
@@ -6484,14 +6478,7 @@ mod tests {
         let world = Grid::flat(64);
         let mut e = Entities::new(11);
         let player = DVec3::new(0.0, 64.0, 0.0);
-        let c = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![Target::new(PlayerId::HOST, player, false)],
-            daylight: 0.12,
-            spawning: true,
-            raining: false,
-            dimension: Dimension::Overworld,
-        };
+        let c = Ctx { spawning: true, ..Ctx::overworld(vec![Target::new(PlayerId::HOST, player, false)], 0.12) };
         for _ in 0..600 {
             e.update(0.05, &world, &c);
         }
@@ -6584,12 +6571,8 @@ mod tests {
         let mut e = Entities::new(11);
         let (a, b) = (DVec3::new(0.0, 64.0, 0.0), DVec3::new(1000.0, 64.0, 0.0));
         let c = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![Target::new(PlayerId::HOST, a, false), Target::new(PlayerId(1), b, false)],
-            daylight: 0.12,
             spawning: true,
-            raining: false,
-            dimension: Dimension::Overworld,
+            ..Ctx::overworld(vec![Target::new(PlayerId::HOST, a, false), Target::new(PlayerId(1), b, false)], 0.12)
         };
         for _ in 0..1200 {
             e.ensure_mob_ids();
@@ -6616,15 +6599,14 @@ mod tests {
         let world = Grid::flat(64);
         // A second player stands in the first one's spawn ring.
         let c = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![
-                Target::new(PlayerId::HOST, DVec3::new(0.0, 64.0, 0.0), false),
-                Target::new(PlayerId(1), DVec3::new(40.0, 64.0, 0.0), false),
-            ],
-            daylight: 0.12,
             spawning: true,
-            raining: false,
-            dimension: Dimension::Overworld,
+            ..Ctx::overworld(
+                vec![
+                    Target::new(PlayerId::HOST, DVec3::new(0.0, 64.0, 0.0), false),
+                    Target::new(PlayerId(1), DVec3::new(40.0, 64.0, 0.0), false),
+                ],
+                0.12,
+            )
         };
         let mut e = Entities::new(21);
         let mut spawned = 0;
@@ -6642,14 +6624,7 @@ mod tests {
     }
 
     fn night(player: DVec3) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![Target::new(PlayerId::HOST, player, true)],
-            daylight: 0.1,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, player, true)], 0.1)
     }
 
     fn run(e: &mut Entities, world: &Grid, c: &Ctx, secs: f64) -> Vec<EntityEvent> {

@@ -1624,12 +1624,11 @@ pub struct Mob {
     /// The `mobGriefing` rule, refreshed before each update.
     pub(crate) griefing: bool,
     /// v1.0 gap Track 2: the shared chase's `TargetGoal` target and its
-    /// unseen full updates, `MeleeAttackGoal`, the zombie goal selector,
+    /// unseen full updates, `MeleeAttackGoal`,
     /// `SpearUseGoal` and a lowered spear (none saved, as in Java).
     pub(crate) chase_target: Option<super::PlayerId>,
     pub(crate) chase_unseen: i32,
     pub(crate) melee: chase::Melee,
-    pub(crate) chase_goals: selector::Selector,
     pub(crate) spear: Option<chase::SpearUse>,
     pub(crate) spear_use: Option<chase::SpearCharge>,
     /// v1.0 gap Track 2c: Java's `yHeadRot` and `xRot` and the
@@ -1929,7 +1928,6 @@ impl Mob {
             chase_target: None,
             chase_unseen: 0,
             melee: Default::default(),
-            chase_goals: Default::default(),
             spear: None,
             spear_use: None,
             look: Default::default(),
@@ -4933,7 +4931,7 @@ mod skylight_tests {
 #[cfg(test)]
 mod equipment_effect_tests {
     use super::*;
-    use crate::{physics::test_util::Grid, simulation::effects::Effect, world::terrain::Dimension};
+    use crate::{physics::test_util::Grid, simulation::effects::Effect};
 
     #[test]
     fn java_sight_clips_collision_shapes_and_ignores_fluids() {
@@ -5027,15 +5025,10 @@ mod equipment_effect_tests {
         let before = m.health;
         let c = crate::entity::Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![crate::entity::Target::new(
-                crate::entity::PlayerId::HOST,
-                DVec3::new(60.5, 10.0, 0.5),
-                false,
-            )],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
+            ..crate::entity::Ctx::overworld(
+                vec![crate::entity::Target::new(crate::entity::PlayerId::HOST, DVec3::new(60.5, 10.0, 0.5), false)],
+                0.0,
+            )
         };
         m.update(0.05, &world, &c, &mut Rng::new(1), &mut Vec::new());
         assert!((before - m.health - 0.4).abs() < 1e-6, "{}", before - m.health);
@@ -5124,17 +5117,9 @@ mod motion_tests {
     use super::*;
     use crate::entity::{PlayerId, Target, motion};
     use crate::physics::test_util::Grid;
-    use crate::world::terrain::Dimension;
 
     fn ctx(player: DVec3) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, player, false)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, player, false)], 1.0)
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -5231,16 +5216,11 @@ mod hurt_cooldown_tests {
     use super::*;
     use crate::entity::{PlayerId, Target};
     use crate::physics::test_util::Grid;
-    use crate::world::terrain::Dimension;
 
     fn ctx() -> Ctx {
         Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(60.5, 10.0, 0.5), false)],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
+            ..Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(60.5, 10.0, 0.5), false)], 0.0)
         }
     }
 

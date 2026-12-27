@@ -38,14 +38,6 @@ pub struct Inputs {
     pub paused: bool,
 }
 
-/// Fills this track's two `Globals::extra` slots from its inputs, for an
-/// Enhanced view (`post::inputs`). They start at zero here, and
-/// [`Renderer::temporal_inputs`] fills them from the view's last frame.
-pub(super) fn track_inputs(p: &FrameParams, globals: &mut Globals) {
-    let Inputs { paused: _ } = &p.look.temporal;
-    *globals.extra_slots(EXTRA_TEMPORAL) = [[0.0; 4]; 2];
-}
-
 /// The size the world's HDR images are drawn at: Render Scale's share of
 /// the view, at least a pixel each way. 100 % is the view itself.
 pub(super) fn drawn(scale: f32, [width, height]: [u32; 2]) -> [u32; 2] {

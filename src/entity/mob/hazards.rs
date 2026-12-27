@@ -805,14 +805,8 @@ mod tests {
             Registry::from_text(&stem.to_string()).unwrap().custom()[0]
         };
         let mut world = Grid::flat(1);
-        let mut c = Ctx {
-            dimension: dimension(true, true),
-            spawn_light: SpawnLight::DAY,
-            players: vec![],
-            daylight: 0.0,
-            raining: false,
-            spawning: false,
-        };
+        let mut c =
+            Ctx { spawn_light: SpawnLight::DAY, dimension: dimension(true, true), ..Ctx::overworld(vec![], 0.0) };
         let mut mob = Mob::new(MobKind::Zombie, DVec3::new(0.5, 1.0, 0.5), 0.0);
         let burns = |world: &Grid, c: &Ctx, mob: &mut Mob| {
             let mut rng = Rng::new(4);
@@ -874,14 +868,7 @@ mod tests {
                 w.set(glam::IVec3::new(x, -1, z), Block::FARMLAND);
             }
         }
-        let c = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId(1), DVec3::new(30.5, 0.0, 0.5), true)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let c = Ctx::overworld(vec![Target::new(PlayerId(1), DVec3::new(30.5, 0.0, 0.5), true)], 1.0);
         let mut e = Entities::new(4);
         e.spawn(MobKind::Cow, DVec3::new(0.5, 3.0, 0.5));
         let mut landed = None;

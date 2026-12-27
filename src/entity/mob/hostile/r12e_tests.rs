@@ -8,14 +8,11 @@ use crate::entity::{BlockSource, Entities, PlayerId, Target};
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::physics::test_util::Grid;
-use crate::simulation::lighting::SpawnLight;
 use crate::weapons::Cue;
 use crate::world::block::Block;
-use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>, day: bool) -> Ctx {
-    let (spawn_light, daylight) = if day { (SpawnLight::DAY, 1.0) } else { (SpawnLight::NIGHT, 0.0) };
-    Ctx { players, daylight, spawn_light, spawning: false, raining: false, dimension: Dimension::Overworld }
+    Ctx::overworld(players, if day { 1.0 } else { 0.0 })
 }
 
 fn spawn(e: &mut Entities, kind: MobKind, pos: DVec3) -> usize {

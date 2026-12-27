@@ -529,10 +529,10 @@ impl Audio {
             // v1.6 Track 4: a pack that registers the event anew gives its
             // own caption, or none.
             match self.pack.as_ref().and_then(|p| p.subtitle(sound)) {
-                None => self.subtitles.play(sound, pos.unwrap_or(self.listeners[0].1), pos.is_none(), gain, time),
+                None => self.subtitles.play(sound, pos.unwrap_or(self.listeners[0].1), pos.is_none(), time),
                 Some(Some(key)) => {
                     let text = voxelcraft::resource_pack::lang::text(key, key).into_owned();
-                    self.subtitles.play_text(sound, text, pos.unwrap_or(self.listeners[0].1), pos.is_none(), gain, time)
+                    self.subtitles.play_text(sound, text, pos.unwrap_or(self.listeners[0].1), pos.is_none(), time)
                 }
                 Some(None) => {}
             }
@@ -1216,7 +1216,7 @@ impl Audio {
             // player; the loop here refreshes its caption instead.
             if caption_rain > 0.05 && self.show_subtitles && !self.muted {
                 let time = self.clock.elapsed().as_secs_f64();
-                self.subtitles.play(Sound::Rain, self.listeners[0].1, true, caption_rain, time);
+                self.subtitles.play(Sound::Rain, self.listeners[0].1, true, time);
             }
         }
         if !self.caves.is_empty() {

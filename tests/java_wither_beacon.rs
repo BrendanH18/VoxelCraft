@@ -136,10 +136,7 @@ fn heads_match_their_items_and_blocks() {
         }
         let strength = f(&fx["block_strength"][name]) as f32;
         assert_eq!(skulls::item_block(kind).hardness(), strength, "{name}");
-        assert_eq!(
-            skulls::wall(kind, voxelcraft::world::block::Facing::North).hardness(),
-            strength
-        );
+        assert_eq!(skulls::wall(kind, voxelcraft::world::block::Facing::North).hardness(), strength);
         assert_eq!(skulls::item_block(kind).drop(), Some(item));
     }
     // `#noteblock_top_instruments` and the instruments the heads set.

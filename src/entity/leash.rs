@@ -972,10 +972,7 @@ pub mod hold;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        physics::{BlockSource, test_util::Grid},
-        world::terrain::Dimension,
-    };
+    use crate::physics::{BlockSource, test_util::Grid};
     struct Flat(Grid);
     impl BlockSource for Flat {
         fn block(&self, p: IVec3) -> Option<Block> {
@@ -994,14 +991,7 @@ mod tests {
         }
     }
     fn ctx(at: DVec3) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![super::super::Target::new(PlayerId(3), at, false)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![super::super::Target::new(PlayerId(3), at, false)], 1.0)
     }
     fn leads(e: &Entities) -> u8 {
         e.items.iter().filter(|i| i.stack.item == Item::LEAD).map(|i| i.stack.count).sum()

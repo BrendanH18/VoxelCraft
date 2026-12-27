@@ -39,18 +39,11 @@ use crate::{
     entity::Target,
     item::Item,
     physics::test_util::Grid,
-    simulation::{difficulty::Difficulty, lighting::SpawnLight},
+    simulation::difficulty::Difficulty,
     world::terrain::{Dimension, Generator},
 };
 fn ctx() -> Ctx {
-    Ctx {
-        players: vec![Target::new(PlayerId::HOST, DVec3::new(2., 10., 0.), false)],
-        daylight: 1.,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-        spawn_light: SpawnLight::DAY,
-    }
+    Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(2., 10., 0.), false)], 1.)
 }
 fn collector() -> Entities {
     let mut e = Entities::new(1);

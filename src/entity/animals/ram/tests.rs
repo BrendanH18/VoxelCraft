@@ -1,8 +1,6 @@
 use super::*;
 use crate::entity::{Target, decor};
 use crate::physics::test_util::Grid;
-use crate::simulation::lighting::SpawnLight;
-use crate::world::terrain::Dimension;
 
 fn pos(x: i32, z: i32) -> DVec3 {
     DVec3::new(x as f64 + 0.5, 1.0, z as f64 + 0.5)
@@ -16,14 +14,7 @@ fn scene(at: DVec3) -> (Entities, Grid, Ctx) {
     a.ram_cooldown = 0.0;
     a.jump_cooldown = 50.0;
     a.screaming = false;
-    let ctx = Ctx {
-        spawn_light: SpawnLight::DAY,
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-        players: vec![Target::new(PlayerId::HOST, pos(7, 0), true)],
-    };
+    let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, pos(7, 0), true)], 1.0);
     (e, Grid::flat(1), ctx)
 }
 

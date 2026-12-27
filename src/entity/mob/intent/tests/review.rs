@@ -23,7 +23,7 @@ fn a_mob_that_left_with_its_chunk_is_its_own_again() {
     (e.mobs[0].persistent, e.mobs[0].on_ground) = (true, true);
     name_all(&mut e);
     let id = e.mobs[0].uuid;
-    let player = |x: f64| ctx(vec![Target::new(PlayerId::HOST, DVec3::new(x, 65.0, 8.5), true)], 0.0);
+    let player = |x: f64| Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(x, 65.0, 8.5), true)], 0.0);
     e.sync_chunk_entities(&mut w);
     e.set_mob_intent(id, Intent::Attack { target: Who::Player(PlayerId::HOST), speed: 1.0 }).unwrap();
     for _ in 0..10 {

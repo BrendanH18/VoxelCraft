@@ -1686,7 +1686,7 @@ mod tests {
     use super::*;
     use crate::{
         physics::{BlockSource, test_util::Grid},
-        world::{block::Block, terrain::Dimension},
+        world::block::Block,
     };
     struct Flat(Grid);
     impl BlockSource for Flat {
@@ -1706,14 +1706,7 @@ mod tests {
         }
     }
     fn ctx() -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![super::super::Target::new(PlayerId::HOST, DVec3::new(0.0, 1.0, 0.0), false)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![super::super::Target::new(PlayerId::HOST, DVec3::new(0.0, 1.0, 0.0), false)], 1.0)
     }
     #[test]
     fn food_and_baby_growth_match_java() {
@@ -1774,14 +1767,7 @@ mod tests {
     fn a_golden_dandelion_shows_what_it_did() {
         use crate::particles::{Kind, Request};
         let dandelion = Stack::new(crate::world::gen5_blocks::GOLDEN_DANDELION, 1);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: Vec::new(),
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(Vec::new(), 1.0);
         let world = crate::physics::test_util::Grid::flat(1);
         let mut e = Entities::new(7);
         e.spawn(MobKind::Cow, DVec3::new(0.5, 1.0, 0.5));

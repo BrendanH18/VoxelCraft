@@ -3,7 +3,6 @@ use crate::{
     entity::{Mob, PlayerId, Target},
     inventory::Stack,
     item::Item,
-    simulation::lighting::SpawnLight,
     world::{
         chunk::ChunkData,
         creaking as c, shape,
@@ -31,12 +30,8 @@ fn world() -> World {
 }
 fn ctx() -> Ctx {
     Ctx {
-        players: vec![Target::new(PlayerId::HOST, P.as_dvec3() + DVec3::new(6., -3., 0.), true)],
-        daylight: 0.,
-        spawn_light: SpawnLight::NIGHT,
         spawning: true,
-        raining: false,
-        dimension: Dimension::Overworld,
+        ..Ctx::overworld(vec![Target::new(PlayerId::HOST, P.as_dvec3() + DVec3::new(6., -3., 0.), true)], 0.)
     }
 }
 fn step(e: &mut Entities, w: &mut World, c: &Ctx, n: usize) {

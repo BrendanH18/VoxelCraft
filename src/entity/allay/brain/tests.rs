@@ -5,18 +5,9 @@ use crate::entity::{Entities, ItemEntity, MobKind, Target};
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::physics::test_util::Grid;
-use crate::simulation::lighting::SpawnLight;
-use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 1.0,
-        spawn_light: SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 1.0)
 }
 
 /// An allay holding a diamond at `pos`.

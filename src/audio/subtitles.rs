@@ -150,17 +150,17 @@ pub struct Subtitles {
 impl Subtitles {
     /// `onPlaySound`: a sound played at `at` (the listener's position for
     /// one with no position, which is then heard anywhere) at `time`
-    /// seconds, `gain` its volume.
-    pub fn play(&mut self, sound: Sound, at: DVec3, relative: bool, gain: f32, time: f64) {
+    /// seconds.
+    pub fn play(&mut self, sound: Sound, at: DVec3, relative: bool, time: f64) {
         let Some((text, range)) = texts().by_sound.get(sound.key()).copied().flatten() else { return };
-        self.play_line(sound.is_loop(), caption(text), range, at, relative, gain, time);
+        self.play_line(sound.is_loop(), caption(text), range, at, relative, time);
     }
 
     /// v1.6 Track 4 (DEF-05): a sound whose event a resource pack
     /// registered anew, captioned with the pack's `text`.
-    pub fn play_text(&mut self, sound: Sound, text: String, at: DVec3, relative: bool, gain: f32, time: f64) {
+    pub fn play_text(&mut self, sound: Sound, text: String, at: DVec3, relative: bool, time: f64) {
         let range = texts().by_sound.get(sound.key()).copied().flatten().map_or(16.0, |(_, r)| r);
-        self.play_line(sound.is_loop(), text.into(), range, at, relative, gain, time);
+        self.play_line(sound.is_loop(), text.into(), range, at, relative, time);
     }
 
     /// v1.8 Track 4 (DEF-05): a record starting at `at` whose event a
@@ -169,7 +169,7 @@ impl Subtitles {
     /// (Java's `forJukeboxSong`: volume 4 times the sound's attenuation
     /// distance).
     pub fn play_record(&mut self, text: String, range: f32, at: DVec3, time: f64) {
-        self.play_line(false, text.into(), range, at, false, 1.0, time);
+        self.play_line(false, text.into(), range, at, false, time);
     }
 
     /// v1.13 Track 4: an event played by name, heard to `range` blocks,
@@ -185,20 +185,10 @@ impl Subtitles {
     ) {
         let own = || Some(caption(texts().by_sound.get(sound?.key()).copied().flatten()?.0));
         let Some(text) = text.map(Arc::from).or_else(own) else { return };
-        self.play_line(false, text, range, at, relative, 1.0, time);
+        self.play_line(false, text, range, at, relative, time);
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn play_line(
-        &mut self,
-        looping: bool,
-        text: Arc<str>,
-        range: f32,
-        at: DVec3,
-        relative: bool,
-        gain: f32,
-        time: f64,
-    ) {
+    fn play_line(&mut self, looping: bool, text: Arc<str>, range: f32, at: DVec3, relative: bool, time: f64) {
         if let Some(line) = self.lines.iter_mut().find(|l| l.text == text) {
             // `refresh`: one entry per position, the newest last.
             line.played.retain(|p| p.at != at);
@@ -208,9 +198,6 @@ impl Subtitles {
         if self.lines.len() >= MOST {
             return;
         }
-        // VoxelCraft's gain is its own loudness calibration; Java's volume
-        // above 1 is already in the range.
-        let _ = gain;
         let range = if relative { f32::INFINITY } else { range };
         self.lines.push(Line { text, range, looping, played: vec![Played { at, time }] });
     }
@@ -284,8 +271,8 @@ mod tests {
         let mut s = Subtitles::default();
         let ear = DVec3::ZERO;
         // Two different sounds with the same subtitle share a line.
-        s.play(Sound::Break(Material::Stone), DVec3::new(0.0, 0.0, -4.0), false, 1.0, 0.0);
-        s.play(Sound::Break(Material::Wood), DVec3::new(0.0, 0.0, -5.0), false, 1.0, 1.0);
+        s.play(Sound::Break(Material::Stone), DVec3::new(0.0, 0.0, -4.0), false, 0.0);
+        s.play(Sound::Break(Material::Wood), DVec3::new(0.0, 0.0, -5.0), false, 1.0);
         let shown = s.shown(ear, FORWARD, RIGHT, 1.0, 1.0);
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].text.as_ref(), "Block broken");
@@ -302,9 +289,9 @@ mod tests {
     #[test]
     fn arrows_point_to_sounds_out_of_view_and_range_hides_far_ones() {
         let mut s = Subtitles::default();
-        s.play(Sound::Explosion, DVec3::new(8.0, 0.0, 0.0), false, 1.0, 0.0);
-        s.play(Sound::Bell, DVec3::new(-8.0, 0.0, 0.0), false, 1.0, 0.0);
-        s.play(Sound::Click, DVec3::ZERO, true, 1.0, 0.0);
+        s.play(Sound::Explosion, DVec3::new(8.0, 0.0, 0.0), false, 0.0);
+        s.play(Sound::Bell, DVec3::new(-8.0, 0.0, 0.0), false, 0.0);
+        s.play(Sound::Click, DVec3::ZERO, true, 0.0);
         let shown = s.shown(DVec3::ZERO, FORWARD, RIGHT, 0.1, 1.0);
         let arrow = |t: &str| shown.iter().find(|x| x.text.as_ref() == t).map(|x| x.arrow);
         assert_eq!(arrow("Explosion"), Some(Arrow::Right));
@@ -339,7 +326,7 @@ mod tests {
         let mut subtitles = Subtitles::default();
         for i in 0..32 {
             let text = format!("caption {i}");
-            subtitles.play_text(Sound::Bell, text.clone(), DVec3::ZERO, true, 1.0, 0.0);
+            subtitles.play_text(Sound::Bell, text.clone(), DVec3::ZERO, true, 0.0);
             let shown = subtitles.shown(DVec3::ZERO, FORWARD, RIGHT, 0.0, 1.0);
             let weak = Arc::downgrade(&shown[0].text);
             subtitles.clear();
@@ -358,7 +345,7 @@ mod tests {
         // and the time a caption stays (`3000 × displayTimeMultiplier`).
         assert_eq!(brightness(false, 3.0, 2.0), 165);
         let mut s = Subtitles::default();
-        s.play(Sound::Bell, DVec3::new(0.0, 0.0, -2.0), false, 1.0, 0.0);
+        s.play(Sound::Bell, DVec3::new(0.0, 0.0, -2.0), false, 0.0);
         assert_eq!(s.shown(DVec3::ZERO, FORWARD, RIGHT, 5.0, 2.0).len(), 1);
         assert!(s.shown(DVec3::ZERO, FORWARD, RIGHT, 6.5, 2.0).is_empty());
     }

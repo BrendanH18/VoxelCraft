@@ -5,9 +5,9 @@ use glam::DVec3;
 
 use super::*;
 use crate::entity::attributes::{Modifier, by_id};
-use crate::entity::custom::tests::{ctx, define, name_all};
+use crate::entity::custom::tests::{define, name_all};
 use crate::entity::intent::{Intent, Spot};
-use crate::entity::{Entities, PlayerId, Target};
+use crate::entity::{Ctx, Entities, PlayerId, Target};
 use crate::physics::test_util::Grid;
 
 const AT: DVec3 = DVec3::new(0.5, 0.0, 0.5);
@@ -77,7 +77,7 @@ fn distance(e: &mut Entities, world: &Grid) -> f64 {
     let slow = matches!(m.kind, MobKind::Frog | MobKind::Nautilus | MobKind::ZombieNautilus);
     let speed = if m.speed_base() >= 0.5 && !slow { 0.5 } else { 1.0 };
     e.set_mob_intent(uuid, Intent::MoveTo { to: Spot::At(to), speed, within: 1.0 }).unwrap();
-    let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(0.0, 0.0, 40.0), false)], 0.0);
+    let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(0.0, 0.0, 40.0), false)], 0.0);
     for _ in 0..20 {
         e.update(0.05, world, &c);
     }

@@ -99,9 +99,6 @@ impl Default for Effects {
     fn default() -> Self {
         let medium = Quality::Medium;
         Self {
-            screen_reflections: medium,
-            volumetric_clouds: medium,
-            volumetric_fog: medium,
             temporal: Quality::Off,
             motion_blur: Quality::Off,
             depth_of_field: Quality::Off,

@@ -1296,13 +1296,11 @@ impl World {
             }
             let kind = entities.minecarts[i].kind;
             let slots = entities.minecarts[i].slot_count();
-            if kind == CartKind::Hopper && !entities.minecarts[i].disabled && entities.minecarts[i].cooldown == 0 {
+            if kind == CartKind::Hopper && !entities.minecarts[i].disabled {
                 let above = cell + IVec3::Y;
-                if self.container_kind(above).is_some()
-                    && self.pull_into_cart(above, &mut entities.minecarts[i].slots[..slots])
-                {
-                    entities.minecarts[i].cooldown = 0;
-                } else if let Some(item) = item_above_cart(cell, entities) {
+                let pulled = self.container_kind(above).is_some()
+                    && self.pull_into_cart(above, &mut entities.minecarts[i].slots[..slots]);
+                if !pulled && let Some(item) = item_above_cart(cell, entities) {
                     let stack = entities.items[item].stack;
                     let left = insert_slots(&mut entities.minecarts[i].slots[..slots], stack);
                     entities.items[item].stack.count = left.map_or(0, |s| s.count);
@@ -1730,14 +1728,7 @@ mod tests {
     /// old way round (hoppers first), the item waits a tick.
     #[test]
     fn hoppers_take_items_where_this_ticks_entity_pass_left_them() {
-        let ctx = crate::entity::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = crate::entity::Ctx::overworld(vec![], 1.0);
         for java_order in [true, false] {
             let mut w = world();
             put(&mut w, P, r::hopper(4, false));

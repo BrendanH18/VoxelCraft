@@ -1,10 +1,7 @@
 //! v1.0 second gap round R12c: the skeletons', creepers', spiders' and
 //! silverfish's whole 26.3 goal and target tables on the shared
 //! [`selector`](super::selector),
-//! replacing Track 2's split scheduling for them (the shared chase's
-//! `chase_schedule`, `skeleton_tactics`, `creeper_fuse`, `chase_melee` with
-//! the spider's leap, the one-at-a-time movement goals of
-//! [`super::goals`] and the look goals the head code inferred).
+//! replacing Track 2's split scheduling for them.
 //!
 //! **Goal selectors**, in registration order with Java's priorities and
 //! flags (`registerGoals`, then `AbstractSkeleton.reassessWeaponGoal`, which

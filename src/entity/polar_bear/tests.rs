@@ -42,14 +42,7 @@ fn world() -> Habitat {
     Habitat { grid: Grid::flat(1), biome: Biome::SnowyPlains, light: 15 }
 }
 fn ctx() -> Ctx {
-    Ctx {
-        players: vec![Target::new(PlayerId::HOST, DVec3::new(4.5, 1.0, 0.5), true)],
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-        spawn_light: SpawnLight::DAY,
-    }
+    Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(4.5, 1.0, 0.5), true)], 1.0)
 }
 fn bear(e: &mut Entities, p: DVec3) {
     e.spawn(MobKind::PolarBear, p);

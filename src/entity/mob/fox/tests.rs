@@ -65,14 +65,7 @@ fn a_pounce_landing_in_snow_faceplants_the_fox_for_forty_ticks() {
     // faceplant.
     s.running = None;
     s.pouncing = false;
-    let ctx = Ctx {
-        players: Vec::new(),
-        daylight: 1.0,
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    };
+    let ctx = Ctx::overworld(Vec::new(), 1.0);
     let mut rng = Rng::new(9);
     let mut planted = 0;
     for _ in 0..60 {

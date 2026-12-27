@@ -577,13 +577,6 @@ impl World {
         true
     }
 
-    /// A LAN replica keeps what its host sent for the edit screen.
-    pub fn set_command_block_entity(&mut self, p: IVec3, entity: Entity) {
-        if self.get_block(p).is_some_and(|b| owns(b.0)) {
-            self.command_blocks.map.insert(p.to_array(), entity);
-        }
-    }
-
     /// The world's game time, as `LastExecution` counts it: the scheduled
     /// tick clock.
     pub fn command_game_time(&self) -> i64 {

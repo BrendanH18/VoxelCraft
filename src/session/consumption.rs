@@ -163,12 +163,6 @@ impl PlayerSession {
         Ok(duration)
     }
 
-    /// Java's `Player.canEat`: hungry, always-edible food, or Creative
-    /// (the invulnerable ability) may eat `food`.
-    pub fn can_eat(&self, food: Item) -> bool {
-        self.mode.is_creative() || food.always_edible() || self.vitals.hunger.can_eat()
-    }
-
     /// Advance one authoritative gameplay tick, never a caller-supplied duration.
     /// Invalid requests validate before inventory, effects or entity RNG mutation.
     pub fn tick_consumption(

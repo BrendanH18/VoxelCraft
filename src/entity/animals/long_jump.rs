@@ -311,14 +311,7 @@ mod tests {
     fn silent_goats_launch_and_land_without_muting_their_neighbours() {
         use crate::entity::{Ctx, Entities, EntityEvent, MobSound, flags::Flag};
         let w = Grid::flat(64);
-        let ctx = Ctx {
-            players: vec![],
-            spawning: false,
-            raining: false,
-            daylight: 1.0,
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(vec![], 1.0);
         let mut e = Entities::new(7);
         let at = DVec3::new(0.5, 64.0, 0.5);
         // Both goats are one tick from launch. The silent one acts second.

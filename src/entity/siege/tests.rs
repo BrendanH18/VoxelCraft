@@ -63,14 +63,7 @@ fn village(e: &mut Entities) -> Village {
 }
 
 fn night(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: SpawnLight::NIGHT,
-        players,
-        daylight: 0.0,
-        spawning: true,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx { spawning: true, ..Ctx::overworld(players, 0.0) }
 }
 
 fn someone(pos: DVec3) -> Target {

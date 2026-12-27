@@ -1791,12 +1791,7 @@ impl Game {
                             continue;
                         }
                     };
-                    let pitch = if sound == Sound::Fireball && gain == 1.0 {
-                        (0.6, 0.7)
-                    } else {
-                        (0.9, 1.1)
-                    };
-                    self.audio.play_in(sound.source(), sound, Some(pos), gain, pitch);
+                    self.audio.play_in(sound.source(), sound, Some(pos), gain, (0.9, 1.1));
                 }
                 // v1.1 Track 3: an arrow plays its own hit sound
                 // (`AbstractArrow.soundEvent`, `entity.arrow.hit` or a

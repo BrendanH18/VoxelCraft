@@ -6,8 +6,7 @@ use crate::{
     inventory::Inventory,
     item::Item,
     physics::test_util::Grid,
-    simulation::{effects::Effect, lighting::SpawnLight},
-    world::terrain::Dimension,
+    simulation::effects::Effect,
 };
 use serde_json::Value;
 
@@ -21,14 +20,7 @@ fn names(v: &Value) -> Vec<String> {
     v.as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect()
 }
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 0.0,
-        spawn_light: SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 0.0)
 }
 
 #[test]

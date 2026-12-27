@@ -377,7 +377,7 @@ impl World {
 
     /// Interpolated moving blocks for the free-block renderer, one per
     /// moving cell: a retracting base stays in its cell as an extended base
-    /// while its head slides home ([`World::moving_piston_heads`]).
+    /// while its head slides home.
     pub fn moving_piston_blocks(&self, alpha: f64) -> impl Iterator<Item = (Block, DVec3)> + '_ {
         let a = alpha.clamp(0.0, 1.0) as f32;
         self.pistons.moving.iter().map(move |(&p, m)| {
@@ -389,8 +389,8 @@ impl World {
         })
     }
 
-    /// v1.8 Track 3: [`World::moving_piston_blocks`] and
-    /// [`World::moving_piston_heads`] together, each with its moving cell
+    /// v1.8 Track 3: [`World::moving_piston_blocks`] with the heads of
+    /// retracting pistons sliding home, each with its moving cell
     /// (`PistonHeadRenderer.createMovingBlock`'s `randomSeedPos`), for a
     /// resource pack's model of the block.
     pub fn moving_piston_drawn(&self, alpha: f64) -> impl Iterator<Item = (Block, DVec3, IVec3)> + '_ {
@@ -405,15 +405,6 @@ impl World {
                 [base, Some((m.drawn(), slid, p))]
             })
             .flatten()
-    }
-
-    /// The heads of retracting pistons, sliding home.
-    pub fn moving_piston_heads(&self, alpha: f64) -> impl Iterator<Item = (Block, DVec3)> + '_ {
-        let a = alpha.clamp(0.0, 1.0) as f32;
-        self.pistons.moving.iter().filter(|(_, m)| m.retracting_base()).map(move |(&p, m)| {
-            let progress = m.progress_o + (m.progress - m.progress_o) * a;
-            (m.drawn(), p.as_dvec3() + m.direction().as_dvec3() * f64::from(m.extended_progress(progress)))
-        })
     }
 
     /// R15c (AUT-02): the moving cells within `radius` of `here` for a LAN

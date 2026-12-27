@@ -11,14 +11,7 @@ use glam::{DVec3, IVec3};
 use std::sync::Arc;
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players,
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(players, 1.0)
 }
 
 /// A boat's box (1.375 wide, 0.5625 tall) with its feet at `(x, y, z)`.

@@ -9,8 +9,7 @@ use crate::{
     inventory::{Stack, StackName},
     item::{ArmorMaterial, ArmorPiece},
     physics::test_util::Grid,
-    simulation::{difficulty::Difficulty, effects::Effect, lighting::SpawnLight},
-    world::terrain::Dimension,
+    simulation::{difficulty::Difficulty, effects::Effect},
 };
 use serde_json::Value;
 
@@ -23,14 +22,7 @@ fn f(v: &Value) -> f64 {
 }
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: SpawnLight::NIGHT,
-        players,
-        daylight: 0.0,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 0.0)
 }
 
 fn player(pos: DVec3) -> Target {

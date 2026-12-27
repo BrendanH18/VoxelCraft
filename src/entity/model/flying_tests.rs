@@ -873,14 +873,7 @@ fn a_thrown_stack_is_drawn_as_the_stack_it_was() {
 fn a_spit_turns_after_its_fall_as_java_s_does() {
     use crate::entity::projectile_tick::ProjectileTick;
     let world = crate::physics::test_util::Grid::flat(-40);
-    let ctx = crate::entity::Ctx {
-        players: Vec::new(),
-        daylight: 1.0,
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    };
+    let ctx = crate::entity::Ctx::overworld(Vec::new(), 1.0);
     let boss = Default::default();
     let pitch = |v: DVec3| v.y.atan2(v.x.hypot(v.z)).to_degrees() as f32;
     let mut e = Entities::new(1);

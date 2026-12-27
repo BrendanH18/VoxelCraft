@@ -825,12 +825,8 @@ mod tests {
 
     fn ctx(pos: DVec3) -> Ctx {
         Ctx {
-            players: vec![Target::new(PlayerId::HOST, pos, true)],
-            daylight: 1.0,
             spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
+            ..Ctx::overworld(vec![Target::new(PlayerId::HOST, pos, true)], 1.0)
         }
     }
 

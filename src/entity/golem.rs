@@ -471,17 +471,9 @@ mod tests {
     use crate::entity::{Mob, Rng, Target};
     use crate::physics::BlockSource;
     use crate::physics::test_util::Grid;
-    use crate::world::terrain::Dimension;
 
     fn ctx(player: DVec3, targetable: bool) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, player, targetable)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, player, targetable)], 1.0)
     }
 
     #[test]

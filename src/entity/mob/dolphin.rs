@@ -915,7 +915,6 @@ mod tests {
     use super::*;
     use crate::entity::minecart::{CartKind, Minecart};
     use crate::physics::{BlockSource, test_util::Grid};
-    use crate::world::terrain::Dimension;
 
     /// A walled sea on a stone floor: water from `y = 8 - depth + 1` to 8
     /// over x -40..=90 and z -20..=20, air above, and a treasure.
@@ -963,14 +962,7 @@ mod tests {
         Sea { grid, treasure: None }
     }
     fn ctx(players: Vec<Target>) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players,
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(players, 1.0)
     }
     fn swimmer(at: DVec3, swimming: bool) -> Target {
         let mut t = Target::new(PlayerId(1), at, true);

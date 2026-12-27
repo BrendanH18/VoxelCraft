@@ -212,17 +212,9 @@ mod tests {
     use crate::{
         entity::{Mob, PlayerId, Target},
         physics::test_util::Grid,
-        world::terrain::Dimension,
     };
     fn ctx(pos: DVec3) -> Ctx {
-        Ctx {
-            players: vec![Target::new(PlayerId::HOST, pos, true)],
-            daylight: 0.,
-            raining: true,
-            spawning: false,
-            dimension: Dimension::Overworld,
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        }
+        Ctx { raining: true, ..Ctx::overworld(vec![Target::new(PlayerId::HOST, pos, true)], 0.) }
     }
     #[test]
     fn undead_attributes_drops_names_and_mount_saves_match_reference() {

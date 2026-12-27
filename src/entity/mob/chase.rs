@@ -36,7 +36,7 @@
 //!   mob factor on every speed threshold.
 use glam::{DVec3, IVec3};
 
-use super::selector::{self, Selector};
+use super::selector;
 use super::{Ai, Mob, MobWorld, Rng, line_of_sight};
 use crate::entity::{Ctx, EntityEvent, MobKind, Target};
 use crate::weapons::spear;
@@ -71,8 +71,6 @@ pub(crate) struct Melee {
     pub last_check: Option<u32>,
     /// `ticksUntilNextAttack`.
     pub wait: i32,
-    /// `ZombieAttackGoal.raiseArmTicks`.
-    pub raise_arm: u32,
 }
 
 /// `SpearUseGoal.SpearUseState` (never saved).
@@ -252,7 +250,6 @@ impl Mob {
         self.melee.running = false;
         self.spear = None;
         self.spear_use = None;
-        self.chase_goals = Selector::default();
     }
 
     /// `isWithinMeleeAttackRange`: the attack box (with a vehicle's box
@@ -295,7 +292,6 @@ impl Mob {
     fn melee_start(&mut self) {
         self.melee.running = true;
         self.melee.wait = 0;
-        self.melee.raise_arm = 0;
         self.repath_in = 0;
     }
 
@@ -321,9 +317,6 @@ impl Mob {
             self.attack_cooldown = ATTACK_INTERVAL as f32 / 20.0;
             self.hostile_melee_hit(t, dir, rng, events);
         }
-        // `ZombieAttackGoal`: arms up from the fifth tick while the next
-        // hit is under half the interval away.
-        self.melee.raise_arm += 1;
         (wish, speed)
     }
 

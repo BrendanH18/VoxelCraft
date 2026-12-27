@@ -275,11 +275,6 @@ pub fn mining(b: Block) -> Option<(f32, Option<ToolKind>, Option<u8>)> {
     Some((hardness, Some(ToolKind::Pickaxe), None))
 }
 
-/// The explosion resistance (equal to the hardness for all three).
-pub fn resistance(b: Block) -> Option<f32> {
-    mining(b).map(|(h, ..)| h)
-}
-
 /// Survival drops (`blocks/icicle`, `blocks/ice_crystal`: themselves when
 /// they survive an explosion; `blocks/brittle_ice`: itself with Silk
 /// Touch only, which `World::spill_mined` decides).

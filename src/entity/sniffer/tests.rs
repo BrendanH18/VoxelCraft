@@ -30,14 +30,7 @@ fn standing(e: &mut Entities) {
     m.on_ground = true;
 }
 fn ctx() -> Ctx {
-    Ctx {
-        players: Vec::new(),
-        daylight: 1.,
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(Vec::new(), 1.)
 }
 #[test]
 fn attributes_food_egg_breeding_and_wire_reservation() {

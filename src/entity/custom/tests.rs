@@ -22,17 +22,6 @@ pub(in crate::entity) fn define(name: &str, json: &str) -> &'static Definition {
     mobs::register("test", name, json).unwrap_or_else(|e| panic!("{e}"))
 }
 
-pub(in crate::entity) fn ctx(players: Vec<Target>, daylight: f32) -> Ctx {
-    Ctx {
-        players,
-        daylight,
-        spawn_light: if daylight > 0.5 { SpawnLight::DAY } else { SpawnLight::NIGHT },
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
-}
-
 /// Gives every mob the ids a command's look at them would.
 pub(in crate::entity) fn name_all(e: &mut Entities) {
     e.ensure_mob_ids();
@@ -149,7 +138,7 @@ fn it_hits_for_its_own_attack() {
             Some(def) => _ = e.spawn_custom(def, AT),
             None => e.spawn(MobKind::Zombie, AT),
         }
-        let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(1.7, 0.0, 0.5), true)], 0.0);
+        let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(1.7, 0.0, 0.5), true)], 0.0);
         (0..200).find_map(|_| {
             e.update(0.05, &world, &c).iter().find_map(|ev| match ev {
                 EntityEvent::PlayerHit { damage, .. } => Some(*damage),
@@ -166,7 +155,7 @@ fn it_hits_for_its_own_attack() {
 fn it_sees_as_far_as_its_follow_range() {
     let hunter = define("hunter", r#"{"name": "Hunter", "base": "zombie", "follow_range": 60}"#);
     let world = Grid::flat(0);
-    let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(50.5, 0.0, 0.5), true)], 0.0);
+    let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(50.5, 0.0, 0.5), true)], 0.0);
     let mut e = Entities::new(5);
     e.spawn(MobKind::Zombie, AT);
     let i = e.spawn_custom(hunter, AT + DVec3::Z * 3.0);
@@ -194,7 +183,7 @@ fn fire_and_daylight_follow_the_file() {
         e.mobs[0].equipment = Default::default();
         let before = e.mobs[0].health;
         for _ in 0..200 {
-            e.update(0.05, world, &ctx(Vec::new(), 1.0));
+            e.update(0.05, world, &Ctx::overworld(Vec::new(), 1.0));
         }
         before - e.mobs.first().map_or(0.0, |m| m.health.max(0.0))
     };
@@ -278,7 +267,7 @@ fn a_missing_mod_leaves_the_base_and_the_name() {
     e.mobs = vec![m];
     e.mobs[0].persistent = true;
     for _ in 0..40 {
-        e.update(0.05, &Grid::flat(0), &ctx(Vec::new(), 0.0));
+        e.update(0.05, &Grid::flat(0), &Ctx::overworld(Vec::new(), 0.0));
     }
     assert_eq!(nether::save_mob(&e.mobs[0])["identity"]["custom"], "gone:ghoul");
     let text = e.nether_mobs_to_string();
@@ -327,7 +316,7 @@ fn a_conversion_ends_it() {
     let mut e = Entities::new(4);
     let i = e.spawn_custom(def, AT);
     e.mobs[i].persistent = true;
-    let c = ctx(Vec::new(), 0.0);
+    let c = Ctx::overworld(Vec::new(), 0.0);
     let turned = (0..20 * 80).any(|_| {
         e.update(0.05, &water, &c);
         e.mobs[0].kind == MobKind::Drowned
@@ -373,7 +362,7 @@ fn breeding_and_growing_up() {
     e.mobs.push(pup);
     e.mobs[0].age = -2;
     for _ in 0..40 {
-        e.update(0.05, &Grid::flat(0), &ctx(Vec::new(), 1.0));
+        e.update(0.05, &Grid::flat(0), &Ctx::overworld(Vec::new(), 1.0));
     }
     assert!(!e.mobs[0].baby, "grown up");
     assert_eq!(e.mobs[0].custom_id(), Some("test:ember_wolf"));
@@ -405,7 +394,7 @@ fn a_split_slime_stays_custom() {
     assert_eq!(e.mobs[i].max_health(), 64.0);
     e.mobs[i].health = 0.0;
     e.mobs[i].dying = Some(0.0);
-    let c = ctx(Vec::new(), 0.0);
+    let c = Ctx::overworld(Vec::new(), 0.0);
     for _ in 0..40 {
         e.update(0.05, &Grid::flat(0), &c);
     }
@@ -509,8 +498,10 @@ impl MobWorld for Land {
 /// came, and how many of them are `def`.
 fn spawned(world: &Land, def: &'static Definition, daylight: f32, ticks: u32) -> (usize, usize) {
     let mut e = Entities::new(77);
-    let c =
-        Ctx { spawning: true, ..ctx(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 64.0, 0.5), false)], daylight) };
+    let c = Ctx {
+        spawning: true,
+        ..Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 64.0, 0.5), false)], daylight)
+    };
     for _ in 0..ticks {
         e.update(0.05, world, &c);
     }
@@ -593,7 +584,7 @@ fn packs_keep_to_their_group_size() {
     let world = Land::new(Biome::MushroomFields);
     let mut e = Entities::new(21);
     let rules = SpawnRules { dimension: Dimension::Overworld, light: SpawnLight::NIGHT, moon: 1.0 };
-    let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 64.0, 60.5), false)], 0.0);
+    let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 64.0, 60.5), false)], 0.0);
     let mut most = 0;
     for _ in 0..200 {
         e.mobs.clear();

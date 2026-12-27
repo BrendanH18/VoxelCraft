@@ -5,19 +5,11 @@ use crate::entity::mob::Ai;
 use crate::entity::{Entities, Target};
 use crate::item::Item;
 use crate::physics::test_util::Grid;
-use crate::simulation::lighting::SpawnLight;
-use crate::world::{block::Block, terrain::Dimension};
+use crate::world::block::Block;
 use glam::IVec3;
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 1.0,
-        spawn_light: SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 1.0)
 }
 
 fn baby(pos: DVec3) -> Mob {

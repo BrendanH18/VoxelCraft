@@ -363,11 +363,6 @@ impl DataPacks {
         Self { packs, warnings }
     }
 
-    /// The selected packs' ids, bottom first.
-    pub fn pack_ids(&self) -> impl Iterator<Item = &str> {
-        self.packs.iter().map(|p| p.id.as_str())
-    }
-
     pub(crate) fn unsupported_terrain(&self) -> Option<&str> {
         self.packs.iter().find_map(|p| p.unsupported_terrain.as_deref())
     }

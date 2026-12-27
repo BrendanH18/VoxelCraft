@@ -9,18 +9,9 @@ use crate::inventory::Stack;
 use crate::item::Item;
 use crate::physics::test_util::Grid;
 use crate::simulation::difficulty::Difficulty;
-use crate::simulation::lighting::SpawnLight;
-use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>, daylight: f32) -> Ctx {
-    Ctx {
-        players,
-        daylight,
-        spawn_light: if daylight > 0.5 { SpawnLight::DAY } else { SpawnLight::NIGHT },
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, daylight)
 }
 
 fn spawn(e: &mut Entities, kind: MobKind, pos: DVec3) -> usize {

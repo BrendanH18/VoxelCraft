@@ -3,10 +3,10 @@ use crate::{
     entity::{Ctx, MobWorld, Target},
     inventory::{Inventory, Stack},
     physics::{BlockSource, test_util::Grid},
-    simulation::{effects::Effect, lighting::SpawnLight},
+    simulation::effects::Effect,
     world::{
         World,
-        terrain::{Biome, Dimension, Generator},
+        terrain::{Biome, Generator},
     },
 };
 use glam::IVec3;
@@ -31,14 +31,7 @@ impl MobWorld for Flat {
     }
 }
 fn ctx() -> Ctx {
-    Ctx {
-        players: Vec::<Target>::new(),
-        daylight: 1.0,
-        spawn_light: SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(Vec::<Target>::new(), 1.0)
 }
 fn wolf(e: &mut Entities) {
     e.spawn(MobKind::Wolf, DVec3::new(0.5, 1.0, 0.5));

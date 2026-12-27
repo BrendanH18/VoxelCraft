@@ -401,14 +401,6 @@ pub static PLAYER_LIST_DEFAULT: NumberFormat = NumberFormat::Styled(only_color(S
 /// `StyledFormat.NO_STYLE`.
 pub static NO_STYLE: NumberFormat = NumberFormat::Styled(only_color(None));
 
-/// A text colour by `ChatFormatting` name or `#RRGGBB` (`TextColor.parseColor`).
-pub fn parse_color(text: &str) -> Option<u32> {
-    if let Some(hex) = text.strip_prefix('#') {
-        return (hex.len() == 6).then(|| u32::from_str_radix(hex, 16).ok()).flatten();
-    }
-    TeamColor::from_name(text).map(TeamColor::rgb)
-}
-
 impl NumberFormat {
     /// A styled format of one colour (`0xRRGGBB`), none for no style.
     pub fn colored(rgb: Option<u32>) -> Self {

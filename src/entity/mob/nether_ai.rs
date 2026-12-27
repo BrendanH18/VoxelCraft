@@ -689,14 +689,8 @@ mod tests {
         m.set_nether_weapon(Weapon::Crossbow);
         m.put_java_yrot(0.0);
         let pos = m.pos + offset;
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![Target::new(PlayerId::HOST, pos, true)],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Nether,
-        };
+        let ctx =
+            Ctx { dimension: Dimension::Nether, ..Ctx::overworld(vec![Target::new(PlayerId::HOST, pos, true)], 0.0) };
         m.nether.as_mut().unwrap().goal = Goal::Attack { foe: Foe::Player(PlayerId::HOST), pos };
         (m, ctx)
     }
@@ -821,14 +815,7 @@ mod tests {
     #[test]
     fn crossbow_piglins_shoot_mob_targets_instead_of_switching_to_melee() {
         let world = Grid::flat(0);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![],
-            daylight: 1.,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Nether,
-        };
+        let ctx = Ctx { dimension: Dimension::Nether, ..Ctx::overworld(vec![], 1.) };
         let mut piglin = Mob::new(MobKind::Piglin, DVec3::new(0.5, 1., 0.5), 0.);
         piglin.uid = 1;
         piglin.set_nether_weapon(Weapon::Crossbow);
@@ -845,14 +832,8 @@ mod tests {
     fn crossbow_samples_one_aim_delay_per_shot_and_keeps_it_when_sight_is_lost() {
         let mut world = Grid::flat(10);
         let at = DVec3::new(6.5, 10.0, 0.5);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![Target::new(PlayerId::HOST, at, true)],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Nether,
-        };
+        let ctx =
+            Ctx { dimension: Dimension::Nether, ..Ctx::overworld(vec![Target::new(PlayerId::HOST, at, true)], 0.0) };
         let mut mob = Mob::new(MobKind::Piglin, DVec3::new(0.5, 10.0, 0.5), 0.0);
         mob.set_nether_weapon(Weapon::Crossbow);
         let mut rng = Rng::new(42);

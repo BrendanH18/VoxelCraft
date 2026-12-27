@@ -1196,10 +1196,6 @@ impl Entities {
             && !v.sleeping)
             .then_some(v)
     }
-    /// v1.4: what merchant `id`'s offer `index` gives.
-    pub fn trade_output(&self, id: u64, index: usize) -> Option<Stack> {
-        Some(self.merchant(id)?.villager.as_ref()?.offers.get(index)?.as_ref()?.output)
-    }
     pub fn trade_for(
         &mut self,
         id: u64,
@@ -2438,14 +2434,7 @@ mod tests {
         loaded.load_villagers(&saved);
         assert_eq!(loaded.count(MobKind::Villager), 1);
         assert_eq!(loaded.mobs[0].villager.as_ref().unwrap().offers, e.mobs[0].villager.as_ref().unwrap().offers);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(500.0, 0.0, 0.0), false)],
-            daylight: 0.0,
-            raining: false,
-            spawning: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(500.0, 0.0, 0.0), false)], 0.0);
         w.loaded = false;
         loaded.update(0.05, &w, &ctx);
         assert_eq!(loaded.count(MobKind::Villager), 1);
@@ -2569,18 +2558,7 @@ mod tests {
         assert!(restored.mobs[1].built);
         let mut w = grid();
         w.loaded = false;
-        restored.update(
-            1.0,
-            &w,
-            &Ctx {
-                spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-                players: vec![Target::new(PlayerId::HOST, DVec3::ZERO, false)],
-                daylight: 1.0,
-                spawning: false,
-                raining: false,
-                dimension: crate::world::terrain::Dimension::Overworld,
-            },
-        );
+        restored.update(1.0, &w, &Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::ZERO, false)], 1.0));
         assert_eq!(restored.mobs.len(), 2);
         assert_eq!(restored.mobs[0].convert_left, 202.5);
     }
@@ -2618,20 +2596,7 @@ mod tests {
         let mut rng = super::super::Rng::new(1);
         let mut events = Vec::new();
         restored.mobs[2].age = -1;
-        restored.mobs[2].update(
-            0.05,
-            &w,
-            &Ctx {
-                spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-                players: vec![],
-                daylight: 1.0,
-                spawning: false,
-                raining: false,
-                dimension: crate::world::terrain::Dimension::Overworld,
-            },
-            &mut rng,
-            &mut events,
-        );
+        restored.mobs[2].update(0.05, &w, &Ctx::overworld(vec![], 1.0), &mut rng, &mut events);
         assert_eq!(restored.mobs[2].age, 0);
         assert!(!restored.mobs[2].baby);
     }
@@ -2714,18 +2679,7 @@ mod tests {
         restored.load_villagers(&e.villagers_to_string());
         assert_eq!(restored.mobs[0].convert_by, Some(owner));
         restored.mobs[0].convert_left = 0.05;
-        restored.update(
-            0.05,
-            &w,
-            &Ctx {
-                spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-                players: vec![Target::new(owner, DVec3::ZERO, false)],
-                daylight: 1.0,
-                spawning: false,
-                raining: false,
-                dimension: crate::world::terrain::Dimension::Overworld,
-            },
-        );
+        restored.update(0.05, &w, &Ctx::overworld(vec![Target::new(owner, DVec3::ZERO, false)], 1.0));
         let v = restored.mobs[0].villager.as_ref().unwrap();
         let o = v.offers[0].unwrap();
         assert_eq!(v.priced_for(o, owner).count, 14);
@@ -3126,12 +3080,8 @@ mod merchant_menu_tests {
         use crate::particles::{Kind, Request};
         let world = crate::physics::test_util::Grid::flat(64);
         let ctx = Ctx {
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 64.0, 0.5), true)],
-            daylight: 1.0,
             spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
+            ..Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 64.0, 0.5), true)], 1.0)
         };
         for (kind, pleased) in [(MobKind::Villager, 1), (MobKind::WanderingTrader, 0)] {
             let mut e = Entities::new(5);

@@ -6,14 +6,10 @@ use crate::entity::{Ctx, PlayerId, Rng, Target};
 use crate::physics::test_util::Grid;
 
 fn ctx(players: &[DVec3]) -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players: players.iter().enumerate().map(|(i, &p)| Target::new(PlayerId(i as u32 + 1), p, true)).collect(),
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(
+        players.iter().enumerate().map(|(i, &p)| Target::new(PlayerId(i as u32 + 1), p, true)).collect(),
+        1.0,
+    )
 }
 
 fn mob(kind: MobKind) -> Mob {

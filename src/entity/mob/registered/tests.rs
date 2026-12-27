@@ -7,20 +7,12 @@ use crate::entity::{Ctx, Entities, MobKind, PlayerId, Target};
 use crate::item::Item;
 use crate::physics::test_util::Grid;
 use crate::world::block::Block;
-use crate::world::terrain::Dimension;
 
 const KINDS: [MobKind; 7] =
     [MobKind::Cow, MobKind::Mooshroom, MobKind::Chicken, MobKind::Pig, MobKind::Sheep, MobKind::Wolf, MobKind::Strider];
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players,
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 1.0)
 }
 
 fn player(id: u32, pos: DVec3, held: Option<Item>) -> Target {

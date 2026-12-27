@@ -943,12 +943,6 @@ impl Settings {
                 "right" => self.left_handed = false,
                 _ => {}
             },
-            // v1.5 Track 6 (DEF-04): the skin file and arm model; a name
-            // or model that isn't one keeps the default.
-            "skin" => self.skin = SkinFile::new(value.trim_matches('"')),
-            "skinModel" => {
-                self.skin_model = voxelcraft::entity::player_skin::ArmModel::from_id(value).unwrap_or(self.skin_model)
-            }
             // v1.6 Track 4 (DEF-05): `Options.readListOfStrings`.
             "resourcePacks" => {
                 self.resource_packs =

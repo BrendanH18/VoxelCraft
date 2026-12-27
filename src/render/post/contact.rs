@@ -69,9 +69,6 @@ impl Contact {
         Self { pipeline: None, none: kit.bind(&unused, &unused) }
     }
 
-    /// Contact shadows have no per-view images.
-    pub fn release(&mut self, _closed: super::ClosedViews) {}
-
     /// `tint` is the view's tint map in group 1 (`tint::Tint::group`),
     /// while coloured shadows are on.
     pub fn draw(&mut self, encoder: &mut Recording, stage: &Stage<'_>, tint: Option<&wgpu::BindGroup>) {

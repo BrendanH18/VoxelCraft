@@ -55,14 +55,7 @@ mod tests {
             assert!(!m.climb_snow_can_use(&world), "{kind:?} on top: no");
             let mut e = crate::entity::Entities::new(1);
             e.spawn(kind, DVec3::new(0.5, 0.0, 0.5));
-            let ctx = crate::entity::Ctx {
-                players: Vec::new(),
-                daylight: 0.0,
-                spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-                spawning: false,
-                raining: false,
-                dimension: crate::world::terrain::Dimension::Overworld,
-            };
+            let ctx = crate::entity::Ctx::overworld(Vec::new(), 0.0);
             let out = (0..200).any(|_| {
                 e.update(0.05, &world, &ctx);
                 e.mobs[0].pos.y >= 2.0

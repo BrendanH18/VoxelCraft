@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHashMap;
 
 use super::*;
-use crate::simulation::lighting::SpawnLight;
 use crate::world::terrain::{Generation, Generator};
 use crate::world::world_type::{BiomeName, FlatSettings, WorldKind, WorldOptions, flat};
 
@@ -38,14 +37,7 @@ fn loaded(kind: WorldKind, distance: i32) -> World {
 }
 
 fn day(at: DVec3, spawning: bool) -> Ctx {
-    Ctx {
-        players: vec![Target::new(PlayerId::HOST, at, false)],
-        daylight: 1.0,
-        spawn_light: SpawnLight::DAY,
-        spawning,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx { spawning, ..Ctx::overworld(vec![Target::new(PlayerId::HOST, at, false)], 1.0) }
 }
 
 /// An ordinary world comes with animals, a flat one of Plains with

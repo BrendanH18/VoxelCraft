@@ -35,14 +35,7 @@ fn world() -> Habitat {
     Habitat(Grid::flat(1))
 }
 fn ctx() -> Ctx {
-    Ctx {
-        players: vec![Target::new(PlayerId::HOST, DVec3::new(1.5, 1.0, 0.5), true)],
-        daylight: 1.0,
-        spawn_light: SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(1.5, 1.0, 0.5), true)], 1.0)
 }
 fn panda(e: &mut Entities, at: DVec3) {
     e.spawn(MobKind::Panda, at);

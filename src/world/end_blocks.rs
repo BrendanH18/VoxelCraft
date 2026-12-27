@@ -331,13 +331,7 @@ pub const fn emission(id: u16) -> u8 {
 /// pointing the same way, which the new one meets head on.
 pub fn placed(raw: Block, normal: IVec3, behind: Option<Block>) -> Block {
     if pillar_axis(raw).is_some() {
-        let axis = if normal.x != 0 {
-            1
-        } else if normal.z != 0 {
-            2
-        } else {
-            0
-        };
+        let axis = super::block::axis_of(normal);
         return Block(PURPUR_PILLAR.0 + axis);
     }
     if is_end_rod(raw) {

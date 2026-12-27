@@ -325,7 +325,6 @@ mod tests {
     use super::*;
     use crate::entity::{PlayerId, Target};
     use crate::world::block::Block;
-    use crate::world::terrain::Dimension;
 
     /// Stone up to y = 64, air above.
     struct Ground;
@@ -336,14 +335,7 @@ mod tests {
     }
 
     fn ctx(players: Vec<Target>) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players,
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(players, 0.0)
     }
 
     fn run(wild: &mut Wild, ticks: u32, ctx: &Ctx, events: &mut Vec<EntityEvent>) {

@@ -15,7 +15,6 @@ const PRISMARINE: [u8; 3] = [99, 156, 151];
 
 pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     let r = rnd(layer, x, y, 0);
-    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
     match layer {
         t::MOSS => mossy(layer, x, y, MOSS),
         t::PALE_MOSS => mossy(layer, x, y, PALE_MOSS),
@@ -78,16 +77,6 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
             let hole = rnd(layer, x, y, 9) < 0.18;
             let c = if layer == t::SPONGE { [196, 192, 74] } else { [170, 170, 60] };
             shade(c, if hole { 0.62 } else { 0.9 + r * 0.15 })
-        }
-        l if (t::TURTLE_EGGS..t::TURTLE_EGGS + 4).contains(&l) => {
-            let n = (l - t::TURTLE_EGGS) as usize + 1;
-            const EGGS: [(f32, f32); 4] = [(8.0, 12.0), (4.0, 13.0), (12.0, 13.0), (8.5, 7.0)];
-            let inside = EGGS[..n].iter().find(|&&(cx, cy)| (fx - cx).powi(2) + ((fy - cy) * 0.8).powi(2) < 6.0);
-            match inside {
-                Some(_) if rnd(l, x, y, 3) < 0.22 => shade([100, 150, 90], 0.9),
-                Some(_) => shade([236, 232, 212], 0.92 + r * 0.08),
-                None => CLEAR,
-            }
         }
         t::BAMBOO_PLANKS => planks(layer, x, y, [196, 176, 82]),
         t::MANGROVE_ROOTS_SIDE | t::MANGROVE_ROOTS_TOP => {

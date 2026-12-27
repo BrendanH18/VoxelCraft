@@ -30,12 +30,8 @@ fn world() -> World {
 }
 fn ctx() -> Ctx {
     Ctx {
-        players: vec![PlayerTarget::new(PlayerId::HOST, DVec3::new(8., 64., 8.), false)],
-        daylight: 1.,
         spawn_light: SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
+        ..Ctx::overworld(vec![PlayerTarget::new(PlayerId::HOST, DVec3::new(8., 64., 8.), false)], 1.)
     }
 }
 fn chest(w: &mut World, p: IVec3, kind: double_chest::Kind) {

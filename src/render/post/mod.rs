@@ -93,9 +93,8 @@ pub(super) fn inputs(p: &FrameParams, globals: &mut Globals) {
     globals.camera =
         [f32::from(e.eye_adaptation), e.motion_blur.level(), e.depth_of_field.level(), f32::from(e.lens_flare)];
     globals.look = [e.color_grading.level(), f32::from(e.heat_haze), p.render_scale, 0.0];
-    // Each track fills its own two `extra` slots from `p.look`.
-
-    temporal::track_inputs(p, globals);
+    // Each track fills its own two `extra` slots from `p.look`; the temporal
+    // effects' start at zero and `Renderer::temporal_inputs` fills them.
 
     reflections::track_inputs(p, globals);
 
@@ -499,7 +498,6 @@ impl Post {
     fn release_views(&mut self, closed: ClosedViews) {
         closed.release(&mut self.views);
         self.occlusion.release(closed);
-        self.contact.release(closed);
         self.tint.release(closed);
         self.reflections.release(closed);
         self.clouds.release(closed);

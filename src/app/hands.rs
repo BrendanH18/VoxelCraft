@@ -716,9 +716,8 @@ impl Actor<'_> {
                 audio.play_event(cue, Some(feet), None)
             }
             Used::HornPlayed { instrument, from } => super::items::horn_sound(audio, instrument, from),
-            Used::WindChargeThrown { from } => {
+            Used::WindChargeThrown { .. } => {
                 // `WindChargeItem.use`: 0.5, `0.4 / (r × 0.4 + 0.8)`, at the player.
-                let _ = from;
                 let cue = Sound::Breeze(voxelcraft::entity::breeze::Cue::Throw);
                 let pitch = voxelcraft::event_cues::Pitch::Throw.roll(audio.uniform(), 0.0);
                 audio.play_in(SoundSource::Neutral, cue, Some(feet), 0.5, (pitch, pitch))

@@ -119,7 +119,6 @@ impl World {
             if s.hydration < MAX_HYDRATION {
                 let old = self.get_block(p);
                 self.edit(p, block(State { hydration: s.hydration + 1, ..s }), false);
-                self.dried_ghast_events.push(Hydration::Grew(p));
                 // R16b: `tickWaterlogged`'s `DRIED_GHAST_TRANSITION`.
                 self.cue_sound(p.as_dvec3() + glam::DVec3::splat(0.5), crate::event_cues::Cue::DriedGhastTransition);
                 // v1.0 Track 9: `tickWaterlogged` posts `block_change`.
@@ -132,7 +131,7 @@ impl World {
             } else {
                 // `removeBlock(pos, false)` leaves the water it held.
                 self.edit(p, Block::WATER, false);
-                self.dried_ghast_events.push(Hydration::Hatched(p, ghastling_yaw(s.facing)));
+                self.dried_ghast_events.push((p, ghastling_yaw(s.facing)));
                 // R16b: `spawnGhastling`'s `GHASTLING_SPAWN`, at the ghastling.
                 self.cue_sound(p.as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5), crate::event_cues::Cue::GhastlingSpawn);
             }
@@ -148,16 +147,6 @@ impl World {
             );
         }
     }
-}
-
-/// What a dried ghast did this tick, for the entity side to play and spawn.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Hydration {
-    /// `DRIED_GHAST_TRANSITION`: one level wetter.
-    Grew(IVec3),
-    /// `spawnGhastling`: the block is gone and a ghastling appears here,
-    /// with this yaw.
-    Hatched(IVec3, f32),
 }
 
 #[cfg(test)]

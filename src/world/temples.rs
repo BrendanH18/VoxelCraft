@@ -892,6 +892,7 @@ impl Temples {
     /// R8 (GEN-05d): whether column `(x, z)` lies in the footprint of a
     /// generation 7 desert pyramid, jungle temple, swamp hut or igloo,
     /// where Java's later vegetation can't root a tree.
+    #[cfg(test)]
     pub(super) fn covers_column(&self, g: &Generator, x: i32, z: i32) -> bool {
         let kinds = [Kind::DesertPyramid, Kind::JungleTemple, Kind::SwampHut, Kind::Igloo];
         let q = IVec2::new(x, z);

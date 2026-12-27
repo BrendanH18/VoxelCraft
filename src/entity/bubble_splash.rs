@@ -74,7 +74,7 @@ mod tests {
     use crate::entity::{Ctx, PlayerId, Target};
     use crate::world::World;
     use crate::world::chunk::ChunkData;
-    use crate::world::terrain::{Dimension, Generator};
+    use crate::world::terrain::Generator;
 
     /// R15c (ENV-01a): `Player.onAboveBubbleColumn` sends a column's
     /// splashes for a player swimming or standing in its top cell, and none
@@ -95,14 +95,7 @@ mod tests {
         let player = Target::new(PlayerId::HOST, at.as_dvec3() + DVec3::new(0.5, 1.2, 0.5), false);
         let splashes = |flying: bool| {
             let mut e = Entities::new(1);
-            let ctx = Ctx {
-                spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-                players: vec![Target { flying, ..player }],
-                daylight: 1.0,
-                spawning: false,
-                raining: false,
-                dimension: Dimension::Overworld,
-            };
+            let ctx = Ctx::overworld(vec![Target { flying, ..player }], 1.0);
             e.bubble_column_splashes(&w, &ctx);
             e.particles.len()
         };

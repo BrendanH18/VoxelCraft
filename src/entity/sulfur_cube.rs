@@ -572,16 +572,9 @@ pub enum Use {
     Bucketed(Stack),
 }
 
-/// A pre-1.15 bucket's `entity_data` (Java's `bucket_entity_data` health and
-/// age lock with the `sulfur_cube_content` block). Bits: 0 set, 1 age locked, 2..=12 health × 100 (at most 800), 13..=28
+/// The held item, health and age lock of a pre-1.15 bucket's `entity_data`.
+/// Bits: 0 set, 1 age locked, 2..=12 health × 100 (at most 800), 13..=28
 /// the held item's id + 1 (0 for none).
-pub fn bucket_data(m: &Mob) -> u32 {
-    let health = ((m.health.clamp(0.0, 20.0) * 100.0).round() as u32).min(0x7FF);
-    let item = m.sulfur_body().map_or(0, |s| u32::from(s.item.0) + 1);
-    1 | (u32::from(m.age_locked) << 1) | (health << 2) | (item << 13)
-}
-
-/// The held item and health a filled bucket's payload carries.
 pub fn from_bucket_data(data: u32) -> Option<(Option<Item>, Option<f32>, bool)> {
     if data & 1 == 0 {
         return None;

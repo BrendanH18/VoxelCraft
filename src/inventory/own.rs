@@ -1341,10 +1341,6 @@ impl PotionContents {
         base.map(|(e, amplifier, ticks)| Active::new(e, amplifier, ticks)).chain(self.custom_effects.iter().copied())
     }
 
-    pub fn has_effects(&self) -> bool {
-        self.effects().next().is_some()
-    }
-
     /// `forEachEffect` with a `potion_duration_scale`
     /// (`MobEffectInstance.withScaledDuration`): at least a tick each.
     pub fn scaled(&self, scale: f32) -> impl Iterator<Item = Active> {

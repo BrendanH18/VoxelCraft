@@ -61,8 +61,6 @@ pub struct Piece {
     spider: bool,
     sections: i32,
     two_floor: bool,
-    /// Crossing's incoming direction (the way it was entered).
-    incoming: Facing,
     /// v0.16 Track E: a `mineshaft_mesa` piece (dark oak), generation 5.
     mesa: bool,
     /// v1.0 final F5: generation 7 places Java's chest minecarts
@@ -127,7 +125,6 @@ impl Builder {
                 spider: false,
                 sections: 0,
                 two_floor: two,
-                incoming: facing,
                 mesa: false,
                 carts: false,
                 ground: None,
@@ -148,7 +145,6 @@ impl Builder {
                 spider: false,
                 sections: 0,
                 two_floor: false,
-                incoming: facing,
                 mesa: false,
                 carts: false,
                 ground: None,
@@ -173,7 +169,6 @@ impl Builder {
                 spider,
                 sections: n,
                 two_floor: false,
-                incoming: facing,
                 mesa: false,
                 carts: false,
                 ground: None,
@@ -386,8 +381,7 @@ impl Builder {
         let p = &self.pieces[i];
         let b = p.bounds;
         let two = p.two_floor;
-        let incoming = p.incoming;
-        match incoming {
+        match p.facing {
             Facing::North => {
                 self.spawn(b.min.x + 1, b.min.y, b.min.z - 1, Facing::North, depth);
                 self.spawn(b.min.x - 1, b.min.y, b.min.z + 1, Facing::West, depth);
@@ -462,7 +456,6 @@ impl Mineshaft {
             spider: false,
             sections: 0,
             two_floor: false,
-            incoming: Facing::South,
             mesa: false,
             carts: false,
             ground: None,
@@ -548,7 +541,6 @@ impl JavaBuilder {
             spider: false,
             sections: 0,
             two_floor: false,
-            incoming: facing,
             mesa: self.mesa,
             carts: false,
             ground: None,
@@ -657,7 +649,7 @@ impl JavaBuilder {
                 let s = (b.min.x + 1, b.max.z + 1, Facing::South);
                 let w = (b.min.x - 1, b.min.z + 1, Facing::West);
                 let e = (b.max.x + 1, b.min.z + 1, Facing::East);
-                let order = match p.incoming {
+                let order = match p.facing {
                     Facing::North => [n, w, e],
                     Facing::South => [s, w, e],
                     Facing::West => [n, s, w],
@@ -751,8 +743,7 @@ impl Mineshaft {
         let max_z = z + 7 + rng.next_bounded(6);
         let start = Bounds { min: IVec3::new(x, START_Y, z), max: IVec3::new(max_x, max_y, max_z) };
         let mut b = JavaBuilder { rng, pieces: Vec::new(), start, entrances: Vec::new(), mesa };
-        let mut room = b.piece(Kind::Room, Facing::South, start, 0);
-        room.variant = hash3(x, START_Y, z, SALT);
+        let room = b.piece(Kind::Room, Facing::South, start, 0);
         b.pieces.push(room);
         b.add_children(0);
         let all = b.pieces.iter().fold(start, |acc, p| acc.union(&p.bounds));
@@ -817,10 +808,6 @@ pub struct Mineshafts {
 }
 
 impl Mineshafts {
-    pub fn new(seed: u64) -> Self {
-        Self::with_generation(seed, super::terrain::Generation::LATEST)
-    }
-
     pub fn with_generation(seed: u64, generation: super::terrain::Generation) -> Self {
         Self { seed, generation, cache: GenCache::new(CACHE_LIMIT) }
     }

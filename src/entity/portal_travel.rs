@@ -883,53 +883,20 @@ impl Entities {
             e.yaw = (e.yaw + turn).rem_euclid(std::f32::consts::TAU);
             e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
         }
-        for e in &mut scratch.arrows {
-            e.pos += delta;
-            e.previous_pos = e.pos;
-            e.vel = vel.unwrap_or_else(|| turned(e.vel));
-            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+        // The projectiles, whose types share these four fields.
+        macro_rules! arrive {
+            ($($list:ident),*) => {$(for e in &mut scratch.$list {
+                e.pos += delta;
+                e.previous_pos = e.pos;
+                e.vel = vel.unwrap_or_else(|| turned(e.vel));
+                e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+            })*};
         }
-        for e in &mut scratch.tridents {
-            e.pos += delta;
-            e.previous_pos = e.pos;
-            e.vel = vel.unwrap_or_else(|| turned(e.vel));
-            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
-        }
-        for e in &mut scratch.thrown {
-            e.pos += delta;
-            e.previous_pos = e.pos;
-            e.vel = vel.unwrap_or_else(|| turned(e.vel));
-            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
-        }
-        for e in &mut scratch.potions {
-            e.pos += delta;
-            e.previous_pos = e.pos;
-            e.vel = vel.unwrap_or_else(|| turned(e.vel));
-            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
-        }
-        // R8b.
-        for e in &mut scratch.pearls {
-            e.pos += delta;
-            e.previous_pos = e.pos;
-            e.vel = vel.unwrap_or_else(|| turned(e.vel));
-            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
-        }
-        for e in &mut scratch.fireballs {
-            e.pos += delta;
-            e.previous_pos = e.pos;
-            e.vel = vel.unwrap_or_else(|| turned(e.vel));
-            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
-        }
+        arrive!(arrows, tridents, thrown, potions, pearls, fireballs, shulker_bullets, fireworks, eyes);
         for e in &mut scratch.wither_skulls {
             e.pos += delta;
             e.previous_pos = e.pos;
             e.motion = vel.unwrap_or_else(|| turned(e.motion));
-            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
-        }
-        for e in &mut scratch.shulker_bullets {
-            e.pos += delta;
-            e.previous_pos = e.pos;
-            e.vel = vel.unwrap_or_else(|| turned(e.vel));
             e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
         }
         // R8c: a crystal is a new one here (this level's next id), with
@@ -949,18 +916,6 @@ impl Entities {
             e.bind_owner(self.fight.as_ref(), &self.wild_dragons.dragons);
         }
         self.wild_dragons.fireballs.append(&mut scratch.wild_dragons.fireballs);
-        for e in &mut scratch.fireworks {
-            e.pos += delta;
-            e.previous_pos = e.pos;
-            e.vel = vel.unwrap_or_else(|| turned(e.vel));
-            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
-        }
-        for e in &mut scratch.eyes {
-            e.pos += delta;
-            e.previous_pos = e.pos;
-            e.vel = vel.unwrap_or_else(|| turned(e.vel));
-            e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
-        }
         for e in &mut scratch.tnt {
             e.pos += delta;
             e.previous_pos = e.pos;
@@ -1201,14 +1156,7 @@ mod tests {
         use crate::physics::test_util::Grid;
         use crate::world::terrain::Dimension;
         let world = Grid::flat(0);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![],
-            daylight: 1.,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Nether,
-        };
+        let ctx = Ctx { dimension: Dimension::Nether, ..Ctx::overworld(vec![], 1.) };
         let feet = DVec3::new(0.5, 1., 0.5);
         let victim = feet + DVec3::X * 4.;
         let mut from = Entities::new(1);

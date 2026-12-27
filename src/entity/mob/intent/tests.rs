@@ -5,7 +5,7 @@ use glam::{DVec3, IVec3};
 use serde_json::json;
 
 use super::*;
-use crate::entity::custom::tests::{ctx, define, name_all};
+use crate::entity::custom::tests::{define, name_all};
 use crate::entity::leash::Leash;
 use crate::entity::{MobKind, Target};
 use crate::physics::test_util::Grid;
@@ -25,7 +25,7 @@ fn scene(kinds: &[MobKind]) -> (Entities, Vec<Uuid>, Ctx) {
     }
     name_all(&mut e);
     let ids = e.mobs.iter().map(|m| m.uuid).collect();
-    (e, ids, ctx(vec![Target::new(PlayerId::HOST, FAR_OFF, false)], 0.0))
+    (e, ids, Ctx::overworld(vec![Target::new(PlayerId::HOST, FAR_OFF, false)], 0.0))
 }
 
 fn run(e: &mut Entities, world: &Grid, c: &Ctx, ticks: u32) -> Vec<EntityEvent> {
@@ -80,7 +80,7 @@ fn a_cleared_intent_gives_the_mob_back() {
     let world = Grid::flat(0);
     let (mut e, ids, _) = scene(&[MobKind::Zombie]);
     let player = DVec3::new(8.5, 0.0, 0.5);
-    let c = ctx(vec![Target::new(PlayerId::HOST, player, true)], 0.0);
+    let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, player, true)], 0.0);
     // Already after the player when it is told to stop.
     run(&mut e, &world, &c, 40);
     assert!(e.mobs[0].hostile_target().is_some() || e.mobs[0].pos.x > 0.7);
@@ -149,7 +149,7 @@ fn it_attacks_a_mob_until_it_is_dead() {
 fn it_attacks_a_player() {
     let world = Grid::flat(0);
     let (mut e, ids, _) = scene(&[MobKind::Wolf]);
-    let mut c = ctx(vec![Target::new(PlayerId(4), DVec3::new(6.5, 0.0, 0.5), true)], 1.0);
+    let mut c = Ctx::overworld(vec![Target::new(PlayerId(4), DVec3::new(6.5, 0.0, 0.5), true)], 1.0);
     e.set_mob_intent(ids[0], Intent::Attack { target: Who::Player(PlayerId(4)), speed: 1.0 }).unwrap();
     let hits = |events: &[EntityEvent]| {
         events.iter().filter(|e| matches!(e, EntityEvent::PlayerHit { player: PlayerId(4), .. })).count()
@@ -203,7 +203,7 @@ fn an_intent_waits_for_riders_and_rest() {
     let world = Grid::flat(0);
     let (mut e, ids, _) = scene(&[MobKind::Wolf, MobKind::Horse]);
     // Near enough that the wolf doesn't teleport to its owner as it gets up.
-    let c = ctx(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 0.0, -5.5), false)], 0.0);
+    let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 0.0, -5.5), false)], 0.0);
     e.mobs[0].animal.as_mut().unwrap().owner = Some(PlayerId::HOST);
     e.mobs[0].animal.as_mut().unwrap().sitting = true;
     let s = e.mobs[1].mount.as_mut().unwrap();

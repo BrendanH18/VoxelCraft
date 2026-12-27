@@ -87,14 +87,7 @@ fn the_pattern_matches_lying_down_and_upside_down() {
 fn skulls_accelerate_like_hurting_projectiles() {
     // `(m + m.normalize() * 0.1) * 0.95` from 0.1 a tick tends to 1.9.
     let mut k = Skull::new(DVec3::ZERO, DVec3::X, false, None);
-    let ctx = Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        players: vec![],
-        daylight: 0.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    };
+    let ctx = Ctx::overworld(vec![], 0.0);
     let world = crate::physics::test_util::Grid::flat(-100);
     k.tick(&world, &ctx, &[], &Default::default());
     assert!((k.motion.x - 0.19).abs() < 1e-6, "{}", k.motion.x);
@@ -165,14 +158,7 @@ fn heads_sit_beside_and_above_the_body() {
 // ------------------------------------------------------- v0.16 Track H
 
 fn ctx() -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        players: vec![],
-        daylight: 0.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(vec![], 0.0)
 }
 
 /// A charged Wither at `at`, simulated, with its id.

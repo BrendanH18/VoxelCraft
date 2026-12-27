@@ -1627,8 +1627,6 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
                 s.dash_clock(mob.on_ground || mob.in_water || mob.riding.is_some());
             }
         }
-    } else {
-        s.dash_cooldown = s.dash_cooldown.saturating_sub(ticks as u16);
     }
     // `LivingEntity.aiStep`: a rearing or grazing horse is immobile
     // (`isImmobile`): its AI doesn't run and it walks nowhere.
@@ -1638,18 +1636,6 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
     // v1.13 Track 3: a mod's intent takes the place of its own goals.
     if steered {
         return None;
-    }
-    // A caravan llama walks after the one ahead, keeping about two blocks back.
-    // R11b: a registered llama runs `LlamaFollowCaravanGoal` instead.
-    if !registered
-        && s.rider.is_none()
-        && let Some(ahead) = s.caravan_pos
-    {
-        let flat = (ahead - mob.pos) * DVec3::new(1., 0., 1.);
-        if flat.length_squared() > 2.5 * 2.5 {
-            // `LlamaFollowCaravanGoal` doesn't look (v1.0 gap Track 2c).
-            return Some((Some(flat.normalize()), 2.6));
-        }
     }
     // R11b: a registered table runs its whole selector here, unless a
     // player steers (the ridden tick below); `RunAroundLikeCrazyGoal` moves
@@ -2645,14 +2631,7 @@ mod tests {
 
     /// [`control`] on flat ground with no players.
     fn ctl(m: &mut Mob, dt: f64, rng: &mut Rng) -> Option<(Option<DVec3>, f64)> {
-        let ctx = super::super::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: Vec::new(),
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = super::super::Ctx::overworld(Vec::new(), 1.0);
         control(m, dt, &crate::physics::test_util::Grid::flat(0), &ctx, rng)
     }
 
@@ -2676,14 +2655,10 @@ mod tests {
         e.ensure_mob_ids();
         // R11c: the hurt reaches `LlamaHurtByTargetGoal` (`mob::llama`).
         e.mobs[0].llama_hurt_by(crate::entity::mob::goals::Foe::Player(PlayerId::HOST), 1);
-        let ctx = crate::entity::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![crate::entity::Target::new(PlayerId::HOST, DVec3::new(6.5, 64.0, 0.5), true)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = crate::entity::Ctx::overworld(
+            vec![crate::entity::Target::new(PlayerId::HOST, DVec3::new(6.5, 64.0, 0.5), true)],
+            1.0,
+        );
         // R11b: the target found, the llama's selector starts
         // `RangedAttackGoal`, which aims and spits while it runs.
         e.tick_llamas(&crate::physics::test_util::Grid::flat(63), &ctx);
@@ -3058,14 +3033,10 @@ mod tests {
             assert_eq!(e.use_animal(i, Some(Stack::new(Item::GOLDEN_CARROT, 1)), PlayerId::HOST), Some(true));
         }
         let w = world();
-        let ctx = super::super::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![super::super::Target::new(PlayerId::HOST, DVec3::new(0., 140., 0.), false)],
-            daylight: 1.,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = super::super::Ctx::overworld(
+            vec![super::super::Target::new(PlayerId::HOST, DVec3::new(0., 140., 0.), false)],
+            1.,
+        );
         for _ in 0..80 {
             e.update(0.05, &w, &ctx);
         }

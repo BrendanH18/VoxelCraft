@@ -816,13 +816,8 @@ mod tests {
     #[test]
     fn camels_look_at_a_player_within_six_blocks_for_45_to_90_ticks() {
         let w = Grid::flat(64);
-        let ctx = |x: f64| Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![crate::entity::Target::new(PlayerId(4), DVec3::new(x, 64.0, 0.5), false)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
+        let ctx = |x: f64| {
+            Ctx::overworld(vec![crate::entity::Target::new(PlayerId(4), DVec3::new(x, 64.0, 0.5), false)], 1.0)
         };
         for seed in 0..20 {
             let mut rng = Rng::new(seed);
@@ -859,14 +854,7 @@ mod tests {
     #[test]
     fn camels_look_at_their_partner_adult_and_tempter() {
         let w = Grid::flat(64);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: Vec::new(),
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(Vec::new(), 1.0);
         let mut rng = Rng::new(3);
         let mut m = Mob::new(MobKind::Camel, DVec3::new(0.5, 64.0, 0.5), 0.0);
         let partner = DVec3::new(3.5, 66.0, 0.5);

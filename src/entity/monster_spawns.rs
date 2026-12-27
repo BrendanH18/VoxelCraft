@@ -1150,14 +1150,7 @@ mod tests {
     }
 
     fn ctx(players: Vec<Target>) -> Ctx {
-        Ctx {
-            players,
-            daylight: 0.12,
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            spawning: true,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx { spawning: true, ..Ctx::overworld(players, 0.12) }
     }
 
     fn rules(light: crate::simulation::lighting::SpawnLight, moon: f32) -> SpawnRules {

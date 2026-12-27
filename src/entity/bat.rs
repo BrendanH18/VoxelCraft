@@ -222,14 +222,7 @@ mod tests {
         assert!(m.bat.as_ref().unwrap().resting);
         assert_eq!(m.vel, DVec3::ZERO);
         assert!((m.pos.y - 11.1).abs() < 1e-9);
-        let c = Ctx {
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(2.0, 10.0, 0.5), false)],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-            spawn_light: SpawnLight::NIGHT,
-        };
+        let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(2.0, 10.0, 0.5), false)], 0.0);
         m.bat_sense(&w, &c);
         m.bat_tick(&w, &mut rng);
         assert!(!m.bat.as_ref().unwrap().resting);

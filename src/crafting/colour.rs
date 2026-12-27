@@ -3,7 +3,7 @@
 //!
 //! v0.15 bees supply honeycomb for the plain candle recipe.
 
-use super::{Ingredient, Recipe, STICK, b, shaped, shapeless};
+use super::{Ingredient, Recipe, STICK, b, color_ingredients, other_colors, shaped, shapeless};
 use crate::color::DyeColor;
 use crate::item::Item;
 
@@ -19,7 +19,7 @@ pub(super) fn add(r: &mut Vec<Recipe>) {
         }
         out
     };
-    static DYES: [[Item; 1]; 16] = super::color_ingredients(0);
+    static DYES: [[Item; 1]; 16] = color_ingredients(0);
     const PLAIN_CANDLE: Ingredient = &[Item::from_block(candle::candle(0, 1, false, false))];
     r.push(shaped(&["S", "H"], &[('S', &[Item::STRING]), ('H', &[Item::HONEYCOMB])], PLAIN_CANDLE[0], 1));
     for (i, base) in BASES.iter().enumerate() {
@@ -35,36 +35,16 @@ pub(super) fn add(r: &mut Vec<Recipe>) {
     }
     // `white_cushion.json`: three wool slabs; `dye_white_cushion.json`:
     // any other cushion and a dye.
-    static SLABS: [[Item; 1]; 16] = {
-        let mut out = [[Item(0); 1]; 16];
-        let mut i = 0;
-        while i < 16 {
-            out[i][0] = Item::from_block(cb::family_slab(i));
-            i += 1;
-        }
-        out
-    };
-    static OTHER_CUSHIONS: [[Item; 15]; 16] = {
-        let mut out = [[Item(0); 15]; 16];
-        let mut i = 0;
-        while i < 16 {
-            let mut j = 0;
-            while j < 15 {
-                out[i][j] = Item(crate::item::CUSHION_ITEM + (j + (j >= i) as usize) as u16);
-                j += 1;
-            }
-            i += 1;
-        }
-        out
-    };
+    static SLABS: [[Item; 1]; 16] = color_ingredients(5);
+    static OTHER_CUSHIONS: [[Item; 15]; 16] = other_colors(7);
     for (i, c) in DyeColor::ALL.into_iter().enumerate() {
         r.push(shaped(&["###"], &[('#', &SLABS[i])], Item::cushion(c), 1));
         r.push(shapeless(&[&DYES[i], &OTHER_CUSHIONS[i]], Item::cushion(c), 1));
     }
     // `dye_white_wool_slab.json`, `dye_white_wool_stairs.json`: any other
     // colour's wool slab or stairs and a dye.
-    static OTHER_WOOL_SLABS: [[Item; 15]; 16] = other_wool_shapes(false);
-    static OTHER_WOOL_STAIRS: [[Item; 15]; 16] = other_wool_shapes(true);
+    static OTHER_WOOL_SLABS: [[Item; 15]; 16] = other_colors(5);
+    static OTHER_WOOL_STAIRS: [[Item; 15]; 16] = other_colors(6);
     for i in 0..16 {
         r.push(shapeless(&[&DYES[i], &OTHER_WOOL_SLABS[i]], b(cb::family_slab(i)), 1));
         r.push(shapeless(&[&DYES[i], &OTHER_WOOL_STAIRS[i]], b(cb::family_stairs(i)), 1));
@@ -83,21 +63,4 @@ pub fn stonecutting() -> Vec<(Item, Item, u8)> {
             [(base, Item::from_block(cb::family_stairs(i)), 1), (base, Item::from_block(cb::family_slab(i)), 2)]
         })
         .collect()
-}
-
-/// For each colour, the wool slabs (or stairs) of the other fifteen colours.
-const fn other_wool_shapes(stairs: bool) -> [[Item; 15]; 16] {
-    let mut out = [[Item(0); 15]; 16];
-    let mut i = 0;
-    while i < 16 {
-        let mut j = 0;
-        while j < 15 {
-            let family = j + (j >= i) as usize;
-            let block = if stairs { cb::family_stairs(family) } else { cb::family_slab(family) };
-            out[i][j] = Item::from_block(block);
-            j += 1;
-        }
-        i += 1;
-    }
-    out
 }

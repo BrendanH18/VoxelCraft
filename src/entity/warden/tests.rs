@@ -3,11 +3,7 @@ use crate::entity::{Target, category::MobCategory};
 use crate::item::Item;
 use crate::simulation::difficulty::Difficulty;
 use crate::world::block::Block;
-use crate::world::{
-    cave_blocks as cb,
-    chunk::ChunkData,
-    terrain::{Dimension, Generator},
-};
+use crate::world::{cave_blocks as cb, chunk::ChunkData, terrain::Generator};
 use std::sync::Arc;
 
 const FLOOR: i32 = 139;
@@ -28,14 +24,7 @@ fn world() -> World {
 }
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 0.,
-        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 0.)
 }
 
 fn feet(x: f64, z: f64) -> DVec3 {

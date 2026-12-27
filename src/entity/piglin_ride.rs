@@ -196,18 +196,13 @@ mod tests {
     use super::*;
     use crate::entity::{PlayerId, Target};
     use crate::physics::test_util::Grid;
-    use crate::simulation::lighting::SpawnLight;
     use crate::world::terrain::Dimension;
     use glam::DVec3;
 
     fn ctx() -> Ctx {
         Ctx {
-            players: vec![Target::new(PlayerId(1), DVec3::new(40.5, 0.0, 0.5), false)],
-            daylight: 0.0,
-            spawn_light: SpawnLight::NIGHT,
-            spawning: false,
-            raining: false,
             dimension: Dimension::Nether,
+            ..Ctx::overworld(vec![Target::new(PlayerId(1), DVec3::new(40.5, 0.0, 0.5), false)], 0.0)
         }
     }
 

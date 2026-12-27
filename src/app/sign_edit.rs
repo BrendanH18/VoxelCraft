@@ -249,22 +249,7 @@ impl Game {
         }
         let Some((sign, entity)) = self.world.sign_at(cell) else { return };
         let side = entity.side(front);
-        self.show_sign_editor(SignEdit::new(cell, front, None, sign, side.color, &side.lines));
-    }
-
-    pub(super) fn show_sign_editor(&mut self, editor: SignEdit) {
-        if self.inventory_open {
-            self.toggle_inventory();
-        }
-        self.menu.close();
-        self.menu.open(editor);
-        self.set_grab(false);
-        self.keys.clear();
-        self.body.left_held = false;
-        self.body.right_held = false;
-        self.body.actions.reset();
-        self.session.cancel_mining();
-        self.session.cancel_consumption();
+        self.open_game_screen(SignEdit::new(cell, front, None, sign, side.color, &side.lines));
     }
 
     /// The edit screen closed: the text goes to the sign through the

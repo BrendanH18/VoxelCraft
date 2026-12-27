@@ -546,11 +546,6 @@ impl ServerWaypoints {
         self.connections.retain(|&(p, _), _| p != player);
     }
 
-    /// Forgets everything (the level changed).
-    pub fn clear(&mut self) {
-        self.connections.clear();
-    }
-
     /// What a receiver is tracking, for tests and for a late joiner's
     /// first frame.
     pub fn tracked(&self, player: PlayerId) -> Vec<(Uuid, Kind)> {
@@ -601,10 +596,6 @@ impl ClientWaypoints {
     /// place.
     pub fn has_waypoints(&self) -> bool {
         !self.map.is_empty()
-    }
-
-    pub fn clear(&mut self) {
-        self.map.clear();
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&Uuid, &Tracked)> {
@@ -922,10 +913,6 @@ impl Styles {
     /// texture.
     pub fn get(&self, id: &str) -> Option<&Style> {
         self.map.get(id)
-    }
-
-    pub fn ids(&self) -> impl Iterator<Item = &str> {
-        self.map.keys().map(String::as_str)
     }
 
     /// Every sprite id the styles name, once each, in order.

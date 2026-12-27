@@ -308,10 +308,6 @@ impl Hud {
         self.revision
     }
 
-    pub fn weight(&self) -> Weight {
-        self.weight
-    }
-
     fn weigh(&mut self, weight: Weight, totals: &Arc<Totals>) {
         totals.change(|t| t.less(self.weight).plus(weight));
         self.totals.get_or_insert_with(|| totals.clone());

@@ -229,14 +229,7 @@ mod tests {
         let mut rng = Rng::new(2);
         let mut events = Vec::new();
         // R11b: the bear's selector starts `PolarBearMeleeAttackGoal` first.
-        let ctx = crate::entity::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: Vec::new(),
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = crate::entity::Ctx::overworld(Vec::new(), 1.0);
         assert_eq!(m.polar_think(&w, &mut rng, &mut events), None, "not before the goal starts");
         m.run_goals(&w, &ctx, &mut rng);
         assert!(m.slot_running(super::super::registered::Slot::PolarMelee));

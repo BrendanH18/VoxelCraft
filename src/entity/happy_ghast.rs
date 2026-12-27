@@ -882,16 +882,13 @@ impl Entities {
         }
     }
 
-    /// Plays and hatches what dried ghasts did this tick (`world::dried_ghast`).
+    /// Hatches the dried ghasts that finished this tick (`world::dried_ghast`).
     pub fn hatch_dried_ghasts(&mut self, w: &mut crate::world::World) {
-        use crate::world::dried_ghast::Hydration;
-        for e in std::mem::take(&mut w.dried_ghast_events) {
-            if let Hydration::Hatched(p, yaw) = e {
-                self.spawn_ghastling(p, yaw);
-                let pos = p.as_dvec3() + DVec3::splat(0.5);
-                let sound = super::MobSound::Ambient(MobKind::HappyGhast);
-                self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
-            }
+        for (p, yaw) in std::mem::take(&mut w.dried_ghast_events) {
+            self.spawn_ghastling(p, yaw);
+            let pos = p.as_dvec3() + DVec3::splat(0.5);
+            let sound = super::MobSound::Ambient(MobKind::HappyGhast);
+            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
         }
     }
 

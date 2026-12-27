@@ -759,11 +759,7 @@ mod tests {
         e.prime_tnt(IVec3::new(5, 11, 12), false, None);
         let ctx = Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, at(3.0, -4.0), false)],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
+            ..Ctx::overworld(vec![Target::new(PlayerId::HOST, at(3.0, -4.0), false)], 0.0)
         };
         let mut log = Vec::new();
         for tick in 0..400 {

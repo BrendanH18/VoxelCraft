@@ -649,12 +649,6 @@ pub fn with_facing(block: Block, facing: Facing) -> Option<Block> {
     stairs(block).map(|s| stairs_id(Stairs { facing, ..s }))
 }
 
-/// Whether the block has a full, sturdy top face because of its half: top
-/// and double slabs, and upside-down stairs of any shape.
-pub fn sturdy_top(block: Block) -> bool {
-    stairs(block).is_some_and(|s| s.top) || matches!(slab_type(block), Some(SlabType::Top | SlabType::Double))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

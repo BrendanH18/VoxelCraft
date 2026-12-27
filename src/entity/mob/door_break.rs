@@ -75,12 +75,10 @@ impl Mob {
 
     /// Whether this mob has a `BreakDoorGoal`: a zombie of any kind with
     /// `CanBreakDoors` (`setCanBreakDoors` needs `canNavigateGround`, true
-    /// for ground and amphibious navigation), or a vindicator.
+    /// for ground and amphibious navigation). A vindicator's own goal runs in
+    /// its selector table.
     pub(crate) fn has_door_goal(&self) -> bool {
-        match self.kind {
-            MobKind::Vindicator => true,
-            k => zombie_family(k) && self.attrs.can_break_doors,
-        }
+        zombie_family(self.kind) && self.attrs.can_break_doors
     }
 
     /// `DoorInteractGoal.canUse` and `BreakDoorGoal.canUse`; returns the
@@ -114,7 +112,7 @@ impl Mob {
 
     /// One tick of the door goal: start it on a full selector update when it
     /// can, run it every tick, and stop it when it can't continue. Returns
-    /// whether it is running (a vindicator's holds `MOVE`).
+    /// whether it is running.
     pub(crate) fn door_goal<W: MobWorld + ?Sized>(
         &mut self,
         world: &W,
@@ -140,16 +138,11 @@ impl Mob {
                 self.door_break = None;
             }
         }
-        if self.door_break.is_none() && full {
-            // The vindicator's own roll comes before `super.canUse`.
-            let roll = self.kind != MobKind::Vindicator || rng.next_int(super::selector::reduced(10) as u32) == 0;
-            if roll && let Some(cell) = self.door_can_use(world) {
-                // R13b: `VindicatorBreakDoorGoal.start` resets `noActionTime`.
-                if self.kind == MobKind::Vindicator {
-                    self.idle = 0.0;
-                }
-                self.door_break = Some(DoorBreak { cell, time: 0, progress: -1 });
-            }
+        if self.door_break.is_none()
+            && full
+            && let Some(cell) = self.door_can_use(world)
+        {
+            self.door_break = Some(DoorBreak { cell, time: 0, progress: -1 });
         }
         let Some(mut goal) = self.door_break else { return false };
         // `BreakDoorGoal.tick`.

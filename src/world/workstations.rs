@@ -409,14 +409,6 @@ impl World {
         self.workstations_where(|_| true, true)
     }
 
-    /// The entries within `radius` of `at`, for a LAN client.
-    pub fn workstations_near(&self, at: glam::DVec3, radius: f64) -> String {
-        self.workstations_where(
-            |p| (p.as_dvec3() + glam::DVec3::splat(0.5)).distance_squared(at) <= radius * radius,
-            true,
-        )
-    }
-
     /// A remote client renders lectern books from block states. Only
     /// readers need text, sent separately one page at a time.
     pub fn banners_near(&self, at: glam::DVec3, radius: f64) -> String {
