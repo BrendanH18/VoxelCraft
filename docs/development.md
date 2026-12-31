@@ -35,6 +35,40 @@ for `cargo test --profile ci` went from 575 units to 424. The binaries CI
 runs from `target/ci/` (the benchmark, the LAN harness) therefore unwind
 too; only a `--release` build aborts.
 
+### The fast profile
+
+Targeted checks use `--profile fast` (owner, 2026-12-30). It is `ci` with
+incremental compilation on and 4096 codegen units for the game, so rustc can
+reuse the modules an edit didn't touch. Its output goes to `target/fast/`.
+CI, `boat-check.sh` with no command and `--full` keep `ci`.
+
+Building the library tests again after an edit, on `large` Boat sandboxes
+(2026-12-30):
+
+| Build | `ci` | `fast` |
+|---|---|---|
+| Median | 364 s (3 builds) | 135 s (27 builds) |
+| Range | 347–377 s | 61–729 s |
+| First build, before the snapshot held a `fast` build | 317 s | 739–973 s |
+
+Repeated small edits took 61–88 s, and moving every line of
+`src/entity/mod.rs` down by one took 356 s. 8 of the 27 rebuilds were no
+faster than `ci`: in most of them rustc compiled nearly everything again.
+Reading the sandbox's disk was ruled out as the cause; what triggers it isn't
+known. After an edit, Clippy on the library took 40 s and
+`--test copper` 98–117 s, test run included.
+
+Two faster-looking settings were measured and rejected:
+
+- `opt-level = 0` for the game rebuilt in 60–102 s, but tests that pass in
+  `ci` overflowed their stacks, and the `world::terrain::` tests took 929 s
+  against 210 s.
+- `lto = "off"` in `ci`. `lto = false` still optimises across the codegen units
+  of one crate. Without that the terrain tests took 191–216 s against
+  98–124 s, and a mod test overflowed its stack.
+
+### How CI splits the checks
+
 Linux, Windows and headless Linux each use five standard runners in
 parallel. macOS uses four. Clippy checks all targets, including examples.
 Two runners per configuration build
@@ -170,7 +204,7 @@ sandbox instead of this Mac. It needs the `boat` CLI, installed and signed in
 ```sh
 scripts/boat-check.sh          # cargo fmt here, then clippy and tests in Boat
 scripts/boat-check.sh --full   # also the --no-default-features checks
-scripts/boat-check.sh -- cargo test --profile ci --locked some_test   # any command
+scripts/boat-check.sh -- cargo test --profile fast --locked some_test   # any command
 scripts/boat-check.sh --no-cargo -- python3 -m unittest tools/test_campaign_ledger.py
 scripts/boat-check.sh --status # this worktree's sandbox
 scripts/boat-check.sh --done   # delete it when the work ends
@@ -286,7 +320,8 @@ Rust toolchain `rust-toolchain.toml` pins, the one CI and release builds use.
 
 `--save` builds origin's default branch, not the worktree, in a fresh
 sandbox named `voxelcraft-warm-build-<time>-<pid>`, runs the full checks
-there and saves it, checkout and target directory included, as
+there, builds the `fast` profile's library Clippy and tests for the targeted
+checks, and saves it, checkout and target directory included, as
 `voxelcraft-warm`. The build sandbox is deleted when the script ends,
 however it ends short of `kill -9`, or only stopped while a save from it may
 still be running; a killed `--save` leaves it to stop within 30 minutes. New check

@@ -217,19 +217,23 @@ cargo test --profile ci --locked --doc
 Checks and tests use the `ci` profile (owner, 2026-11-21) with opt-level 1
 for VoxelCraft, opt-level 3 for dependencies, unwinding on panic and no
 cross-crate link-time optimisation. Only shipped builds use `--release`.
+Targeted checks use the `fast` profile instead (owner, 2026-12-30): `ci`
+built incrementally, so most edits rebuild in 1 to 3 minutes, not 6
+([timings](docs/development.md#the-fast-profile)). Use `ci` to reproduce a
+CI failure.
 
 1. While working, run targeted checks: `cargo fmt --check` here, and the
    rest on Boat with `scripts/boat-check.sh -- CMD`. VoxelCraft is one
    crate, so narrow by test target and filter rather than by crate. The
-   cheap choices, which reuse the sandbox's warm `ci` build:
+   cheap choices, which reuse the sandbox's `fast` build:
    - the unit tests of the modules you changed:
-     `cargo test --profile ci --locked --lib world::` (a module path under
+     `cargo test --profile fast --locked --lib world::` (a module path under
      `src/`);
    - the integration tests that cover the change:
-     `cargo test --profile ci --locked --test copper` for `tests/copper.rs`,
+     `cargo test --profile fast --locked --test copper` for `tests/copper.rs`,
      one `--test` per file;
    - clippy on what you touched:
-     `cargo clippy --profile ci --locked --lib -- -D warnings`, adding
+     `cargo clippy --profile fast --locked --lib -- -D warnings`, adding
      `--test <name>` for each changed test file;
    - for code the headless build compiles differently (`client` feature
      gates), the same clippy with `--no-default-features`.
@@ -237,7 +241,7 @@ cross-crate link-time optimisation. Only shipped builds use `--release`.
    Chain them in one command, so the sandbox resumes once:
 
    ```sh
-   scripts/boat-check.sh -- 'cargo clippy --profile ci --locked --lib --test copper -- -D warnings && cargo test --profile ci --locked --lib world:: && cargo test --profile ci --locked --test copper'
+   scripts/boat-check.sh -- 'cargo clippy --profile fast --locked --lib --test copper -- -D warnings && cargo test --profile fast --locked --lib world:: && cargo test --profile fast --locked --test copper'
    ```
 
    When a change touches Python (`tools/`, `packaging/` or `ruff.toml`), run

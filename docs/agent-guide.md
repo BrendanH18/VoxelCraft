@@ -20,7 +20,7 @@ changes, add the matching `--no-default-features` targeted check while
 working, for example:
 
 ```sh
-scripts/boat-check.sh -- 'cargo test --profile ci --locked --no-default-features --test <name>'
+scripts/boat-check.sh -- 'cargo test --profile fast --locked --no-default-features --test <name>'
 ```
 
 Tests validate every WGSL shader with naga. Check changed gameplay against the
