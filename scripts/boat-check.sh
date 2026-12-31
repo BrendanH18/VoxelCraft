@@ -422,10 +422,13 @@ fi
 sfw cargo fetch --locked --target x86_64-unknown-linux-gnu >&2
 export CARGO_NET_OFFLINE=true
 checks="cargo clippy --profile ci --all-targets --locked -- -D warnings && cargo test --profile ci --locked"
+# Targeted checks use the `fast` profile, so the snapshot holds its build too.
+fast="cargo clippy --profile fast --lib --locked -- -D warnings && cargo test --profile fast --locked --no-run"
 full="cargo clippy --profile ci --no-default-features --all-targets --locked -- -D warnings && cargo test --profile ci --no-default-features --locked"
 case "$mode" in
     checks) ( eval "$checks" ) ;;
-    full|build) ( eval "$checks" ) && ( eval "$full" ) ;;
+    full) ( eval "$checks" ) && ( eval "$full" ) ;;
+    build) ( eval "$checks" ) && ( eval "$full" ) && ( eval "$fast" ) ;;
     cmd) ( eval "$cmd" ) ;;
 esac'
 

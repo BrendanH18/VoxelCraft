@@ -119,3 +119,16 @@ panic = "unwind"
 
 [profile.ci.package."*"]
 opt-level = 3
+
+# Targeted checks while working (owner, 2026-12-30): `ci`, built incrementally
+# and split finely enough that rustc can reuse the modules an edit didn't touch.
+# CI and full runs keep `ci`. Timings: docs/development.md#the-fast-profile.
+# `cargo test --profile fast`; output in target/fast/.
+[profile.fast]
+inherits = "ci"
+codegen-units = 4096
+incremental = true
+
+[profile.fast.package."*"]
+opt-level = 3
+codegen-units = 64
