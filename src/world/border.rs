@@ -529,6 +529,7 @@ impl super::World {
             .and_then(|t| serde_json::from_str::<Vec<[i32; 2]>>(t).ok())
             .unwrap_or_default()
             .into_iter()
+            .filter(|&c| super::tickets::in_world(c.into()))
             .map(|[x, z]| (x, z))
             .collect();
         self.biome_edits = props

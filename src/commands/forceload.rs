@@ -117,16 +117,13 @@ impl Server<'_> {
                         "Too many chunks in the specified area (maximum {MOST_CHUNKS}, but specified {count})"
                     ));
                 }
-                let forced = &mut self.levels[level].world.forced;
-                let mut changed = Vec::new();
-                for x in c0.0..=c1.0 {
-                    for z in c0.1..=c1.1 {
-                        let done = if add { forced.insert((x, z)) } else { forced.remove(&(x, z)) };
-                        if done {
-                            changed.push((x, z));
-                        }
-                    }
-                }
+                let chunks = (c0.0..=c1.0).flat_map(|x| (c0.1..=c1.1).map(move |z| (x, z)));
+                let changed: Vec<(i32, i32)> = if add {
+                    self.force_chunks(level, chunks)
+                } else {
+                    let forced = &mut self.levels[level].world.forced;
+                    chunks.filter(|c| forced.remove(c)).collect()
+                };
                 // `CommandResponseTracker.sendFeedback`.
                 match (changed.as_slice(), add) {
                     ([], true) => return Err("No chunks were marked for force loading".into()),

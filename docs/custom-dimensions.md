@@ -48,9 +48,10 @@ before anyone arrives, run these commands. They affect only the workshop.
 ```
 
 The first command opens the level without generating its terrain. The
-second keeps the chunk at the origin loaded. Use `forceload remove 0 0`
-in the same level when you no longer need it. A command that reads or
-edits a block still needs that chunk to have finished loading.
+second [keeps the land](map-making.md#keep-land-loaded) at the origin
+loaded. It is there when the command returns, so the next command can
+already read or edit its blocks. Use `forceload remove 0 0` in the same
+level when you no longer need it.
 
 The desktop also accepts `--dimension workshop:rooms/blue_floor` with
 `--world <name>`. To specify the position and view at launch, add

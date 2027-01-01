@@ -53,6 +53,7 @@ mod item_review;
 mod item_scene;
 mod items;
 mod jigsaw_edit;
+mod kept_land;
 mod keys;
 mod lan;
 mod levels;
@@ -714,6 +715,7 @@ impl App {
         let mut game = Game::start(shell, &self.args, &self.saves_dir, world_dir, new, data);
         game.session_lock = lock;
         game.apply_settings();
+        game.open_kept_land(kept_land::WINDOW_WAIT);
         game.open_mods();
         self.args.clear_one_shot();
         self.title = None;

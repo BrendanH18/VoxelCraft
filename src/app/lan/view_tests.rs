@@ -23,6 +23,16 @@ fn load_land(host: &mut Game, at: IVec3) {
     }
 }
 
+/// The host's half of a tick for its guests. It lets go of a guest's buttons
+/// after half a second without news. Here that only means that the machine
+/// is slow: [`settle`] has just read what the guest holds.
+fn drive(host: &mut Game) {
+    for peer in &mut host.lan.peers {
+        peer.last_input = Instant::now() + Duration::from_secs(60);
+    }
+    host.drive_lan(0.05);
+}
+
 fn popping(guest: &Game) -> Vec<usize> {
     (0..10).filter(|&i| guest.view.pops.ticks[i] > 0).collect()
 }
@@ -1018,7 +1028,7 @@ fn a_sneaking_guest_opens_a_chest_with_empty_hands() {
         // The host hears that it sneaks first.
         guest.tick_lan_client();
         settle(&mut host, &mut guest);
-        host.drive_lan(0.05);
+        drive(&mut host);
         host.tick_agents();
         settle(&mut host, &mut guest);
         assert!(session(&mut host).player.sneaking);
@@ -1026,13 +1036,13 @@ fn a_sneaking_guest_opens_a_chest_with_empty_hands() {
         guest.use_button(true);
         assert_eq!(guest.hand.swing_time().is_some(), off != shield, "{main:?} {off:?}");
         settle(&mut host, &mut guest);
-        host.drive_lan(0.05);
+        drive(&mut host);
         settle(&mut host, &mut guest);
         assert_eq!(guest.inventory_open, opens, "{main:?} {off:?}");
         assert_eq!(session(&mut host).shield_raised(), off == shield, "{main:?} {off:?}");
         guest.use_button(false);
         settle(&mut host, &mut guest);
-        host.drive_lan(0.05);
+        drive(&mut host);
     }
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);

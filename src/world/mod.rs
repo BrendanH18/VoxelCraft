@@ -85,6 +85,7 @@ mod fire;
 pub use fire::Dowsed;
 mod fluid;
 mod foraging;
+mod forced;
 pub mod forms;
 pub mod fortress;
 pub mod frog_blocks;
@@ -687,6 +688,15 @@ pub struct World {
     reset_meshes: bool,
     /// v1.0 final F11: the level's loading tickets (Java chunk, level).
     ticket_loads: Vec<(IVec2, i32)>,
+    /// v1.16 Track 0: jobs that finished while a command waited for other
+    /// land ([`World::load_columns_now`]), for the next [`World::stream`].
+    set_aside: Vec<JobResult>,
+    /// How many storage columns commands loaded at once since the last
+    /// [`World::stream`] ([`World::at_once_left`]).
+    at_once: usize,
+    /// The storage columns only a command's read holds, and for how many
+    /// ticks ([`World::hold_briefly`]).
+    brief_holds: FxHashMap<IVec2, i32>,
     remote: bool,
     light_updates: lighting::LightUpdates,
     sky_updates: lighting::LightUpdates,
@@ -1412,6 +1422,9 @@ impl World {
             meshes_when_viewed: meshes_enabled,
             reset_meshes: false,
             ticket_loads: Vec::new(),
+            set_aside: Vec::new(),
+            at_once: 0,
+            brief_holds: FxHashMap::default(),
             remote: false,
             light_updates: Default::default(),
             sky_updates: Default::default(),
@@ -1815,25 +1828,31 @@ impl World {
     /// ([`World::is_entity_ticking`]), their loading levels keep chunks
     /// loaded ([`World::update_players`], [`World::update_background`]).
     pub fn set_tickets(&mut self, tickets: &tickets::Tickets) {
-        let loads = tickets.loading();
+        let loads = self.with_brief_holds(tickets.loading());
+        self.set_ticket_loads(loads);
         let sims = tickets.simulation();
-        if loads != self.ticket_loads {
-            // Streaming is planned again only when a ticket reaches (or
-            // reached) past what the host's view keeps loaded anyway: a
-            // pearl flying near the host changes nothing there.
-            let replan = self.background
-                || self.spectator_view
-                || !self.passive_views.is_empty()
-                || self.beyond_view(&loads)
-                || self.beyond_view(&self.ticket_loads);
-            self.ticket_loads = loads;
-            if replan {
-                self.center = None;
-            }
-        }
         if sims != self.activity.tickets {
             self.activity.tickets = sims;
             self.refresh_redstone_activity();
+        }
+    }
+
+    /// What the level's loading tickets are from now on.
+    fn set_ticket_loads(&mut self, loads: Vec<(IVec2, i32)>) {
+        if loads == self.ticket_loads {
+            return;
+        }
+        // Streaming is planned again only when a ticket reaches (or
+        // reached) past what the host's view keeps loaded anyway: a
+        // pearl flying near the host changes nothing there.
+        let replan = self.background
+            || self.spectator_view
+            || !self.passive_views.is_empty()
+            || self.beyond_view(&loads)
+            || self.beyond_view(&self.ticket_loads);
+        self.ticket_loads = loads;
+        if replan {
+            self.center = None;
         }
     }
 
@@ -2803,16 +2822,7 @@ impl World {
             }
         }
         // v1.0 final F11: what the level's loading tickets reach.
-        for &(c, level) in &self.ticket_loads {
-            let r = tickets::FULL - level;
-            if r < 0 {
-                continue;
-            }
-            for x in (c.x - r) >> 1..=(c.x + r) >> 1 {
-                let row = ((c.y - r) >> 1..=(c.y + r) >> 1).map(|z| IVec2::new(x, z));
-                columns.extend(row.filter(|&c| self.ticket_loaded(at(c))));
-            }
-        }
+        columns.extend(self.ticket_columns());
         // Whole columns, nearest first, each from the player's height out:
         // nothing of a column is drawn until all of it and its neighbours
         // have loaded, and a column's chunks share most of their work.
@@ -3165,23 +3175,13 @@ impl World {
     /// light and queues meshes, for [`World::update_players`] and
     /// [`World::update_background`].
     fn stream(&mut self) {
+        self.renew_at_once();
         // Collect finished work.
+        for result in std::mem::take(&mut self.set_aside) {
+            self.take_result(result);
+        }
         while let Some(result) = self.workers.try_recv() {
-            match result {
-                JobResult::Column(chunks, light) => self.install_column(chunks, light),
-                JobResult::Foliage { pos, mut tints, snow, biome_heights } => {
-                    // v1.7 Track 5: with the cells `/fillbiome` set.
-                    self.patch_tints(pos, &mut tints);
-                    if let Some(col) = self.columns.get_mut(&pos) {
-                        col.tints = Some(tints.into());
-                        col.snow = Some(snow);
-                        col.biome_heights = biome_heights;
-                    }
-                }
-                JobResult::Meshed { pos, version, job, waited, mesh } => {
-                    self.finish_mesh(pos, version, job, waited, mesh);
-                }
-            }
+            self.take_result(result);
         }
         let threads = self.worker_threads();
         let rows = self.column_chunks() as usize;
@@ -3190,25 +3190,10 @@ impl World {
 
         // Generate the nearest missing columns.
         while !self.remote && self.gen_in_flight.len() < queued && self.load_cursor < self.load_list.len() {
-            let column = column_of(self.load_list[self.load_cursor]);
-            let mut missing = Vec::new();
-            while let Some(&pos) = self.load_list.get(self.load_cursor).filter(|&&p| column_of(p) == column) {
-                self.load_cursor += 1;
-                if self.chunks.contains_key(&pos) || self.gen_in_flight.contains(&pos) {
-                    continue;
-                }
-                if let Some(data) = self.saved.remove(&pos) {
-                    self.insert_chunk(pos, data, true);
-                } else {
-                    self.gen_in_flight.insert(pos);
-                    missing.push(pos);
-                }
-            }
-            if !missing.is_empty() {
-                // Java's `ChunkMap.scheduleChunkLoad`: the region records
-                // first, then the generator for whatever they don't hold.
-                self.workers.submit(Job::Generate(missing, self.regions.as_ref().map(|store| store.reader())));
-            }
+            let left = &self.load_list[self.load_cursor..];
+            let column: Vec<IVec3> = left.iter().copied().take_while(|&p| column_of(p) == column_of(left[0])).collect();
+            self.load_cursor += column.len();
+            self.request_chunks(column);
         }
         self.column_queue.full = self.gen_in_flight.len() >= queued;
 
@@ -3267,6 +3252,47 @@ impl World {
             }
         }
         self.mesh_queue.full = self.mesh_in_flight >= cap;
+    }
+
+    /// Has the workers make those of a column's `chunks` that are neither
+    /// here nor on their way.
+    fn request_chunks(&mut self, chunks: impl IntoIterator<Item = IVec3>) {
+        let mut missing = Vec::new();
+        for pos in chunks {
+            if self.chunks.contains_key(&pos) || self.gen_in_flight.contains(&pos) {
+                continue;
+            }
+            if let Some(data) = self.saved.remove(&pos) {
+                self.insert_chunk(pos, data, true);
+            } else {
+                self.gen_in_flight.insert(pos);
+                missing.push(pos);
+            }
+        }
+        if !missing.is_empty() {
+            // Java's `ChunkMap.scheduleChunkLoad`: the region records
+            // first, then the generator for whatever they don't hold.
+            self.workers.submit(Job::Generate(missing, self.regions.as_ref().map(|store| store.reader())));
+        }
+    }
+
+    /// Puts a worker's finished job into the world.
+    fn take_result(&mut self, result: JobResult) {
+        match result {
+            JobResult::Column(chunks, light) => self.install_column(chunks, light),
+            JobResult::Foliage { pos, mut tints, snow, biome_heights } => {
+                // v1.7 Track 5: with the cells `/fillbiome` set.
+                self.patch_tints(pos, &mut tints);
+                if let Some(col) = self.columns.get_mut(&pos) {
+                    col.tints = Some(tints.into());
+                    col.snow = Some(snow);
+                    col.biome_heights = biome_heights;
+                }
+            }
+            JobResult::Meshed { pos, version, job, waited, mesh } => {
+                self.finish_mesh(pos, version, job, waited, mesh);
+            }
+        }
     }
 
     /// Synchronous and worker reads have identical save ownership rules.

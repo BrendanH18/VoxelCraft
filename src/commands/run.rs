@@ -2,10 +2,11 @@
 
 use glam::{DVec3, IVec3};
 
-use super::blocks::chunk_loaded;
+use super::blocks::{NOT_LOADED, chunk_loaded};
 use super::parse::{
     Cmd, Condition, Destination, EffectCmd, Facing, Heightmap, ItemTest, Particle, Step, Wanted, dimension_id,
 };
+use super::reach::Land;
 use super::reader::{At, Position, Rotation, jf, resolve_rotation};
 use super::selector::Selector;
 use super::{Output, PlayedSound, Server, Source, Target, WorldCommand};
@@ -26,7 +27,6 @@ use crate::simulation::damage::{Cause, DamageType};
 use crate::simulation::effects::Active;
 use crate::world::terrain::{Biome, Dimension};
 
-const NOT_LOADED: &str = "That position is not loaded";
 /// One command's share of a tick: a test of one entity is 1. A chain past
 /// it stops (Java's bound is `max_command_sequence_length` commands of any
 /// size).
@@ -635,12 +635,9 @@ impl Server<'_> {
             }
             Step::PositionedOver(map) => {
                 let level = self.source_level(s)?;
-                let world = &*self.levels[level].world;
                 let cell = s.pos.floor().as_ivec3();
-                if !chunk_loaded(world, cell) {
-                    return Err(NOT_LOADED.into());
-                }
-                let y = column_top(world, *map, cell);
+                self.reach(level, cell, cell, Land::Kept)?;
+                let y = column_top(self.levels[level].world, *map, cell);
                 one(Source { pos: s.pos.with_y(f64::from(y)), ..*s })
             }
             Step::Rotated(r) => one(Source { rotation: resolve_rotation(*r, &at), ..*s }),

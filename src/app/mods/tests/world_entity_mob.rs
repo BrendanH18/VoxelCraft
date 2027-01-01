@@ -101,6 +101,33 @@ fn high(game: &Game) -> [i32; 3] {
     [spawn.x, 200, spawn.z]
 }
 
+/// v1.16 Track 0: land a mod's command marks is in for the mod's next
+/// operation, which doesn't load any itself, and as soon as the mod runs
+/// after a restart.
+#[test]
+fn a_mod_finds_the_land_it_keeps_loaded() {
+    let (f, mut game) = server("op-kept");
+    let at = json!([1010, 100, 1000]);
+    let on = |op: &str, level: &str| json!({"op": op, "level": level, "pos": at});
+    for level in [HERE, NETHER] {
+        assert_eq!(ok(&mut game, on("world.is_loaded", level)), false);
+        let line = format!("execute in {level} run forceload add 1010 1000");
+        let ran = ok(&mut game, json!({"op": "command.run", "command": line}));
+        assert_eq!(ran["errors"], json!([]), "{ran}");
+        assert_eq!(ok(&mut game, on("world.is_loaded", level)), true);
+        let mut gold = on("world.set_block", level);
+        gold["block"] = json!("gold_block");
+        ok(&mut game, gold);
+    }
+    assert!(game.stop_server());
+    drop(game);
+    let mut game = start_test_server(&f.0);
+    for level in [HERE, NETHER] {
+        assert_eq!(ok(&mut game, on("world.block", level))["id"], "minecraft:gold_block");
+    }
+    assert!(game.stop_server());
+}
+
 #[test]
 fn a_guest_is_an_entity_like_any_other() {
     let (f, mut game) = server("op-guest");

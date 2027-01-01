@@ -1029,6 +1029,9 @@ fn function_travel_unvisited_level_edits_and_pack_removal() {
     assert!(!game.levels[i].world.is_loaded(AT.as_ivec3()));
     run(&mut game, &format!("execute in {ROOM} run forceload add 0 0"));
     assert!(game.levels[i].world.forced.contains(&(0, 0)));
+    // v1.16 Track 0: and its land is in, with the ground it stands on.
+    assert!(game.levels[i].world.is_loaded(AT.as_ivec3()));
+    run(&mut game, &format!("execute in {ROOM} if block 0 63 0 light_blue_concrete"));
     assert!(game.world.forced.is_empty());
     run(&mut game, "function workshop:visit");
     assert_eq!(game.dimension, room);

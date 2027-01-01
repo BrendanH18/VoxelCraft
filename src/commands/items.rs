@@ -413,7 +413,7 @@ impl<'a> Server<'a> {
     }
 
     /// `BlockPosArgument.getLoadedBlockPos` for a holder, with the level.
-    fn holder_block(&self, source: &Source, pos: Position) -> Result<(usize, IVec3), String> {
+    fn holder_block(&mut self, source: &Source, pos: Position) -> Result<(usize, IVec3), String> {
         let level = self.source_level(source)?;
         Ok((level, self.loaded_block(source, level, pos)?))
     }

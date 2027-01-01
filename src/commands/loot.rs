@@ -461,7 +461,7 @@ impl Server<'_> {
     }
 
     /// `BlockItemAccessor.getContainer` for a target.
-    fn container_at(&self, source: &Source, pos: Position) -> Result<(usize, IVec3), String> {
+    fn container_at(&mut self, source: &Source, pos: Position) -> Result<(usize, IVec3), String> {
         let level = self.source_level(source)?;
         let p = self.loaded_block(source, level, pos)?;
         if self.container_size(level, p).is_none() {
