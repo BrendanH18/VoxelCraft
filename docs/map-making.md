@@ -147,7 +147,10 @@ lists the marks. `/forceload remove 1000 1000` takes one away and
   pieces of a level in one tick; a load of fewer than eight counts as eight.
   Marks themselves are never refused for that: what
   `/forceload` can't load at once comes in by itself a moment later, or
-  when a command needs it.
+  when a command needs it. On a paused server it waits until someone joins
+  or a command needs it.
+- A level keeps the land of at most 4,096 marked chunks loaded. Commands
+  reach the land of marks beyond those, but it doesn't stay.
 - The [record](verification/2026-12-31-v1.16-track-0-kept-loaded.md) lists
   how this differs from Java.
 

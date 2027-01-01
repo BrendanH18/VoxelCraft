@@ -846,6 +846,8 @@ next operation if [half of the mod's fuel](#running-commands) pays for it and
 commands haven't just loaded [too much
 land](map-making.md#keep-land-loaded) in that level. Otherwise, as with the
 rest of a large area, it comes in while the game runs: ask `world.is_loaded`.
+A level keeps the land of at most 4,096 marked chunks loaded. Commands reach
+the land of marks beyond those, but it doesn't come in by itself.
 Each time the world opens, a dedicated server has all of it back before
 `server.start`. The game's own window waits about five seconds at most.
 
