@@ -38,6 +38,13 @@ struct Server {
 
 impl Server {
     fn start(dir: &Path) -> Self {
+        let mut server = Self::launch(dir);
+        server.wait_for("Done", |l| l.contains("Done (") && l.contains("For help, type \"help\""));
+        server
+    }
+
+    /// The server as soon as it listens, before its world is open.
+    fn launch(dir: &Path) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_voxelcraft"))
             .arg("--server")
             .arg(dir)
@@ -61,7 +68,6 @@ impl Server {
         let bound = server.wait_for("the port", |l| l.contains("Starting VoxelCraft server on "));
         let port = bound.rsplit(':').next().and_then(|p| p.trim().parse::<u16>().ok());
         server.address.set_port(port.unwrap_or_else(|| panic!("no port in {bound:?}")));
-        server.wait_for("Done", |l| l.contains("Done (") && l.contains("For help, type \"help\""));
         server
     }
 
@@ -122,6 +128,11 @@ impl Server {
     /// `stop`: everything is saved and the process exits cleanly.
     fn stop(mut self) -> Vec<String> {
         self.console("stop");
+        self.stopped()
+    }
+
+    /// What it printed, once it has saved and exited by itself.
+    fn stopped(mut self) -> Vec<String> {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             self.drain();
@@ -265,6 +276,74 @@ fn invalid_utf8_skips_the_whole_console_line_and_keeps_the_server_running() {
     server.wait_for("the next console command", |l| l.ends_with("still-running"));
     let lines = server.stop();
     assert!(!lines.iter().any(|l| l.contains("discarded")), "{lines:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What the log says from `prepareLevels` to "Done", without the times.
+fn preparing(seen: &[String]) -> Vec<&str> {
+    let said = seen.iter().map(|l| l.split_once("]: ").map_or(&l[..], |(_, said)| said));
+    said.skip_while(|l| !l.ends_with(" persistent chunks...")).collect()
+}
+
+/// v1.16 Track 0: `MinecraftServer.prepareLevels`. What tickets hold is in
+/// before the server is done starting, and the log says so as
+/// `LoggingLevelLoadListener` does, a new world's with nothing to load
+/// included.
+#[test]
+fn a_server_loads_its_kept_land_before_it_is_done() {
+    let dir = server_dir("kept-land");
+    let mut server = Server::start(&dir);
+    let said = preparing(&server.seen);
+    assert!(
+        matches!(said[..], ["Loading 0 persistent chunks...", took, done]
+            if took.starts_with("Time elapsed: ") && took.ends_with(" ms") && done.starts_with("Done (")),
+        "{said:?}"
+    );
+    for (line, answer) in [
+        ("forceload add 1000 1000", "Marked chunk [62, 62] in minecraft:overworld to be force loaded"),
+        ("setblock 1039 200 1039 gold_block", "Changed the block at 1039, 200, 1039"),
+    ] {
+        server.console(line);
+        server.wait_for(answer, |l| l.ends_with(answer));
+    }
+    server.stop();
+
+    let mut server = Server::start(&dir);
+    let said = preparing(&server.seen);
+    // The 5 by 5 chunks round the mark: 100 * 10 / 35 before the first.
+    assert!(
+        matches!(said[..], ["Loading 25 persistent chunks...", "Preparing spawn area: 28%", .., took, done]
+            if took.starts_with("Time elapsed: ") && done.starts_with("Done (")),
+        "{said:?}"
+    );
+    server.console("execute if block 1039 200 1039 gold_block");
+    server.wait_for("the block", |l| l.ends_with("Test passed") || l.ends_with("That position is not loaded"));
+    assert!(server.seen.last().unwrap().ends_with("Test passed"), "{:?}", server.seen.last());
+    server.stop();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Whoever stops a server that still loads thousands of kept chunks doesn't
+/// wait for them, and they stay kept.
+#[cfg(unix)]
+#[test]
+fn a_signal_ends_the_wait_for_kept_land() {
+    let dir = server_dir("kept-signal");
+    // Nine storage columns each: minutes of work.
+    let marks: Vec<_> = (0..2000).map(|i| [100 * i, 7]).collect();
+    let marks = serde_json::to_string(&marks).unwrap();
+    let storage = Storage::new(dir.join("world"));
+    let props = [("forced_chunks".to_string(), marks.clone())].into();
+    storage.save_level(&voxelcraft::world::storage::LevelInfo { seed: 1, player: None, props }).unwrap();
+    let mut server = Server::launch(&dir);
+    server.wait_for("the land to load", |l| l.contains("Loading 50000 persistent chunks..."));
+    let asked = Instant::now();
+    let pid = server.child.id().to_string();
+    assert!(Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+    let lines = server.stopped();
+    assert!(asked.elapsed() < Duration::from_secs(45), "{:?}", asked.elapsed());
+    assert!(lines.iter().any(|l| l.ends_with("Saved the world")), "{}", lines.join("\n"));
+    assert_eq!(storage.load_level().unwrap().props["forced_chunks"], marks);
     let _ = std::fs::remove_dir_all(dir);
 }
 

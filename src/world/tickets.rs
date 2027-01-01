@@ -120,6 +120,13 @@ pub fn chunk_of(x: i32, z: i32) -> IVec2 {
     IVec2::new(x >> 4, z >> 4)
 }
 
+/// Whether `chunk` lies in the world, where a position reaches 30,000,000
+/// blocks each way. A damaged save can name any other.
+pub fn in_world(chunk: IVec2) -> bool {
+    const END: i32 = 30_000_000 / 16;
+    (-END..END).contains(&chunk.x) && (-END..END).contains(&chunk.y)
+}
+
 /// Chebyshev distance between two chunks, as `ChunkTracker` propagates.
 fn distance(a: IVec2, b: IVec2) -> i32 {
     (a - b).abs().max_element()
@@ -245,7 +252,12 @@ impl Tickets {
             };
             let c = v["chunk"].as_array()?;
             let chunk = IVec2::new(i32::try_from(c.first()?.as_i64()?).ok()?, i32::try_from(c.get(1)?.as_i64()?).ok()?);
-            let level = i32::try_from(v["level"].as_i64()?).ok()?.clamp(0, FULL);
+            if !in_world(chunk) {
+                return None;
+            }
+            // `placePortalTicket`'s radius 3, and no wider: a world waits
+            // for all of it when it opens.
+            let level = i32::try_from(v["level"].as_i64()?).ok()?.clamp(FULL - 3, FULL);
             let ticks_left = v["ticks_left"].as_i64().unwrap_or(0).clamp(-1, kind.timeout());
             Some(Ticket { chunk, kind, level, ticks_left })
         };

@@ -346,7 +346,7 @@ impl Entities {
     /// next selector and to UUID checks. The current command batch can
     /// hold indices into any live list, so only append here. The ordinary
     /// sync pass handles unloads and recovery outside the batch.
-    pub(crate) fn load_command_entities(&mut self, world: &mut World) {
+    pub fn load_command_entities(&mut self, world: &mut World) {
         if world.has_entity_loads() {
             self.tell_mods(false);
             if self.restore_loaded_chunks(world) {

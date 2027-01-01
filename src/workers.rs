@@ -213,6 +213,11 @@ impl Workers {
     pub fn try_recv(&self) -> Option<JobResult> {
         self.results.try_recv().ok()
     }
+
+    /// Waits for the next finished job, at most this long.
+    pub fn next_within(&self, most: std::time::Duration) -> Option<JobResult> {
+        self.results.recv_timeout(most).ok()
+    }
 }
 
 #[cfg(test)]

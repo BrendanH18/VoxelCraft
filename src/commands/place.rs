@@ -8,6 +8,7 @@
 
 use glam::IVec3;
 
+use super::reach::Land;
 use super::reader::{HERE, Parse, Position, Reader};
 use super::{Server, Source};
 use crate::world::World;
@@ -106,15 +107,7 @@ impl Server<'_> {
     }
 
     /// `PlaceCommand.checkLoaded`: every chunk from `min` to `max`.
-    pub(super) fn chunks_loaded(&self, level: usize, min: IVec3, max: IVec3) -> Result<(), String> {
-        let world = &*self.levels[level].world;
-        for cz in (min.z >> 4)..=(max.z >> 4) {
-            for cx in (min.x >> 4)..=(max.x >> 4) {
-                if !super::blocks::chunk_loaded(world, IVec3::new(cx << 4, min.y, cz << 4)) {
-                    return Err("That position is not loaded".into());
-                }
-            }
-        }
-        Ok(())
+    pub(super) fn chunks_loaded(&mut self, level: usize, min: IVec3, max: IVec3) -> Result<(), String> {
+        self.reach(level, min, max.with_y(min.y), Land::Kept)
     }
 }

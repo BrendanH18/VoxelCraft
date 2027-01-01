@@ -362,7 +362,8 @@ fn fell(e: BlockBroken) -> Result {
 - What a chest or a sign holds is NBT as JSON: `world::block_data` reads it, and
   `.data(json!({...}))` sets it.
 - Only loaded land can be read and changed. For the rest there is an error;
-  `world::is_loaded` asks first.
+  `world::is_loaded` asks first. `/forceload add`, run as a command, keeps
+  [land where nobody is](map-making.md#keep-land-loaded) loaded.
 
 Your own changes don't come back as `BlockBroken`, which is for what players do
 by hand. To see every change of some blocks, whatever made it, use

@@ -7,6 +7,7 @@ use glam::IVec3;
 
 use super::Server;
 use super::Source;
+use super::reach::Land;
 use super::reader::{Parse, Position, Reader};
 use super::run::biomes;
 
@@ -110,16 +111,10 @@ impl Server<'_> {
             return Err(format!("Too many blocks in the specified volume (maximum {limit}, but specified {volume})"));
         }
         self.spend(super::run::block_cost(volume))?;
+        // Every chunk the box touches must be loaded.
+        self.reach(level, min, max.with_y(min.y), Land::Kept)?;
         let level = &mut self.levels[level];
         let world = &mut *level.world;
-        // Every chunk the box touches must be loaded.
-        for cz in (min.z >> 4)..=(max.z >> 4) {
-            for cx in (min.x >> 4)..=(max.x >> 4) {
-                if !super::blocks::chunk_loaded(world, IVec3::new(cx << 4, min.y, cz << 4)) {
-                    return Err("That position is not loaded".into());
-                }
-            }
-        }
         // Only the cells inside the build height change.
         let (lo, hi) = (min.with_y(min.y.max(world.min_y())), max.with_y(max.y.min(world.max_y() - 1)));
         let changed = if lo.y > hi.y {

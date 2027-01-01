@@ -9,6 +9,7 @@ use glam::IVec3;
 use rustc_hash::FxHashMap;
 
 use super::parse::Cmd;
+use super::reach::Land;
 use super::reader::{Parse, Reader};
 use super::{Server, Source};
 use crate::java_registry::{self, registry_names};
@@ -516,7 +517,7 @@ impl Area {
     }
 }
 
-const NOT_LOADED: &str = "That position is not loaded";
+pub(super) const NOT_LOADED: &str = "That position is not loaded";
 
 /// Whether the terrain at a column is in, at `p`'s height.
 pub(super) fn chunk_loaded(world: &world::World, p: IVec3) -> bool {
@@ -531,7 +532,7 @@ pub(super) fn area_loaded(world: &world::World, a: IVec3, b: IVec3) -> bool {
 impl Server<'_> {
     /// `BlockPosArgument.getLoadedBlockPos`.
     pub(super) fn loaded_block(
-        &self,
+        &mut self,
         source: &Source,
         level: usize,
         pos: super::reader::Position,
@@ -540,16 +541,13 @@ impl Server<'_> {
     }
 
     /// v1.13 Track 6: [`Self::loaded_block`] for a cell.
-    pub(super) fn loaded_cell(&self, level: usize, p: IVec3) -> Result<IVec3, String> {
-        let world = &self.levels[level].world;
+    pub(super) fn loaded_cell(&mut self, level: usize, p: IVec3) -> Result<IVec3, String> {
         // `isInWorldBounds`: the world border's furthest reach.
         let inside = p.x.unsigned_abs().max(p.z.unsigned_abs()) <= 30_000_000;
-        if inside && world.contains_y(p.y) && !chunk_loaded(world, p) {
-            return Err(NOT_LOADED.into());
-        }
-        if !inside || !world.contains_y(p.y) {
+        if !inside || !self.levels[level].world.contains_y(p.y) {
             return Err("That position is out of this world!".into());
         }
+        self.reach(level, p, p, Land::Kept)?;
         Ok(p)
     }
 
@@ -590,11 +588,8 @@ impl Server<'_> {
         let area = Area::new(corners[0], corners[1]);
         area.check(self.most_blocks())?;
         self.spend(super::run::block_cost(area.volume()))?;
+        self.reach(level, area.min, area.max, Land::Between)?;
         let world = &mut *self.levels[level].world;
-        // Java loads what lies between the corners.
-        if !area.loaded(world) {
-            return Err(NOT_LOADED.into());
-        }
         // `BlockState.updateNeighbourShapes`: in Java too a fence lets go of
         // the one before it as soon as that is filled, but not in strict
         // mode, so there the filter sees them all first.
@@ -713,9 +708,8 @@ impl Server<'_> {
         }
         area.check(self.most_blocks())?;
         self.spend(super::run::block_cost(area.volume()))?;
-        if !area.loaded(self.levels[from].world) || !dest.loaded(self.levels[to].world) {
-            return Err(NOT_LOADED.into());
-        }
+        self.reach(from, area.min, area.max, Land::Kept)?;
+        self.reach(to, dest.min, dest.max, Land::Kept)?;
         // Solid blocks, then those with contents, then the rest.
         let mut copies: [Vec<_>; 3] = Default::default();
         let mut sources = VecDeque::new();
@@ -837,6 +831,9 @@ impl Server<'_> {
         let area = Area::new(start, end);
         area.check(32_768)?;
         self.spend(area.volume() as u64)?;
+        let other = area.at(dest);
+        self.reach(level, area.min, area.max, Land::Between)?;
+        self.reach(level, other.min, other.max, Land::Between)?;
         let world = &*self.levels[level].world;
         let mut count = 0;
         for p in area.cells() {

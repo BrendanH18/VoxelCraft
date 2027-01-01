@@ -316,7 +316,7 @@ impl Pacing {
 
 /// Set by SIGINT or SIGTERM, or (v1.12 Track 2) by a Windows console's
 /// Ctrl+C, Ctrl+Break or close.
-static SIGNALLED: AtomicBool = AtomicBool::new(false);
+pub(super) static SIGNALLED: AtomicBool = AtomicBool::new(false);
 
 /// v1.12 Track 2: set once the server has stopped and saved, which a
 /// Windows console's close waits for ([`console_control::console_event`]).
@@ -706,6 +706,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     game.server = Some(server);
     // Every chunk the main level holds is a server's: none is meshed.
     game.world.set_background(true);
+    game.prepare_levels(made_now.then_some(started));
     game.lan.host = Some(listener);
     game.lan.status.mods = game.hosted_mods();
     game.open_mods();
@@ -779,13 +780,15 @@ impl Game {
         match server.step(players, sprinting) {
             Step::Paused { first } => {
                 let seconds = server.config.pause_when_empty_seconds;
+                // v1.16 Track 0: no level streams, which would do this.
+                self.world.renew_at_once();
+                self.levels.iter_mut().for_each(|l| l.world.renew_at_once());
                 self.idle_mods();
                 if first {
                     log::info!("Server empty for {seconds} seconds, pausing");
                     self.server_autosave();
                 }
             }
-            Step::Tick if sprinting => self.sprint_ticks(),
             Step::Tick => {
                 // What the guests and the tickets reach loads (the main level
                 // is a background one: nothing is meshed), lit before the
@@ -793,15 +796,19 @@ impl Game {
                 let centers = self.agents.chunk_loading_positions(&self.gamerules);
                 self.world.set_player_centers(&centers);
                 self.world.update_background();
-                self.world.update_block_light();
-                let started = Instant::now();
-                self.tick();
-                let took = started.elapsed();
-                self.lan.stats_tick_secs += took.as_secs_f64();
-                self.lan.stats_tick_max = self.lan.stats_tick_max.max(took.as_secs_f64());
-                self.tick_rate.record(took.as_nanos() as u64, false);
-                self.send_lan_state();
-                self.count_autosave();
+                if sprinting {
+                    self.sprint_ticks();
+                } else {
+                    self.world.update_block_light();
+                    let started = Instant::now();
+                    self.tick();
+                    let took = started.elapsed();
+                    self.lan.stats_tick_secs += took.as_secs_f64();
+                    self.lan.stats_tick_max = self.lan.stats_tick_max.max(took.as_secs_f64());
+                    self.tick_rate.record(took.as_nanos() as u64, false);
+                    self.send_lan_state();
+                    self.count_autosave();
+                }
             }
         }
         self.sprint_reports();
@@ -969,6 +976,7 @@ impl Game {
 #[cfg(test)]
 pub(super) mod tests {
     mod books_lore;
+    mod kept_land;
 
     use super::*;
     use voxelcraft::lan::{Connection, Packet};

@@ -107,6 +107,47 @@ were cloned** counts the final writes. A barrier can already have moved
 by then. A filtered clone that matches no blocks can also copy pending
 timers onto matching blocks in the destination area.
 
+## Keep land loaded
+
+Commands read and change blocks only where the land is loaded: around
+players, or where something keeps it loaded. Anywhere else they answer
+"That position is not loaded". To build where nobody is, mark the chunk
+first. The numbers are block X and Z.
+
+```text
+/forceload add 1000 1000
+/setblock 1000 80 1000 beacon
+```
+
+The land of a mark is there as soon as the command has run. The next
+command can use it, and so can the next line of a function. It makes no
+difference whether a server has just started, is paused with nobody on it,
+or has its time frozen or sprinting. Give a second X and Z to mark up to
+256 chunks at once.
+
+A mark also keeps the two chunks around it on every side loaded. Mobs and
+items move only in the marked chunk itself. Redstone also works in the
+chunks next to it.
+
+Marks are saved in each level. Their land, and the mobs and items on it,
+is back when the world opens, before the first tick. `/forceload query`
+lists the marks. `/forceload remove 1000 1000` takes one away and
+`/forceload remove all` takes all of them.
+
+- `/fill` and `/execute if blocks` need only their corners loaded and load
+  what lies between them. `/clone` and `/fillbiome` need all of it loaded.
+- `/execute if loaded` asks whether land is in memory at this moment. It
+  doesn't load any.
+- One command line, or one chain of `/execute`, can load about 120 pieces
+  of land of 32 by 32 blocks. If it needs more, it says that it does too
+  much at once. So do commands that together load more than about 1,000
+  pieces of a level in one tick; a load of fewer than eight counts as eight.
+  Marks themselves are never refused for that: what
+  `/forceload` can't load at once comes in by itself a moment later, or
+  when a command needs it.
+- The [record](verification/2026-12-31-v1.16-track-0-kept-loaded.md) lists
+  how this differs from Java.
+
 ## Invisible blocks
 
 | Get the item | What it does |

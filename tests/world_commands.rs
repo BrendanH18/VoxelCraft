@@ -266,6 +266,156 @@ fn forceload_says_what_java_says_and_saves() {
     assert!(g.world.forced.is_empty());
 }
 
+const NOT_LOADED: &str = "That position is not loaded";
+
+/// Marks the chunk at `x`, 1000 and returns an x two chunks before it, the
+/// last its ticket holds (`ChunkMap.FORCED_TICKET_LEVEL` is 31, a full
+/// chunk's level 33). Nothing has loaded that land, as when `/forceload`
+/// marked more than one command may load.
+fn beside_a_mark(g: &mut Game, x: i32) -> i32 {
+    g.world.force_chunks([(x >> 4, 1000 >> 4)]);
+    assert!(!g.world.column_loaded(x, 1000) && !g.world.column_loaded(x - 32, 1000));
+    x - 32
+}
+
+/// Java's `BlockPosArgument.getLoadedBlockPos` and `Level.hasChunkAt` ask
+/// for the chunk's ticket (`ServerChunkCache.hasChunk`), and the read that
+/// follows loads it. Nothing streams between these commands, as on a paused
+/// server.
+#[test]
+fn every_command_reaches_the_land_forceload_keeps() {
+    let mut g = Game::new();
+    g.ok("setblock 0 150 0 gold_block");
+    assert_eq!(g.err("setblock 1000 200 1000 stone"), NOT_LOADED);
+    assert!(!g.world.column_loaded(1000, 1000), "nothing keeps it loaded");
+    // What each says of the sky at X, 200, 1000.
+    let works = [
+        ("setblock X 200 1000 stone", "Changed the block at X, 200, 1000"),
+        ("fill X 200 1000 X 202 1000 stone", "Successfully filled 3 block(s)"),
+        ("clone 0 150 0 0 150 0 X 200 1000", "Successfully cloned 1 block(s)"),
+        ("clone X 200 1000 X 200 1000 0 150 0", "Successfully cloned 1 block(s)"),
+        (
+            "fillbiome X 200 1000 X 200 1000 mushroom_fields",
+            "1 biome entry/entries set between X, 200, 1000 and X, 200, 1000",
+        ),
+        ("compute block X 200 1000 integer 5", "Number provider returned value 5"),
+        ("execute if block X 200 1000 air", "Test passed"),
+        ("execute if biome X 200 1000 #is_overworld", "Test passed"),
+        ("execute if blocks 1 150 0 1 150 0 X 200 1000 all", "Test passed. Count: 1"),
+        ("execute positioned X 0 1000 positioned over world_surface unless block ~ ~-1 ~ air", "Test passed"),
+    ];
+    let refuses = [
+        ("data get block X 200 1000", "The target block is not a block entity"),
+        ("execute if data block X 200 1000 Items", "The target block is not a block entity"),
+        ("item replace block X 200 1000 container.0 with stone", "Target position X, 200, 1000 is not a container"),
+        ("loot insert X 200 1000 mine 0 150 0", "Target position X, 200, 1000 is not a container"),
+        ("loot spawn 0 150 0 mine X 200 1000", "Block Air has no loot table"),
+        ("place structure village_plains X 200 1000", "Failed to place structure"),
+    ];
+    let lines = works.iter().map(|w| (w, true)).chain(refuses.iter().map(|r| (r, false)));
+    for (i, (&(line, answer), works)) in lines.enumerate() {
+        g.run("setblock 0 150 0 gold_block");
+        let x = beside_a_mark(&mut g, 2048 + 1024 * i as i32);
+        let [line, answer] = [line, answer].map(|text| text.replace('X', &x.to_string()));
+        assert_eq!(if works { g.ok(&line) } else { g.err(&line) }, answer, "{line}");
+        assert!(g.world.column_loaded(x, 1000), "{line}");
+    }
+    // The first mark's ticket ends with chunk 130, at 2095, and the storage
+    // column it is in at 2111.
+    assert_eq!(g.ok("setblock 2111 200 1000 stone"), "Changed the block at 2111, 200, 1000");
+    assert_eq!(g.err("setblock 2112 200 1000 stone"), NOT_LOADED);
+    // `PlaceCommand.placeFeature` wants the chunks round the feature's too
+    // (`checkLoaded`), and a mark doesn't hold a third one.
+    let x = beside_a_mark(&mut g, 50_016);
+    assert_eq!(g.err(&format!("place feature minecraft:oak {x} 200 1000")), NOT_LOADED);
+    let inside = x + 16;
+    let placed = format!("Placed \"minecraft:oak\" at {inside}, 200, 1000");
+    assert_eq!(g.ok(&format!("place feature minecraft:oak {inside} 200 1000")), placed);
+}
+
+/// Streams as a level does each tick, until all its tickets hold is in. Two
+/// ticks let go of what commands only read (`TicketType.UNKNOWN`).
+fn stream(g: &mut Game) {
+    let mut tickets = voxelcraft::world::tickets::Tickets::default();
+    tickets.set_forced(&g.world.forced);
+    g.world.set_tickets(&tickets);
+    g.world.set_tickets(&tickets);
+    let started = std::time::Instant::now();
+    g.world.update(FEET);
+    while !g.world.kept_columns_missing().is_empty() {
+        assert!(started.elapsed().as_secs() < 120, "kept land streams in");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        g.world.update(FEET);
+    }
+}
+
+/// `FillCommand` and `ExecuteCommand.checkRegions` look at the corners
+/// alone: reading what lies between them loads it, though nothing holds it.
+/// `CloneCommands` wants all of it held (`Level.hasChunksAt`).
+#[test]
+fn fill_and_if_blocks_load_what_lies_between_two_marks() {
+    let mut g = Game::new();
+    for x in [1000, 1200] {
+        g.ok(&format!("forceload add {x} 1000"));
+    }
+    let between = IVec3::new(1100, 200, 1000);
+    assert_eq!(g.err("setblock 1100 200 1000 stone"), NOT_LOADED);
+    assert_eq!(g.err("clone 1000 200 1000 1200 200 1000 1000 210 1000"), NOT_LOADED);
+    assert_eq!(g.ok("execute if blocks 1000 200 1000 1200 200 1000 1000 210 1000 all"), "Test passed. Count: 201");
+    assert_eq!(g.world.get_block(between), Some(Block::AIR));
+    // It goes again, as nothing keeps it, and takes its blocks with it.
+    stream(&mut g);
+    assert_eq!(g.world.get_block(between), None);
+    assert_eq!(g.ok("fill 1000 200 1000 1200 200 1000 stone"), "Successfully filled 201 block(s)");
+    assert_eq!(g.world.get_block(between), Some(Block::STONE));
+    stream(&mut g);
+    assert_eq!(g.err("execute if block 1100 200 1000 stone"), NOT_LOADED);
+    g.ok("forceload add 1100 1000");
+    assert_eq!(g.ok("execute if block 1100 200 1000 stone"), "Test passed");
+}
+
+/// The outermost chunks a mark can be on: its ticket reaches past the last
+/// position, and what it holds there is made as anywhere.
+#[test]
+fn a_mark_at_the_corner_of_the_world_holds_its_land() {
+    let mut g = Game::new();
+    for (x, z) in [(29_999_999, 29_999_999), (-30_000_000, -30_000_000)] {
+        g.ok(&format!("forceload add {x} {z}"));
+        assert!(g.world.kept_columns_missing().is_empty());
+        g.ok(&format!("setblock {x} 200 {z} stone"));
+    }
+    assert_eq!(g.err("forceload add 30000000 0"), "That position is out of this world!");
+}
+
+/// `ServerLevel.setChunkForced`. A chunk's whole land is in when the command
+/// returns, and the chunks themselves of the most one command may mark. Land
+/// stays while it is marked and goes once it isn't, and only what is in
+/// memory is `loaded` to `/execute`.
+#[test]
+fn forceload_loads_all_it_marks_and_remove_lets_it_go() {
+    let mut g = Game::new();
+    g.ok("forceload add -1000 1000");
+    assert!(g.world.kept_columns_missing().is_empty(), "the two chunks round it too");
+    g.ok("forceload remove all");
+    assert_eq!(g.err("execute if loaded 1000 200 1000"), "Test failed");
+    // Sixteen chunks each way, half a storage column off.
+    g.ok("forceload add 1008 1008 1263 1263");
+    assert_eq!(g.world.forced.len(), 256);
+    for x in (1008..1264).step_by(16) {
+        for z in (1008..1264).step_by(16) {
+            assert!(g.world.column_loaded(x, z), "{x}, {z}");
+        }
+    }
+    assert!(g.world.column_loaded(1263, 1263));
+    assert_eq!(g.ok("execute if loaded 1000 200 1000"), "Test passed", "the same storage column");
+    stream(&mut g);
+    assert_eq!(g.ok("setblock 1100 200 1100 stone"), "Changed the block at 1100, 200, 1100");
+    g.ok("forceload remove all");
+    stream(&mut g);
+    assert_eq!(g.err("execute if loaded 1100 200 1100"), "Test failed");
+    assert_eq!(g.err("setblock 1100 200 1100 dirt"), NOT_LOADED);
+}
+
 #[test]
 fn fillbiome_sets_cells_and_saves() {
     let mut g = Game::new();

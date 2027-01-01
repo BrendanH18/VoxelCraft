@@ -106,6 +106,19 @@ Java's isn't. Each guest's progress is saved in its profile in the world,
 and the level file holds no player. With nobody on for 60 seconds it saves
 and stops ticking until someone joins (Java's `pause-when-empty-seconds`).
 
+Before it says `Done`, the server loads the land that
+[`/forceload`](map-making.md#keep-land-loaded) and recent portals keep
+loaded, in every level, and logs how far it is as Java does (v1.16,
+[record](verification/2026-12-31-v1.16-track-0-kept-loaded.md)). With
+thousands of marked chunks that can take minutes. Ctrl-C ends the wait and
+stops the server cleanly.
+
+```text
+Loading 25 persistent chunks...
+Preparing spawn area: 28%
+Time elapsed: 311 ms
+```
+
 Each line typed on standard input runs as a command from the server
 itself, with the owner's permission level, at the world spawn in the
 Overworld (a leading `/` is optional); a command with no target that needs
@@ -116,7 +129,9 @@ In chat, `/help` and `/help <command>` show what that player can use.
 (v1.12 Track 2, [record](verification/2026-12-14-v1.12-track-2-server-leftovers.md)),
 and from a guest at level 2, a command block or `/execute`, from that
 source's own position and dimension; the result is the distance. The
-console completes nothing, as Java's doesn't. `stop`
+console completes nothing, as Java's doesn't. Commands that read or change
+blocks reach the land `/forceload` keeps at any time, also while the server
+is paused. `stop`
 and the end of standard input save everything and exit 0, as do Ctrl-C and
 SIGTERM on macOS and Linux, and Ctrl+C, Ctrl+Break and closing the console
 window on Windows (v1.12 Track 2). Windows ends a closed console's process
