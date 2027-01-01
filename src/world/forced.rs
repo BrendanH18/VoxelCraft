@@ -112,6 +112,17 @@ impl World {
         }
     }
 
+    /// Starts the brief holds in the box between the blocks `min` and `max`
+    /// anew, for a read that needs its land held already. Makes no new ones.
+    pub(crate) fn renew_brief_holds(&mut self, min: IVec3, max: IVec3) {
+        let (lo, hi) = (column_of(chunk_of(min)), column_of(chunk_of(max)));
+        for (c, ticks) in &mut self.brief_holds {
+            if c.cmpge(lo).all() && c.cmple(hi).all() {
+                *ticks = BRIEF_TICKS;
+            }
+        }
+    }
+
     /// `purgeStaleTickets` for the brief holds, once a tick of the level:
     /// those that last join its own `loads`.
     pub(super) fn with_brief_holds(&mut self, mut loads: Vec<(IVec2, i32)>) -> Vec<(IVec2, i32)> {
@@ -388,12 +399,20 @@ mod tests {
             assert!(world.column_loaded(cell.x, cell.z));
             world.hold_box_briefly(cell, cell);
         }
+        // A read of land that must be held already does the same.
+        for _ in 0..5 {
+            world.set_tickets(&tickets(&world));
+            world.update_background();
+            assert!(world.column_loaded(cell.x, cell.z));
+            world.renew_brief_holds(cell, cell);
+        }
         assert_eq!((world.spawn_columns_revision(), world.ticket_loads.len()), (made, 1));
         for stays in [true, false] {
             world.set_tickets(&tickets(&world));
             world.update_background();
             assert_eq!(world.column_loaded(cell.x, cell.z), stays);
         }
+        world.renew_brief_holds(cell, cell);
         assert!(world.brief_holds.is_empty() && world.ticket_loads.is_empty());
     }
 

@@ -23,7 +23,7 @@ impl Game {
     /// Loads what the tickets of every open level hold. `more` hears how
     /// many storage columns are in, out of how many, before each batch and
     /// at the end, and says whether to go on.
-    fn load_kept_land(&mut self, mut more: impl FnMut(usize, usize) -> bool) {
+    pub(super) fn load_kept_land(&mut self, mut more: impl FnMut(usize, usize) -> bool) {
         let here = (&mut self.world, &mut self.mobs.entities);
         let others = self.levels.iter_mut().map(|l| (&mut l.world, &mut l.entities));
         let levels: Vec<_> = std::iter::once(here)
@@ -41,9 +41,11 @@ impl Game {
                     return;
                 }
                 world.load_columns_now(batch);
+                // Before the next look at the clock: whoever lives on land
+                // that is in is there when the wait ends.
+                entities.load_command_entities(world);
                 done += batch.len();
             }
-            entities.load_command_entities(world);
         }
         more(done, total);
     }

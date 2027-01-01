@@ -842,9 +842,12 @@ False, not an error, outside the world and in a level that isn't loaded.
 The `world` operations load no land. To work where nobody is, run
 [`/forceload add`](map-making.md#keep-land-loaded) with
 [`command.run`](#running-commands) once. A chunk it marks is there for your
-next operation. Of a large area it loads what [half of the mod's
-fuel](#running-commands) pays for, and the rest comes in while the game runs.
-Each time the world opens, all of it is back before `server.start`.
+next operation if [half of the mod's fuel](#running-commands) pays for it and
+commands haven't just loaded [too much
+land](map-making.md#keep-land-loaded) in that level. Otherwise, as with the
+rest of a large area, it comes in while the game runs: ask `world.is_loaded`.
+Each time the world opens, a dedicated server has all of it back before
+`server.start`. The game's own window waits about five seconds at most.
 
 | Argument | |
 |---|---|
@@ -1499,10 +1502,12 @@ for chests' items, signs' text and command blocks' commands, and `/give`,
 `/item` and `/loot` for each stack's components. A mod that hasn't enough is
 stopped, as everywhere, and the command ends there; what it did so far stays.
 Land that `/forceload` keeps and that isn't in yet costs 9,830,400 for each
-piece of 32 by 32 blocks a command loads, as the land `/summon` needs does.
-A command loads it with at most half of the fuel the mod has left. Beyond that
-it says "That position is not loaded", and the land comes in by itself while
-the game runs, so the mod can try again later.
+piece of 32 by 32 blocks a command loads. Commands load such land with at most
+half of the fuel the mod has left. Beyond that they say "That position is not
+loaded", and the land comes in by itself while the game runs, so the mod can
+try again later. The land `/summon` needs costs the same, but without that
+limit. A mod that hasn't enough for it gets "The command does too much at once
+and stopped", and that land doesn't come in by itself.
 `/place` costs 5,000,000 and a template's blocks, `/datapack` 20,000,000, and
 `/locate` and `/reload` 40,000,000, most of what an event may use.
 

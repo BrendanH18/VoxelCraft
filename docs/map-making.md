@@ -119,8 +119,9 @@ first. The numbers are block X and Z.
 /setblock 1000 80 1000 beacon
 ```
 
-The land of a mark is there as soon as the command has run. The next
-command can use it, and so can the next line of a function. It makes no
+The land of a mark is there as soon as the command has run, within the
+limits below. The next command can use it, and so can the next line of a
+function. It makes no
 difference whether a server has just started, is paused with nobody on it,
 or has its time frozen or sprinting. Give a second X and Z to mark up to
 256 chunks at once.
@@ -130,7 +131,9 @@ items move only in the marked chunk itself. Redstone also works in the
 chunks next to it.
 
 Marks are saved in each level. Their land, and the mobs and items on it,
-is back when the world opens, before the first tick. `/forceload query`
+is back when the world opens, before the first tick. A dedicated server
+waits for all of it. The game's own window waits about five seconds at most,
+and the rest comes in while you play. `/forceload query`
 lists the marks. `/forceload remove 1000 1000` takes one away and
 `/forceload remove all` takes all of them.
 

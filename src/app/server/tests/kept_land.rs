@@ -197,6 +197,14 @@ fn land_a_command_reads_every_tick_isnt_made_again_each_time() {
         game.server_step();
         assert_eq!(between(&game), 2, "after tick {tick}");
     }
+    // Reading one block there is a read like any other.
+    for tick in 0..8 {
+        for level in LEVELS {
+            says(&mut game, &format!("execute in {level} if block 1100 200 1000 air"), PASSED);
+        }
+        game.server_step();
+        assert_eq!(between(&game), 2, "after tick {tick} of reading one block");
+    }
     for _ in 0..3 {
         game.server_step();
     }
@@ -432,6 +440,8 @@ fn a_world_opens_in_the_window_with_its_kept_land() {
             run(&mut game, player, &format!("{on} summon marker {x} 100 1000 {{Tags:[\"kept\"]}}"));
         }
     }
+    // More land than is loaded between two looks at the clock.
+    run(&mut game, None, "forceload add 4000 4000 4255 4255");
     game.save();
     assert_eq!(game.save_error, None);
     drop(game);
@@ -440,6 +450,11 @@ fn a_world_opens_in_the_window_with_its_kept_land() {
     let mut game = open(0);
     assert!(missing(&game) > 0);
     run(&mut game, None, "execute if block 1032 100 1000 gold_block");
+    // Where it stops within a level, who was saved with the land that is in
+    // is there for the mods' first event.
+    game.load_kept_land(|done, _| done == 0);
+    assert!(game.world.column_loaded(1000, 1000) && !game.world.kept_columns_missing().is_empty());
+    assert!(game.world.take_entity_loads().is_empty(), "no chunk still waits for its entities");
     drop(game);
     let mut game = open(300);
     assert_eq!(missing(&game), 0);

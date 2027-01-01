@@ -13,6 +13,7 @@ use glam::{IVec2, IVec3};
 use super::Server;
 use super::blocks::{NOT_LOADED, area_loaded};
 use super::run::{BUDGET, TOO_MUCH};
+use crate::world::World;
 use crate::world::chunk::CHUNK_VOLUME;
 
 /// What loading one storage column costs a command, as `/summon` pays for
@@ -36,6 +37,18 @@ pub(super) enum Land {
     /// blocks` check those alone, and the blocks they then read load the
     /// rest (`Level.getBlockState`).
     Between,
+}
+
+impl Land {
+    /// Each read starts the one-tick ticket of its land anew
+    /// (`TicketStorage.addTicket`). Only what may load land that nothing
+    /// keeps gives it a first one.
+    fn hold(self, world: &mut World, min: IVec3, max: IVec3) {
+        match self {
+            Land::Kept => world.renew_brief_holds(min, max),
+            Land::Between => world.hold_box_briefly(min, max),
+        }
+    }
 }
 
 impl Server<'_> {
@@ -62,9 +75,7 @@ impl Server<'_> {
         let (min, max) = (a.min(b), a.max(b));
         let world = &mut *self.levels[level].world;
         if area_loaded(world, min, max) {
-            if land == Land::Between {
-                world.hold_box_briefly(min, max);
-            }
+            land.hold(world, min, max);
             return Ok(());
         }
         let world = &*self.levels[level].world;
@@ -83,9 +94,7 @@ impl Server<'_> {
         if !area_loaded(world, min, max) {
             return Err(NOT_LOADED.into());
         }
-        if land == Land::Between {
-            world.hold_box_briefly(min, max);
-        }
+        land.hold(world, min, max);
         Ok(())
     }
 
@@ -129,7 +138,6 @@ mod tests {
     use crate::entity::Entities;
     use crate::mods::limits::COMMAND_WORK_FUEL;
     use crate::rules::GameRules;
-    use crate::world::World;
     use crate::world::terrain::{Dimension, Generator};
 
     fn on(mut world: World, test: impl FnOnce(&mut Server<'_>)) {
